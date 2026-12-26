@@ -31,7 +31,7 @@ module
     locals_total=4
     values_total=6
     value v0: Int(64) @block0
-    value v1: Generic { name: "Box", args: [Int(64)] } @block0
+    value v1: Generic { name: "Box", args: [Generic { name: "Box", args: [Int(64)] }] } @block0
     value v2: TypeRef("?") @block0
     value v3: TypeRef("?") @block0
     value v4: Int(64) @block0

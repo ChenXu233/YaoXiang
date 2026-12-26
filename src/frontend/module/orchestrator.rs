@@ -28,6 +28,9 @@ use std::path::{Path, PathBuf};
 use crate::ast::{Expr, StmtKind};
 use crate::frontend::core::parser::{self, Module};
 use crate::frontend::core::sema::checker::TypeChecker;
+use crate::frontend::core::sema::inference::function_alias::{
+    resolve_block_exit_target_with_resolver, target_has_task_safe_bound, ReturnTargetResolver,
+};
 use crate::frontend::core::sema::SemanticProbe;
 use crate::frontend::core::tokenize;
 use crate::frontend::core::types::identity::DefPath;
@@ -1127,8 +1130,23 @@ pub(crate) fn extract_module_info(
     // 返回借用来源随导出携带：先对库自身做固定点，转发链随被调摘要闭合；
     // 无法闭合的候选保留 Unproven，导入方不会将其当作普通函数放行。
     let borrow_summaries =
-        crate::frontend::core::sema::layers::ownership::summarize_module_borrows(ast, |name| {
-            checker.env().get_var(name).is_some_and(|poly| {
+        crate::frontend::core::sema::layers::ownership::summarize_module_borrows(ast, |key| {
+            if let Some((type_name, method)) = key.rsplit_once('.') {
+                if checker
+                    .env()
+                    .get_method_binding(type_name, method)
+                    .is_some_and(|ty| {
+                        matches!(
+                            ty,
+                            MonoType::Fn { return_type, .. }
+                                if matches!(return_type.as_ref(), MonoType::Ref { .. })
+                        )
+                    })
+                {
+                    return true;
+                }
+            }
+            checker.env().get_var(key).is_some_and(|poly| {
                 matches!(
                     &poly.body,
                     MonoType::Fn { return_type, .. }
@@ -1149,6 +1167,16 @@ pub(crate) fn extract_module_info(
     info.return_function_targets = return_function_targets;
     // RFC-029：导出本文件的方法绑定（如 Point.get_x），供其他文件导入类型后调用。
     info.method_bindings = checker.env().method_bindings.clone();
+    // 方法返回借用摘要随模块导出面携带；键与 method_bindings 同源为
+    // `DefPath::method(module_key, Type, method)`，不按全局裸名覆盖同名类型。
+    for (key, summary) in &borrow_summaries {
+        if let Some((type_name, method)) = key.rsplit_once('.') {
+            info.method_borrow_summaries.insert(
+                DefPath::method(module_key, type_name, method),
+                summary.clone(),
+            );
+        }
+    }
     // RFC-029f 改进 4（#464）：方法**重载候选**同源导出。与
     // `method_bindings` 同一趟签名收集产出（pass2 + flush_pending_body_bindings），
     // 候选序 = 定义侧声明序（与 ir_gen 的定义侧混编序同源）——跨单元调用点的
@@ -1279,9 +1307,36 @@ pub(crate) fn extract_module_info(
     info
 }
 
-/// 顶层不可变 getter 的静态返回目标：仅当 lambda 单尾/单 return 或别名链
-/// 证明返回某个已导出泛型函数时，携带其全路径与声明期 bounds；普通返回、
-/// 可变绑定与未知形态不产生元数据。
+struct ExportReturnTargetResolver<'a> {
+    fn_type_bounds: &'a HashMap<String, Vec<Vec<MonoType>>>,
+    function_targets: &'a HashMap<String, String>,
+}
+
+impl ReturnTargetResolver for ExportReturnTargetResolver<'_> {
+    fn resolve_value_target(
+        &self,
+        expr: &Expr,
+    ) -> Option<String> {
+        let Expr::Var(name, _) = expr else {
+            return None;
+        };
+        if self.fn_type_bounds.contains_key(name) {
+            Some(name.clone())
+        } else {
+            self.function_targets.get(name).cloned()
+        }
+    }
+    fn has_task_safe_bound(
+        &self,
+        target: &str,
+    ) -> bool {
+        target_has_task_safe_bound(self.fn_type_bounds, target)
+    }
+}
+
+/// 顶层不可变 getter 的静态返回目标：复用共享 ReturnTargetFlow 判断所有出口
+/// 严格同一泛型函数目标（含同目标条件/早退）时，携带其全路径与声明期 bounds；
+/// 混合/动态/未知目标不导出元数据。
 fn collect_returned_function_targets(
     ast: &Module,
     module_key: &str,
@@ -1321,8 +1376,12 @@ fn collect_returned_function_targets(
                             .map(|target| (false, target))
                     }
                 }
-                Expr::Lambda { .. } => {
-                    static_lambda_returned_target(value, fn_type_bounds, &function_targets)
+                Expr::Lambda { body, .. } => {
+                    let resolver = ExportReturnTargetResolver {
+                        fn_type_bounds,
+                        function_targets: &function_targets,
+                    };
+                    resolve_block_exit_target_with_resolver(body, &resolver, false)
                         .map(|target| (true, target))
                 }
                 _ => None,
@@ -1354,46 +1413,6 @@ fn collect_returned_function_targets(
             ))
         })
         .collect()
-}
-
-fn static_lambda_returned_target(
-    expr: &Expr,
-    fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
-    function_targets: &HashMap<String, String>,
-) -> Option<String> {
-    let Expr::Lambda { body, .. } = expr else {
-        return None;
-    };
-    if body.stmts.len() != 1 {
-        return None;
-    }
-    match &body.stmts[0].kind {
-        StmtKind::Return(Some(inner)) => {
-            static_returned_function_name(inner, fn_type_bounds, function_targets)
-        }
-        StmtKind::Expr(expr) => match expr.as_ref() {
-            Expr::Return(Some(inner), _) => {
-                static_returned_function_name(inner, fn_type_bounds, function_targets)
-            }
-            other => static_returned_function_name(other, fn_type_bounds, function_targets),
-        },
-        _ => None,
-    }
-}
-
-fn static_returned_function_name(
-    expr: &Expr,
-    fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
-    function_targets: &HashMap<String, String>,
-) -> Option<String> {
-    let Expr::Var(name, _) = expr else {
-        return None;
-    };
-    if fn_type_bounds.contains_key(name) {
-        Some(name.clone())
-    } else {
-        function_targets.get(name).cloned()
-    }
 }
 
 /// 构造单个导出项。

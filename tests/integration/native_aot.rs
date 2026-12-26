@@ -11066,6 +11066,128 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_generic_record_projection_local_linear_handle_drops_once_matches_vm() {
+        // Arrange：按值形参 Box(T) 的字段投影返回 T；local wrap→unwrap，LinearHandle 须恰 Drop 一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    value: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)\n",
+            "unwrap: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.value }\n",
+            "main: () -> Void = {\n",
+            "    resource = LinearHandle(7)\n",
+            "    box = wrap(resource)\n",
+            "    extracted = unwrap(box)\n",
+            "    io.println(extracted.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_record_projection_local_linear_handle",
+            "7\ndrop:\n7\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "local generic record field projection must match VM and Drop LinearHandle once at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_generic_record_projection_temporary_linear_handle_drops_once_matches_vm() {
+        // Arrange：临时 wrap→unwrap 的字段投影返回 T；LinearHandle 只随返回值释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    value: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)\n",
+            "unwrap: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.value }\n",
+            "main: () -> Void = {\n",
+            "    io.println(\"before\")\n",
+            "    extracted = unwrap(wrap(LinearHandle(11)))\n",
+            "    io.println(extracted.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_record_projection_temporary_linear_handle",
+            "before\n11\ndrop:\n11\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "temporary generic record field projection must match VM and Drop LinearHandle once at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_generic_record_projection_owned_string_releases_once() {
+        // Arrange：generic wrap/unwrap 的 T=owned String 返回字段；O0/O2 RC 须 alloc=free=1、live=0。
+        let source = concat!(
+            "use std.io\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    value: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)\n",
+            "unwrap: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.value }\n",
+            "main: () -> Void = {\n",
+            "    text = \"owned-projection\"\n",
+            "    box = wrap(text)\n",
+            "    extracted = unwrap(box)\n",
+            "    io.println(extracted)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_record_projection_owned_string",
+            "owned-projection\n",
+        );
+        let traces = native_owned_rc_traces(source, "generic_record_projection_owned_string_rc");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "generic record String projection must match VM output at O0/O2: {failures:?}"
+        );
+        assert_eq!(
+            traces,
+            [(1, 1, 0), (1, 1, 0)],
+            "projected owned String must release exactly once per O0/O2 backend (alloc,free,live): {traces:?}"
+        );
+    }
+
+    #[test]
     fn test_native_std_ownership_local_shared_is_rejected_with_location() {
         // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
         let source = concat!(

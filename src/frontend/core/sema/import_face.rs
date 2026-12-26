@@ -147,6 +147,40 @@ fn register_imported_borrow_summary(
     }
 }
 
+/// 将某已导入模块的方法摘要按定义模块规范身份投影登记。显式导入只消费
+/// 该 Type 的方法；命名空间别名导入登记整模块方法。同一规范身份重复可见
+/// 幂等；若同键摘要冲突，降为 Unproven，绝不 last-wins。
+fn register_module_method_borrow_summaries(
+    summaries: &mut HashMap<String, FunctionBorrowSummary>,
+    registry: &ModuleRegistry,
+    module_path: &str,
+    only_owner: Option<&str>,
+) {
+    let Some(module) = registry.get(module_path) else {
+        return;
+    };
+    for (key, summary) in &module.method_borrow_summaries {
+        if only_owner.is_some_and(|owner| key.owner.as_deref() != Some(owner)) {
+            continue;
+        }
+        let projected = key.project();
+        match summaries.entry(projected.clone()) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(summary.clone());
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) if entry.get() != summary => {
+                entry.insert(FunctionBorrowSummary::Unproven {
+                    reason: format!(
+                        "multiple live method summaries conflict for canonical identity `{projected}`"
+                    ),
+                    span: Span::dummy(),
+                });
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {}
+        }
+    }
+}
+
 impl ImportFace {
     /// 建表：本单元声明 + 花括号导入 + 命名空间前缀 + std 类型基线。
     ///
@@ -218,6 +252,14 @@ impl ImportFace {
                 .and_then(|items| items.get(target))
             {
                 register_imported_borrow_summary(&mut face.borrow_summaries, local.clone(), export);
+                if export.kind == ExportKind::Type {
+                    register_module_method_borrow_summaries(
+                        &mut face.borrow_summaries,
+                        registry,
+                        use_path,
+                        Some(target),
+                    );
+                }
             }
         }
         // ③ 整体导入：只有命名空间前缀（`lib.Temp` 的 `lib`），同时登记该模块的类型导出名集合
@@ -265,6 +307,12 @@ impl ImportFace {
                         export,
                     );
                 }
+                register_module_method_borrow_summaries(
+                    &mut face.borrow_summaries,
+                    registry,
+                    module_path,
+                    None,
+                );
             }
         }
         // ④ std 类型基线：std 的类型名在每个单元都可见（与 `TypeChecker::new`

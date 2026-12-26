@@ -134,11 +134,65 @@ impl ReturnTargetFlow {
     }
 }
 
-#[derive(Clone, Copy)]
-struct ReturnTargetCtx<'a> {
+/// 静态/类型检查共用的表达式目标解析面：控制流分析只看出口集合，值叶子由调用方解释。
+pub(crate) trait ReturnTargetResolver {
+    fn resolve_value_target(
+        &self,
+        expr: &crate::ast::Expr,
+    ) -> Option<String>;
+    fn has_task_safe_bound(
+        &self,
+        target: &str,
+    ) -> bool;
+}
+
+struct ScopedReturnTargetResolver<'a> {
     scope: &'a ScopeManager,
     bounds: &'a HashMap<String, Vec<Vec<MonoType>>>,
     namespaces: Option<&'a HashMap<String, String>>,
+}
+
+impl ReturnTargetResolver for ScopedReturnTargetResolver<'_> {
+    fn resolve_value_target(
+        &self,
+        expr: &crate::ast::Expr,
+    ) -> Option<String> {
+        resolve_function_target(expr, self.scope, self.bounds, self.namespaces)
+    }
+    fn has_task_safe_bound(
+        &self,
+        target: &str,
+    ) -> bool {
+        target_has_task_safe_bound(self.bounds, target)
+    }
+}
+
+pub(crate) fn target_has_task_safe_bound(
+    bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+    target: &str,
+) -> bool {
+    bounds.get(target).is_some_and(|param_bounds| {
+        param_bounds.iter().any(|bounds| {
+            bounds
+                .iter()
+                .any(crate::frontend::core::sema::task_safe::is_task_safe_bound)
+        })
+    })
+}
+
+#[derive(Clone, Copy)]
+struct ReturnTargetCtx<'a> {
+    resolver: &'a dyn ReturnTargetResolver,
+}
+
+pub(crate) fn resolve_block_exit_target_with_resolver(
+    block: &crate::ast::Block,
+    resolver: &dyn ReturnTargetResolver,
+    conservative_mixed: bool,
+) -> Option<String> {
+    let ctx = ReturnTargetCtx { resolver };
+    let flow = analyze_return_block(block, ctx);
+    common_exit_target(&flow, resolver, conservative_mixed)
 }
 
 fn resolve_block_exit_target(
@@ -147,13 +201,12 @@ fn resolve_block_exit_target(
     bounds: &HashMap<String, Vec<Vec<MonoType>>>,
     namespaces: Option<&HashMap<String, String>>,
 ) -> Option<String> {
-    let ctx = ReturnTargetCtx {
+    let resolver = ScopedReturnTargetResolver {
         scope,
         bounds,
         namespaces,
     };
-    let flow = analyze_return_block(block, ctx);
-    common_exit_target(&flow)
+    resolve_block_exit_target_with_resolver(block, &resolver, true)
 }
 
 fn resolve_expr_exit_target(
@@ -162,25 +215,39 @@ fn resolve_expr_exit_target(
     bounds: &HashMap<String, Vec<Vec<MonoType>>>,
     namespaces: Option<&HashMap<String, String>>,
 ) -> Option<String> {
-    let ctx = ReturnTargetCtx {
+    let resolver = ScopedReturnTargetResolver {
         scope,
         bounds,
         namespaces,
     };
-    common_exit_target(&analyze_return_expr(expr, ctx))
+    let ctx = ReturnTargetCtx {
+        resolver: &resolver,
+    };
+    common_exit_target(&analyze_return_expr(expr, ctx), &resolver, true)
 }
 
-fn common_exit_target(flow: &ReturnTargetFlow) -> Option<String> {
+fn common_exit_target(
+    flow: &ReturnTargetFlow,
+    resolver: &dyn ReturnTargetResolver,
+    conservative_mixed: bool,
+) -> Option<String> {
     let mut exits = flow.returns.clone();
     if flow.fallthrough {
         exits.push(flow.value.clone());
     }
     let first = exits.first()?.clone();
+    if exits.iter().all(|target| target == &first) {
+        return first;
+    }
+    if !conservative_mixed {
+        return None;
+    }
+    // 混合可能出口不能静默丢弃已证约束：任一可能出口带 TaskSafe 约束时，
+    // 保守传播该目标令调用点必须接受约束校验（不声称动态路径已知安全）。
     exits
         .iter()
-        .all(|target| target == &first)
-        .then_some(first)
         .flatten()
+        .find_map(|target| resolver.has_task_safe_bound(target).then(|| target.clone()))
 }
 
 fn analyze_return_block(
@@ -366,19 +433,16 @@ fn analyze_return_expr(
             fallthrough: false,
             value: None,
         },
-        Expr::Lit(..) | Expr::Var(..) => ReturnTargetFlow::normal(resolve_function_target(
-            expr,
-            ctx.scope,
-            ctx.bounds,
-            ctx.namespaces,
-        )),
+        Expr::Lit(..) | Expr::Var(..) => {
+            ReturnTargetFlow::normal(ctx.resolver.resolve_value_target(expr))
+        }
         Expr::FieldAccess { expr: base, .. } => {
             let mut returns = Vec::new();
             collect_return_exprs(base, ctx, &mut returns);
             ReturnTargetFlow {
                 returns,
                 fallthrough: true,
-                value: resolve_function_target(expr, ctx.scope, ctx.bounds, ctx.namespaces),
+                value: ctx.resolver.resolve_value_target(expr),
             }
         }
         Expr::Lambda { .. } | Expr::Spawn { .. } => ReturnTargetFlow::normal(None),
@@ -399,7 +463,7 @@ fn analyze_return_expr(
             ReturnTargetFlow {
                 returns,
                 fallthrough: true,
-                value: resolve_function_target(expr, ctx.scope, ctx.bounds, ctx.namespaces),
+                value: ctx.resolver.resolve_value_target(expr),
             }
         }
         Expr::BinOp { left, right, .. } => {

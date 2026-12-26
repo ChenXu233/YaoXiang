@@ -7,3 +7,4 @@ mod facade;
 mod facade_concurrent;
 mod spawn_error;
 mod task_value;
+mod worker_panic;

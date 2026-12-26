@@ -17,7 +17,7 @@ pub mod bounds;
 
 // RFC-011a §6 存在类型强制点收集
 pub mod existential;
-mod function_alias;
+pub(crate) mod function_alias;
 
 // 重新导出核心类型
 pub use bounds::BoundsChecker;

@@ -476,6 +476,10 @@ get_id = () => id
 alias_get = get_id
 plain_get = () => plain
 any_get = () => any_id
+get_cond = (flag: Bool) => if flag { id } else { id }
+get_early = (flag: Bool) => if { if flag { return id }; true } { id } else { id }
+get_mixed = (flag: Bool) => if flag { id } else { any_id }
+get_dyn = (flag: Bool) => if { if flag { return id }; true } { any_id } else { any_id }
 "#;
 
 #[test]
@@ -691,6 +695,142 @@ main()
             .iter()
             .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
         "unconstrained returned generic must not report TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_conditional_getter_same_target_rejects_local_shared() {
+    // Arrange: exported immutable getter returns id on both conditional branches.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.get_cond(true)
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "conditional getter with identical id branches must export TaskSafe target: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_conditional_getter_same_target_accepts_int() {
+    // Arrange: exported conditional getter returning id accepts concrete Int.
+    let source = r#"
+use lib
+main: () -> Void = {
+    g = lib.get_cond(false)
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "conditional getter with identical id branches must accept Int: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_early_return_getter_same_target_rejects_local_shared() {
+    // Arrange: condition may return id and branches also return id; all exits share target.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.get_early(true)
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "early-return getter with identical id exits must export TaskSafe target: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_conditional_getter_mixed_target_not_exported() {
+    // Arrange: conditional branches return different targets id vs any_id, so no target is exported.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.get_mixed(true)
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "mixed-target conditional getter must not export TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_conditional_getter_dynamic_target_not_exported() {
+    // Arrange: condition may early-return id while branches return any_id; dynamic mixed exits stay unexported.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.get_dyn(true)
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "dynamic mixed-target getter must not export TaskSafe bounds: {:?}",
         result.diagnostics
     );
 }

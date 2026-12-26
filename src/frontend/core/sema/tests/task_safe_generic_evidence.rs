@@ -1034,8 +1034,8 @@ main()
 }
 
 #[test]
-fn test_task_safe_generic_return_nested_condition_possible_early_return_conservative() {
-    // Arrange: condition may return unconstrained any_id, while branches return id; mixed exits must not report.
+fn test_task_safe_generic_return_nested_condition_mixed_exit_conservatively_rejects() {
+    // Arrange: condition may return unconstrained any_id, while branches return bounded id.
     let source = r#"
 use std.ownership
 id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
@@ -1057,11 +1057,334 @@ main()
 
     // Assert
     assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "mixed possible exits retaining bounded id must conservatively reject: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_dynamic_flag_true_mixed_exit_rejects_local_shared() {
+    // Arrange: flag=true path returns bounded id while static other path is unconstrained.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+getter = (flag: Bool) => if {
+    if flag { return id }
+    true
+} { any_id } else { any_id }
+main: () -> Void = {
+    y = getter(true)(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "flag=true mixed path returning bounded id must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_dynamic_flag_false_mixed_exit_conservatively_rejects() {
+    // Arrange: flag=false path would take any_id, but static analysis must not claim safe.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+getter = (flag: Bool) => if {
+    if flag { return id }
+    true
+} { any_id } else { any_id }
+main: () -> Void = {
+    y = getter(false)(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "flag=false mixed path must stay conservative and report TaskSafe uncertainty: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_dynamic_flag_all_unconstrained_passes() {
+    // Arrange: every reachable path returns unconstrained any_id, never bounded id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+getter = (flag: Bool) => if {
+    if flag { return any_id }
+    true
+} { any_id } else { any_id }
+main: () -> Void = {
+    y = getter(true)(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
         !result
             .diagnostics
             .iter()
             .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
-        "mixed possible condition/branch exits must conservatively avoid TaskSafe: {:?}",
+        "all-unconstrained mixed exits must not report TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_probe_direct_alias_same_target() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    mut g = id
+    g = id
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "probe mutable direct alias same target must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_probe_getter_result_same_target() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+get_id = () => id
+main: () -> Void = {
+    mut g = get_id()
+    g = get_id()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "probe mutable getter result same target must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_probe_getter_function_same_target() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+get_id = () => id
+main: () -> Void = {
+    mut maker = get_id
+    maker = get_id
+    g = maker()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "probe mutable getter function same target must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_probe_getter_function_branch_same_target() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+get_id = () => id
+main: () -> Void = {
+    mut maker = get_id
+    if true {
+        maker = get_id
+    } else {
+        maker = get_id
+    }
+    g = maker()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "probe mutable getter function branch same target must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_getter_function_reassigned_unconstrained_not_checked() {
+    // Arrange: mutable getter binding is reassigned to a getter returning unconstrained any_id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+get_id = () => id
+get_any = () => any_id
+main: () -> Void = {
+    mut maker = get_id
+    maker = get_any
+    g = maker()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "mutable getter reassigned to unconstrained target must not keep TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_getter_function_branch_mixed_target_not_checked() {
+    // Arrange: one branch writes TaskSafe-returning getter, other writes unconstrained-returning getter.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+get_id = () => id
+get_any = () => any_id
+main: () -> Void = {
+    mut maker = get_any
+    if true {
+        maker = get_id
+    } else {
+        maker = get_any
+    }
+    g = maker()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "mixed getter-target branches must clear return target: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_getter_alias_chain_same_target_rejects_local_shared() {
+    // Arrange: mutable getter alias receives the same returned target through alias chains.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+get_id = () => id
+get_alias = get_id
+main: () -> Void = {
+    mut maker = get_alias
+    maker = get_alias
+    g = maker()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "mutable getter alias chain with identical returned target must reject LocalShared: {:?}",
         result.diagnostics
     );
 }

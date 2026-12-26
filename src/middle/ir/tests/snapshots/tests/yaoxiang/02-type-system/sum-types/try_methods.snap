@@ -113,9 +113,8 @@ module
     Load v32 <- string("from_error rebuilds as failure")
     Call v29 <- string("std.assert.assert") [v30, v32] (def=d1)
     Drop v32
-    Drop %3
     Drop %1
-    Drop %0
+    Drop %3
     Drop %4
     Drop %2
     Ret v29

@@ -227,6 +227,11 @@ pub struct SemanticRefEvent {
     pub resolves_to_span: Span,
 }
 
+/// 分支合并中的日志目标对：`(函数值目标, 返回目标)`。
+type FunctionTargetPair = (Option<String>, Option<String>);
+/// 分支基线：按绑定身份记录两项目标，供日志重放合并。
+type FunctionTargetBaseline = HashMap<(Span, String), FunctionTargetPair>;
+
 /// 作用域管理器（#295 三链模型）
 ///
 /// 管理变量的作用域栈，支持嵌套作用域的进入与退出。
@@ -280,8 +285,8 @@ pub struct ScopeManager {
     /// 任务边界探针已记录过的捕获绑定身份（名字 + 定义 span）：同一绑定被
     /// 嵌套/多个 spawn 引用只报告一次；不同绑定（即使同名）各自保留。
     reported_task_capture_bindings: HashSet<(String, Span)>,
-    /// 本帧函数值目标写入日志：绑定身份（定义 span + 名字）→ 写入后的目标。
-    function_target_writes: Vec<(Span, String, Option<String>)>,
+    /// 本帧目标元数据写入日志：绑定身份（定义 span + 名字）→ `(函数值目标, 返回目标)`。
+    function_target_writes: Vec<(Span, String, Option<String>, Option<String>)>,
 }
 
 impl Default for ScopeManager {
@@ -412,25 +417,39 @@ impl ScopeManager {
         };
         let definition_span = info.definition_span;
         info.function_target = target.clone();
+        let return_target = info.return_function_target.clone();
         // 即使值未变化也记一条路径写入：分支合流要靠每臂自己的写入判断
         // 「所有路径是否都明确赋了同一个目标」，不能拿上一臂的残留状态替代。
-        self.function_target_writes
-            .push((definition_span, name.to_string(), target));
+        self.function_target_writes.push((
+            definition_span,
+            name.to_string(),
+            target,
+            return_target,
+        ));
     }
     /// 分支合流前记录函数值目标变更日志的位置。
     pub fn function_target_checkpoint(&self) -> usize {
         self.function_target_writes.len()
     }
 
-    /// 记录/清除绑定的函数返回值目标身份（不参与可变分支目标合流）。
+    /// 记录/清除绑定的函数返回值目标身份（与函数值目标共用路径写入日志）。
     pub fn set_return_function_target(
         &mut self,
         name: &str,
         target: Option<String>,
     ) {
-        if let Some(info) = self.var_info_mut_nearest(name) {
-            info.return_function_target = target;
-        }
+        let Some(info) = self.var_info_mut_nearest(name) else {
+            return;
+        };
+        let definition_span = info.definition_span;
+        info.return_function_target = target.clone();
+        let function_target = info.function_target.clone();
+        self.function_target_writes.push((
+            definition_span,
+            name.to_string(),
+            function_target,
+            target,
+        ));
     }
     /// 给模块命名空间绑定登记可证明的成员返回目标（不改运行时类型面）。
     pub fn set_module_member_return_targets(
@@ -442,20 +461,28 @@ impl ScopeManager {
             info.member_return_function_targets.extend(targets);
         }
     }
-    /// 分支合流前的可见绑定目标基线（身份 → 目标）。
-    pub fn function_target_baseline(&self) -> HashMap<(Span, String), Option<String>> {
+    /// 分支合流前的可见绑定目标基线（身份 → (函数值目标, 返回目标)）。
+    pub fn function_target_baseline(
+        &self
+    ) -> HashMap<(Span, String), (Option<String>, Option<String>)> {
         let mut out = HashMap::new();
         for (name, info) in &self.globals {
             out.insert(
                 (info.definition_span, name.clone()),
-                info.function_target.clone(),
+                (
+                    info.function_target.clone(),
+                    info.return_function_target.clone(),
+                ),
             );
         }
         for scope in &self.param_scopes {
             for (name, info) in scope {
                 out.insert(
                     (info.definition_span, name.clone()),
-                    info.function_target.clone(),
+                    (
+                        info.function_target.clone(),
+                        info.return_function_target.clone(),
+                    ),
                 );
             }
         }
@@ -463,51 +490,63 @@ impl ScopeManager {
             for (name, info) in scope {
                 out.insert(
                     (info.definition_span, name.clone()),
-                    info.function_target.clone(),
+                    (
+                        info.function_target.clone(),
+                        info.return_function_target.clone(),
+                    ),
                 );
             }
         }
         out
     }
-    /// 按各分支日志段合并函数值目标：所有路径得到同一目标才保留，否则清除。
+    /// 按各分支日志段合并两类目标：所有路径得到同一目标才保留，否则清除。
     pub fn merge_function_target_branches(
         &mut self,
-        baseline: &HashMap<(Span, String), Option<String>>,
+        baseline: &FunctionTargetBaseline,
         segments: &[(usize, usize)],
         scan_start: usize,
     ) {
         let mut touched: Vec<(Span, String)> = Vec::new();
-        for (span, name, _) in self.function_target_writes.get(scan_start..).unwrap_or(&[]) {
+        for (span, name, _, _) in self.function_target_writes.get(scan_start..).unwrap_or(&[]) {
             let key = (*span, name.clone());
             if !touched.contains(&key) {
                 touched.push(key);
             }
         }
         for key in touched {
-            let mut outcomes: Vec<Option<String>> = Vec::with_capacity(segments.len());
+            let mut function_outcomes: Vec<Option<String>> = Vec::with_capacity(segments.len());
+            let mut return_outcomes: Vec<Option<String>> = Vec::with_capacity(segments.len());
             for &(start, end) in segments {
-                let mut branch_target: Option<Option<String>> = None;
-                for (span, name, target) in
+                let mut branch_targets: Option<(Option<String>, Option<String>)> = None;
+                for (span, name, function_target, return_target) in
                     self.function_target_writes.get(start..end).unwrap_or(&[])
                 {
                     if *span == key.0 && name == &key.1 {
-                        branch_target = Some(target.clone());
+                        branch_targets = Some((function_target.clone(), return_target.clone()));
                     }
                 }
-                outcomes.push(
-                    branch_target.unwrap_or_else(|| baseline.get(&key).cloned().unwrap_or(None)),
-                );
+                let (function_target, return_target) = branch_targets
+                    .unwrap_or_else(|| baseline.get(&key).cloned().unwrap_or((None, None)));
+                function_outcomes.push(function_target);
+                return_outcomes.push(return_target);
             }
-            let merged = outcomes.first().cloned().flatten().filter(|target| {
+            let merge_common = |outcomes: &[Option<String>]| {
+                let first = outcomes.first()?.clone();
                 outcomes
                     .iter()
-                    .all(|outcome| outcome.as_deref() == Some(target.as_str()))
-            });
+                    .all(|outcome| outcome == &first)
+                    .then_some(first)
+                    .flatten()
+            };
+            let merged_function = merge_common(&function_outcomes);
+            let merged_return = merge_common(&return_outcomes);
             if self.var_info_mut_by_identity(&key).is_some() {
                 if let Some(info) = self.var_info_mut_by_identity(&key) {
-                    info.function_target = merged.clone();
+                    info.function_target = merged_function.clone();
+                    info.return_function_target = merged_return.clone();
                 }
-                self.function_target_writes.push((key.0, key.1, merged));
+                self.function_target_writes
+                    .push((key.0, key.1, merged_function, merged_return));
             }
         }
     }
@@ -518,7 +557,7 @@ impl ScopeManager {
     ) {
         let writes = self.function_target_writes.split_off(checkpoint);
         let mut touched: Vec<(Span, String)> = Vec::new();
-        for (span, name, _) in writes {
+        for (span, name, _, _) in writes {
             if !touched.contains(&(span, name.clone())) {
                 touched.push((span, name));
             }
@@ -527,8 +566,9 @@ impl ScopeManager {
             if self.var_info_mut_by_identity(&key).is_some() {
                 if let Some(info) = self.var_info_mut_by_identity(&key) {
                     info.function_target = None;
+                    info.return_function_target = None;
                 }
-                self.function_target_writes.push((key.0, key.1, None));
+                self.function_target_writes.push((key.0, key.1, None, None));
             }
         }
     }

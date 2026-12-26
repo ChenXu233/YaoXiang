@@ -611,13 +611,26 @@ fn spawn_worker_threads(
         let work_rx = work_rx.clone();
         let msg_tx = msg_tx.clone();
         threads.push(std::thread::spawn(move || {
-            while let Ok(item) = work_rx.recv() {
+            while let Ok(WorkItem {
+                id,
+                task,
+                spawn_handle,
+            }) = work_rx.recv()
+            {
                 let start = Instant::now();
-                let result = (item.task)(&item.spawn_handle);
+                let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    task(&spawn_handle)
+                })) {
+                    Ok(result) => result,
+                    Err(payload) => Err(TaskFailure::message(format!(
+                        "task worker panicked: {}",
+                        panic_payload_text(payload)
+                    ))),
+                };
                 let exec_time = start.elapsed();
                 if msg_tx
                     .send(WorkerMessage::Completed {
-                        id: item.id,
+                        id,
                         result,
                         exec_time,
                     })
@@ -629,4 +642,17 @@ fn spawn_worker_threads(
         }));
     }
     (work_tx, threads)
+}
+
+/// 从 `catch_unwind` 的 payload 取出可读文本；只信任常见的 `&'static str` / `String`，
+/// 其它类型（无法安全解释）统一给出 generic 文本，不向下转型未知数据。
+#[cfg(not(target_arch = "wasm32"))]
+fn panic_payload_text(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&'static str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic payload".to_string()
+    }
 }

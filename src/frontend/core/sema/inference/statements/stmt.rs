@@ -255,18 +255,14 @@ impl StatementChecker {
                     self.scope.mark_function_declaration(&name);
                 }
                 self.scope.set_function_target(&name, None);
-                let return_function_target = if *is_mut {
-                    None
-                } else {
-                    value.as_deref().and_then(|expr| {
-                        super::super::function_alias::resolve_return_function_target(
-                            expr,
-                            &self.scope,
-                            &self.generic_fn_type_bounds,
-                            Some(&self.module_namespaces),
-                        )
-                    })
-                };
+                let return_function_target = value.as_deref().and_then(|expr| {
+                    super::super::function_alias::resolve_return_function_target(
+                        expr,
+                        &self.scope,
+                        &self.generic_fn_type_bounds,
+                        Some(&self.module_namespaces),
+                    )
+                });
                 self.scope
                     .set_return_function_target(&name, return_function_target);
                 result
@@ -855,18 +851,14 @@ impl StatementChecker {
                 Some(&self.module_namespaces),
             )
         });
-        let return_function_target = if is_mut {
-            None
-        } else {
-            initializer.and_then(|expr| {
-                super::super::function_alias::resolve_return_function_target(
-                    expr,
-                    &self.scope,
-                    &self.generic_fn_type_bounds,
-                    Some(&self.module_namespaces),
-                )
-            })
-        };
+        let return_function_target = initializer.and_then(|expr| {
+            super::super::function_alias::resolve_return_function_target(
+                expr,
+                &self.scope,
+                &self.generic_fn_type_bounds,
+                Some(&self.module_namespaces),
+            )
+        });
         // spec §4.3「赋值优先」：声明还是赋值？由 `ScopeManager::classify_binding`
         // 统一判定（与 `ExpressionInferrer` 同一实现，不再各写一份）。
         //
@@ -927,7 +919,8 @@ impl StatementChecker {
                     function_target.as_deref(),
                 )?;
                 self.scope.set_function_target(name, function_target);
-                self.scope.set_return_function_target(name, None);
+                self.scope
+                    .set_return_function_target(name, return_function_target);
                 return Ok(());
             }
             BindingAction::Declare => {

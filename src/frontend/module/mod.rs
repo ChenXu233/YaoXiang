@@ -331,6 +331,11 @@ pub struct ModuleInfo {
     /// 键是方法身份的投影（DefPath::project，与槽位表同一构造，不拆名）。
     pub method_call_site_slots:
         HashMap<String, crate::frontend::core::sema::checker::CallSiteSlots>,
+    /// 用户方法/关联函数的返回借用摘要，键为定义模块内的规范方法身份
+    /// `DefPath::method(module, Type, method)`（投影含模块路径，同名类型/方法不覆盖）。
+    /// 与 `method_bindings` 同源晾出，由 ImportFace 按受导入类型门控登记；native/
+    /// 未证明方法缺项时由调用点保守拒绝。
+    pub method_borrow_summaries: HashMap<DefPath, FunctionBorrowSummary>,
     /// **纯 yx 实现**的导出名集（RFC-036 §4）：该模块里由嵌入 YaoXiang 源
     /// （`crate::std::yx_sources` 的 `STD_YX_FILES`）**定义**的导出。
     ///
@@ -373,6 +378,7 @@ impl ModuleInfo {
             method_bindings: HashMap::new(),
             method_overloads: HashMap::new(),
             method_call_site_slots: HashMap::new(),
+            method_borrow_summaries: HashMap::new(),
             native_type_arities: HashMap::new(),
             submodules: Vec::new(),
             definition_file: None,

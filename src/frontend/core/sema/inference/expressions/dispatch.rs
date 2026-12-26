@@ -130,18 +130,8 @@ impl<'a> ExpressionInferrer<'a> {
                             function_target.as_deref(),
                         )?;
                         self.scope.set_function_target(var_name, function_target);
-                        let mutable = self
-                            .scope
-                            .get_var_info(var_name)
-                            .is_some_and(|info| info.is_mut);
-                        self.scope.set_return_function_target(
-                            var_name,
-                            if mutable {
-                                None
-                            } else {
-                                return_function_target
-                            },
-                        );
+                        self.scope
+                            .set_return_function_target(var_name, return_function_target);
                         return Ok(MonoType::Void);
                     }
                     // 字段/下标赋值不是变量重赋值：推断接收者链并记录根绑定写事件。

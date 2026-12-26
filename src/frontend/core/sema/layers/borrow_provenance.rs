@@ -12,12 +12,15 @@ use std::collections::{HashMap, HashSet};
 
 pub use crate::frontend::module::{AccessPath, BorrowOrigin, FunctionBorrowSummary};
 
-/// 方法/关联函数摘要的稳定写名键：`Type.method`（局部单模块方法绑定空间）。
+/// 方法摘要的稳定身份键：`{module}.{Type}.{method}`（经 DefPath 唯一投影）。
+/// 定义模块键为空时是单模块局部键 `{Type}.{method}`；跨模块键含模块路径，
+/// 同名类型/同名方法不会因全局裸名而互相覆盖。
 pub fn method_borrow_summary_key(
+    module: &str,
     type_name: &str,
     method: &str,
 ) -> String {
-    format!("{type_name}.{method}")
+    crate::frontend::core::types::identity::DefPath::method(module, type_name, method).project()
 }
 
 /// 摘要定义目标的规范键：自由函数取绑定名，`Type.method` 显式目标取方法键。
@@ -29,7 +32,7 @@ pub fn borrow_summary_target_key(target: &Expr) -> Option<String> {
             let Expr::Var(type_name, _) = expr.as_ref() else {
                 return None;
             };
-            Some(method_borrow_summary_key(type_name, field))
+            Some(method_borrow_summary_key("", type_name, field))
         }
         _ => None,
     }

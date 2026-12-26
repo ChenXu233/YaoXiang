@@ -40,19 +40,41 @@ make_owned: (x: Int) -> OwnedPoint = (x) => OwnedPoint(x, [x])
 recursive_ref: (p: &OwnedPoint) -> &Int = (p) => recursive_ref(p)
 "#;
 
-fn check_cross_module_diagnostics(entry_source: &str) -> Vec<Diagnostic> {
-    let lib_tokens = tokenize(CROSS_MODULE_LIB).expect("跨模块库探针必须可词法分析");
-    let lib_parsed = parse_with_probe(&lib_tokens, &SemanticProbe);
-    assert!(
-        !lib_parsed.has_errors,
-        "跨模块库探针必须可解析: {:?}",
-        lib_parsed.errors
-    );
-    let lib_info = orchestrator::extract_module_info(
-        "lib",
-        &lib_parsed.module,
-        &TypeLevelNamespace::scan_one(&lib_parsed.module),
-    );
+/// 真实方法库：声明用户类型与实例方法，走正式 extract_module_info 导出面。
+const CROSS_MODULE_METHOD_LIB: &str = r#"MethodOwned: Type = { x: Int, y: Int, keep: Vec(Int) }
+MethodOwned.get: (self: &MethodOwned) -> &Int = (self) => &self.x
+MethodOwned.get_choice: (self: &MethodOwned) -> &Int = (self) => if self.x > self.y { &self.x } else { &self.y }
+MethodOwned.pick: (self: &MethodOwned, other: &MethodOwned) -> &Int = (self, other) => {
+    if self.x > other.x {
+        return &self.x
+    } else {
+        return &other.x
+    }
+}
+MethodOwned.recursive: (self: &MethodOwned) -> &Int = (self) => self.recursive()
+make_method_owned: (x: Int) -> MethodOwned = (x) => MethodOwned(x, 4, [5])
+"#;
+
+fn check_cross_modules_diagnostics(
+    libraries: &[(&str, &str)],
+    entry_source: &str,
+) -> Vec<Diagnostic> {
+    let mut module_infos = Vec::with_capacity(libraries.len());
+    for (module_key, source) in libraries {
+        let tokens = tokenize(source)
+            .unwrap_or_else(|error| panic!("模块 {module_key} 必须可词法分析: {error:?}"));
+        let parsed = parse_with_probe(&tokens, &SemanticProbe);
+        assert!(
+            !parsed.has_errors,
+            "模块 {module_key} 必须可解析: {:?}",
+            parsed.errors
+        );
+        module_infos.push(orchestrator::extract_module_info(
+            module_key,
+            &parsed.module,
+            &TypeLevelNamespace::scan_one(&parsed.module),
+        ));
+    }
     let entry_tokens = tokenize(entry_source).expect("跨模块入口探针必须可词法分析");
     let entry_parsed = parse_with_probe(&entry_tokens, &SemanticProbe);
     assert!(
@@ -61,12 +83,27 @@ fn check_cross_module_diagnostics(entry_source: &str) -> Vec<Diagnostic> {
         entry_parsed.errors
     );
     let mut checker = TypeChecker::new("entry");
-    checker.env().module_registry.register(lib_info);
+    for info in module_infos {
+        checker.env().module_registry.register(info);
+    }
+    // 与生产 driver 多文件入口同口径：注册完用户模块后，把同一 registry 的
+    // 方法绑定快照装回 checker（TypeChecker::new 只预载当时已有 std 方法）。
+    let registry = checker.env().module_registry.clone();
+    checker.env().unit_key = "entry".to_string();
+    checker.env().qualify_methods = true;
+    checker.env().method_bindings = registry.all_method_bindings();
+    checker
+        .env()
+        .inject_method_overloads(registry.injectable_method_overloads("entry"));
     let result = checker.check_module(
         &entry_parsed.module,
         &TypeLevelNamespace::scan_one(&entry_parsed.module),
     );
     result.diagnostics
+}
+
+fn check_cross_module_diagnostics(entry_source: &str) -> Vec<Diagnostic> {
+    check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_LIB)], entry_source)
 }
 
 #[test]
@@ -3551,5 +3588,453 @@ main()
                 .iter()
                 .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
         "方法返回令牌复制给view后，view存活期间Move接收者pb应E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_rejects_move_live_receiver() {
+    // Arrange: imported lib type owns MethodOwned.get returning &self.x; pb.get() must bind pb.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    pb: MethodOwned = MethodOwned(3, 4, [5])
+    r: &Int = pb.get()
+    moved: MethodOwned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块用户方法 pb.get() live期间Move pb必须E2018而非E4023/放行，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_allows_unrelated_owner_move() {
+    // Arrange: imported get only derives from receiver pb; pa is unrelated.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    pa: MethodOwned = MethodOwned(1, 2, [3])
+    pb: MethodOwned = MethodOwned(3, 4, [5])
+    r: &Int = pb.get()
+    moved: MethodOwned = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块方法摘要只引用receiver pb，无关pa的Move应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_allows_nll_move_after_last_use() {
+    // Arrange: imported get result last used before moving receiver pb.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    pb: MethodOwned = MethodOwned(3, 4, [5])
+    r: &Int = pb.get()
+    value: Bool = r == 3
+    moved: MethodOwned = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块方法结果最后使用后Move接收者pb应NLL允许，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_path_write_invalidates() {
+    // Arrange: imported get returns receiver .x; writing pb.x while r lives overlaps.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    mut pb: MethodOwned = MethodOwned(3, 4, [5])
+    r: &Int = pb.get()
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块方法返回路径pb.x活在r期间写pb.x应在 `{write_line}` 行E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_sibling_write_allowed() {
+    // Arrange: imported get borrows only .x; sibling .y is disjoint.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    mut pb: MethodOwned = MethodOwned(3, 4, [5])
+    r: &Int = pb.get()
+    pb.y = 40
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块get只借.x，写兄弟pb.y应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_multiple_paths_reject_each_write() {
+    // Arrange: imported get_choice returns self.x or self.y; both paths belong to pb.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    mut pb: MethodOwned = MethodOwned(8, 4, [5])
+    r: &Int = pb.get_choice()
+    pb.x = 80
+    pb.y = 40
+    value: Bool = r == 8
+    return
+}
+main()
+"#;
+    let line_x = line_of(source, "pb.x = 80");
+    let line_y = line_of(source, "pb.y = 40");
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == line_x)
+        }) && diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == line_y)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块方法多路径集合应在写x({line_x})与写y({line_y})均E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_multi_origin_rejects_other_argument_move() {
+    // Arrange: imported pick returns self.x or other.x; pb is explicit other argument.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    pa: MethodOwned = MethodOwned(1, 2, [3])
+    pb: MethodOwned = MethodOwned(3, 4, [5])
+    r: &Int = pa.pick(&pb)
+    moved: MethodOwned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块多来源方法含other.x，live期间Move显式实参pb必须E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_multi_origin_rejects_receiver_move() {
+    // Arrange: same imported pick also returns self.x, so receiver pa may be borrowed.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    pa: MethodOwned = MethodOwned(3, 2, [3])
+    pb: MethodOwned = MethodOwned(1, 4, [5])
+    r: &Int = pa.pick(&pb)
+    moved: MethodOwned = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块多来源方法含self.x，live期间Move receiver pa必须E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_multi_origin_allows_third_owner_move() {
+    // Arrange: imported pick borrows only receiver pa or other pb; pc is unrelated.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    pa: MethodOwned = MethodOwned(1, 2, [3])
+    pb: MethodOwned = MethodOwned(3, 4, [5])
+    pc: MethodOwned = MethodOwned(7, 8, [9])
+    r: &Int = pa.pick(&pb)
+    moved: MethodOwned = pc
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块多来源方法不引用第三owner pc，Move pc应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_recursive_reports_e4023() {
+    // Arrange: exported recursive method summary is Unproven; instance call must reject E4023.
+    let source = r#"use lib.{MethodOwned}
+main: () -> Void = {
+    pb: MethodOwned = MethodOwned(3, 4, [5])
+    r: &Int = pb.recursive()
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E4023" && diagnostic.span.is_some() })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "跨模块递归方法摘要不可闭合，调用点必须保守E4023且不误E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_imported_type_alias_maps_owner() {
+    // Arrange: import original type under local alias Alias; method identity must survive alias.
+    let source = r#"use lib.{MethodOwned as Alias}
+main: () -> Void = {
+    pb: Alias = Alias(3, 4, [5])
+    r: &Int = pb.get()
+    moved: Alias = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块类型内联别名Alias上的get必须按原类型身份映射到pb并E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_generic_receiver_method_rejects_move_while_live() {
+    // Arrange: Box(T) generic receiver method borrows self.x; b remains syntactically reference-typed.
+    let source = r#"Box: (T: Type) -> Type = { x: Int, v: T }
+Box.borrow_x: (T: Type) -> ((self: &Box(T)) -> &Int) = (self) => &self.x
+main: () -> Void = {
+    b: Box(Vec(Int)) = Box(1, [2])
+    r: &Int = b.borrow_x()
+    moved: Box(Vec(Int)) = b
+    value: Bool = r == 1
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("b")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "泛型receiver Box(T).borrow_x 的返回来源必须闭合为b.x，live期间Move b应E2018且无E1002/E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_unsupported_method_shape_guards_missing_receiver_param() {
+    // Arrange: curried method binding may expose zero outer params; ownership must not index params[0].
+    let source = r#"Box2: Type = { x: Int }
+Box2.borrow_x: () -> ((self: &Box2) -> &Int) = () => (self) => &self.x
+main: () -> Void = {
+    b: Box2 = Box2(7)
+    r: &Int = b.borrow_x()
+    moved: Box2 = b
+    value: Bool = r == 7
+    return
+}
+main()
+"#;
+
+    // Act: old implementation indexes params[0] and panics on this unsupported binding shape.
+    let diagnostics = check_diagnostics(source);
+
+    // Assert: unsupported method shape must not fabricate E2018 on receiver move.
+    assert!(
+        diagnostics.iter().all(|diagnostic| diagnostic.code != "E2018"),
+        "参数表不含receiver的方法绑定shape必须guard返回，不得panic或误报E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_namespace_import_maps_receiver() {
+    // Arrange: plain `use lib` imports namespace; inferred pb has nominal module-lib type.
+    let source = r#"use lib
+main: () -> Void = {
+    pb = lib.make_method_owned(3)
+    r: &Int = pb.get()
+    moved = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "use lib 命名空间导入后 pb.get() 必须按模块化方法身份映射pb.x并E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_method_same_type_name_modules_do_not_overwrite() {
+    // Arrange: alpha.MethodOwned.get returns .x; beta.MethodOwned.get returns .y.
+    // Both bare type/method names collide, but canonical DefPath identities include module keys.
+    let alpha = r#"MethodOwned: Type = { x: Int, y: Int, keep: Vec(Int) }
+MethodOwned.get: (self: &MethodOwned) -> &Int = (self) => &self.x
+"#;
+    let beta = r#"MethodOwned: Type = { x: Int, y: Int, keep: Vec(Int) }
+MethodOwned.get: (self: &MethodOwned) -> &Int = (self) => &self.y
+"#;
+    let source = r#"use alpha.{MethodOwned as A}
+use beta.{MethodOwned as B}
+main: () -> Void = {
+    mut pa: A = A(3, 4, [1])
+    mut pb: B = B(5, 6, [2])
+    ra: &Int = pa.get()
+    rb: &Int = pb.get()
+    pa.x = 30
+    pb.y = 60
+    va: Bool = ra == 3
+    vb: Bool = rb == 6
+    return
+}
+main()
+"#;
+    let line_x = line_of(source, "pa.x = 30");
+    let line_y = line_of(source, "pb.y = 60");
+
+    // Act
+    let diagnostics = check_cross_modules_diagnostics(&[("alpha", alpha), ("beta", beta)], source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == line_x)
+        }) && diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == line_y)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "同名 MethodOwned.get 分属alpha/beta时必须各保留.x/.y映射，写pa.x({line_x})与pb.y({line_y})均E2018，实际: {diagnostics:?}"
     );
 }

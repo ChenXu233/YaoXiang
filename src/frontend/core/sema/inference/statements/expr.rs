@@ -92,14 +92,8 @@ impl StatementChecker {
                                 &self.generic_fn_type_bounds,
                                 Some(&self.module_namespaces),
                             );
-                        let mutable = self
-                            .scope
-                            .get_var_info(var_name)
-                            .is_some_and(|info| info.is_mut);
-                        self.scope.set_return_function_target(
-                            var_name,
-                            if mutable { None } else { return_target },
-                        );
+                        self.scope
+                            .set_return_function_target(var_name, return_target);
                     }
                     return Ok(MonoType::Void);
                 }

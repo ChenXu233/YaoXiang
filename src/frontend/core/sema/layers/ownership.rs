@@ -3137,10 +3137,18 @@ impl OwnershipChecker {
         }
         let type_name = match &cur {
             crate::frontend::core::types::MonoType::Struct(st) => st.identity.clone(),
+            crate::frontend::core::types::MonoType::Generic { name, .. } => name.clone(),
             crate::frontend::core::types::MonoType::TypeRef(n) => n.clone(),
             _ => return None,
         };
-        let method = env.get_method_binding(type_name.bare(), field)?;
+        // 身份直查优先，保留模块键与同名类型区分；`get_method_binding` 的写名
+        // 解析回退服务尚未携带完整身份的本地面旧形态。
+        let canonical_path = DefPath::method(type_name.module(), type_name.bare(), field);
+        let method = env
+            .method_bindings
+            .get(&canonical_path)
+            .or_else(|| env.get_method_binding(type_name.bare(), field))?
+            .clone();
         let crate::frontend::core::types::MonoType::Fn {
             params,
             return_type,
@@ -3162,9 +3170,12 @@ impl OwnershipChecker {
             }
             _ => ParamOwnership::Move,
         };
-        let recv_own = own_of(&params[0]);
+        // 无 receiver 形参的绑定 shape（包装/柯里化等）不归本切片；必须返回 None，
+        // 不能索引 params[0] panic，也不能据此伪造 E2018 或放行成功绑定。
+        let receiver_param = params.first()?;
+        let recv_own = own_of(receiver_param);
         let arg_owns = params.iter().skip(1).take(arg_count).map(own_of).collect();
-        let summary_key = method_borrow_summary_key(type_name.bare(), field);
+        let summary_key = method_borrow_summary_key(type_name.module(), type_name.bare(), field);
         let returns_shared_borrow = matches!(
             return_type.as_ref(),
             crate::frontend::core::types::MonoType::Ref { .. }

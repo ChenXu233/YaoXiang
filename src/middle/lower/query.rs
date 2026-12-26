@@ -489,7 +489,32 @@ impl AstToIrGenerator {
         let Some(sema_nominal) = self.registered_nominal_of_type(sema_ty) else {
             return false;
         };
-        frame_nominal != sema_nominal
+        if frame_nominal != sema_nominal {
+            return true;
+        }
+        // 同一泛型头的不同确定实例化（如 Pair(Vec3) 被 main 同名局部 p: Pair(Int)
+        // 覆盖）也是冲突；仅比较已确定实参的 Generic 应用，其他复合仍由 sema 解析。
+        match (frame_ty, sema_ty) {
+            (
+                MonoType::Generic {
+                    name: frame_name,
+                    args: frame_args,
+                },
+                MonoType::Generic {
+                    name: sema_name,
+                    args: sema_args,
+                },
+            ) if frame_name == sema_name => {
+                frame_args != sema_args
+                    && frame_args
+                        .iter()
+                        .all(|arg| self.is_determinate_nominal_argument(arg))
+                    && sema_args
+                        .iter()
+                        .all(|arg| self.is_determinate_nominal_argument(arg))
+            }
+            _ => false,
+        }
     }
 
     fn registered_nominal_of_type(
