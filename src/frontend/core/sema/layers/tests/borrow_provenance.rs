@@ -4521,3 +4521,227 @@ main()
         "捕获环境引用的闭包不得静默放行；应由借用来源E4023或既有捕获屏障E1001拒绝且不得伪造E2018，实际: {diagnostics:?}"
     );
 }
+
+#[test]
+fn test_returned_borrow_callable_struct_field_reports_e4023() {
+    // Arrange: record field f stores a lambda value, but this narrow slice does not retain
+    // per-field closure identities; the call still returns &Int and must not be silent.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Holder: Type = { f: (p: &Owned) -> &Int }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    h: Holder = Holder(get)
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = h.f(&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let call_line = line_of(source, "r: &Int = h.f(&pb)");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == call_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "Holder.f取自结构字段无稳定闭包身份，返回&Int的调用行 `{call_line}` 必须保守E4023且不静默/E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_struct_field_write_control_stays_conservative() {
+    // Arrange: callable field call is conservatively rejected; a later pb.x write must not
+    // create fabricated result tokens or suppress the call-site E4023.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Holder: Type = { f: (p: &Owned) -> &Int }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    h: Holder = Holder(get)
+    mut pb: Owned = Owned(3, 4, [5])
+    r: &Int = h.f(&pb)
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let call_line = line_of(source, "r: &Int = h.f(&pb)");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == call_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "结构字段callable无已证来源时调用行 `{call_line}` 保守E4023，写pb.x不得伪造借用结果E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_array_static_index_reports_e4023() {
+    // Arrange: list element is a callable returning &Int; static index alone is insufficient
+    // in this conservative slice without retained per-element closure provenance.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    fs: Vec((p: &Owned) -> &Int) = [get]
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = fs[0](&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let call_line = line_of(source, "r: &Int = fs[0](&pb)");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == call_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "数组callable fs[0]返回&Int但无稳定闭包身份，调用行 `{call_line}` 必须保守E4023不得静默/E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_callable_array_dynamic_index_reports_e4023() {
+    // Arrange: runtime index i may select any callable; cannot pin lambda identity statically.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    fs: Vec((p: &Owned) -> &Int) = [get]
+    i: Int = 0
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = fs[i](&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let call_line = line_of(source, "r: &Int = fs[i](&pb)");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == call_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "动态下标fs[i]无法静态确定callable，返回&Int的调用行 `{call_line}` 必须保守E4023且不得静默/E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_destructure_closure_shadows_module_getter_and_borrows_first_argument() {
+    // Arrange: tuple destructuring locally binds get to a lambda borrowing its first argument.
+    // A module-level get exists with the same name but returns &b.x; it must not be reused.
+    let source = r#"OwnedPoint: Type = { x: Int, y: Int, keep: Vec(Int) }
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, 2, [3])
+    pb: OwnedPoint = OwnedPoint(7, 8, [9])
+    (get, unused) = ((a: &OwnedPoint, b: &OwnedPoint) => &a.x, 0)
+    r: &Int = get(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 1
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert: local destructured lambda returns &a.x, so live Move pa must be E2018.
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
+        }),
+        "解构绑定的局部get遮蔽模块getter后应追踪局部lambda来源&a.x，Move pa必须E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_destructure_closure_shadowing_does_not_borrow_second_argument() {
+    // Arrange: same shadowed local get borrows only first actual pa; moving second actual pb is safe.
+    let source = r#"OwnedPoint: Type = { x: Int, y: Int, keep: Vec(Int) }
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, 2, [3])
+    pb: OwnedPoint = OwnedPoint(7, 8, [9])
+    (get, unused) = ((a: &OwnedPoint, b: &OwnedPoint) => &a.x, 0)
+    r: &Int = get(&pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 1
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert: must never borrow pb via the obsolete module getter summary.
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E2018"),
+        "局部get来源是&a.x而非模块getter的&b.x，Move pb不得误E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_destructure_non_callable_values_do_not_report_borrow_provenance() {
+    // Arrange: ordinary tuple destructuring values are not callables; no E4023/E2018 should appear.
+    let source = r#"main: () -> Void = {
+    (x, y) = (1, 2)
+    value: Bool = x == 1
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E4023" | "E2018")),
+        "非callable元组解构绑定必须保持普通值语义，不得报E4023/E2018，实际: {diagnostics:?}"
+    );
+}

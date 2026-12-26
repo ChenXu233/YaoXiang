@@ -2063,6 +2063,70 @@ impl OwnershipChecker {
         })
     }
 
+    fn callable_type_returns_shared_borrow(ty: &MonoType) -> bool {
+        match ty {
+            MonoType::Fn { return_type, .. } | MonoType::DepFn { return_type, .. } => {
+                matches!(return_type.as_ref(), MonoType::Ref { .. })
+            }
+            MonoType::Ref { inner, .. } => Self::callable_type_returns_shared_borrow(inner),
+            _ => false,
+        }
+    }
+
+    fn sequence_element_type(
+        &self,
+        ty: &MonoType,
+    ) -> Option<MonoType> {
+        match ty {
+            MonoType::Generic { name, args } if matches!(name.bare(), "Vec" | "Array" | "List") => {
+                args.first().cloned()
+            }
+            MonoType::TypeRef(name) => {
+                let env = unsafe { &*self.env? };
+                env.types
+                    .get(name.bare())
+                    .and_then(|poly| match &poly.body {
+                        MonoType::Struct(st) => st
+                            .instantiated_fields()
+                            .iter()
+                            .find(|field| field.name == "data" || field.name == "items")
+                            .map(|field| field.ty.clone()),
+                        _ => None,
+                    })
+            }
+            _ => None,
+        }
+    }
+
+    /// 结构字段或数组下标取出的函数值没有已证闭包身份：若其静态类型实际
+    /// 返回 Ref，调用点必须保守拒绝；普通数值字段/容器调用不进入此判据。
+    fn stored_callable_returns_shared_borrow(
+        &self,
+        func: &Expr,
+    ) -> bool {
+        match func {
+            Expr::FieldAccess { expr, field, .. } => {
+                let Some((root, mut path)) = Self::receiver_root_and_path(expr) else {
+                    return false;
+                };
+                path.push(field.clone());
+                self.lookup_var_path_type(&root, &path)
+                    .is_some_and(|ty| Self::callable_type_returns_shared_borrow(&ty))
+            }
+            Expr::Index { expr, .. } => {
+                let Some((root, path)) = Self::receiver_root_and_path(expr) else {
+                    return false;
+                };
+                let Some(container) = self.lookup_var_path_type(&root, &path) else {
+                    return false;
+                };
+                self.sequence_element_type(&container)
+                    .is_some_and(|elem| Self::callable_type_returns_shared_borrow(&elem))
+            }
+            _ => false,
+        }
+    }
+
     /// 只为不可变局部绑定记录实际摘要：直接lambda按唯一共享分析器闭合；别名仅
     /// 复制已经解析的源绑定/模块级摘要。可变、捕获或动态值保持Unresolved。
     fn record_local_function_binding(
@@ -4058,6 +4122,8 @@ impl OwnershipChecker {
                     _ => Self::expr_span(func),
                 };
                 let method_sig = self.method_receiver_ownership(func, args.len(), env);
+                let stored_callable_returns_borrow = method_sig.is_none()
+                    && self.stored_callable_returns_shared_borrow(func.as_ref());
                 if let Some(info) = &method_sig {
                     let root = &info.root;
                     let field_path = &info.field_path;
@@ -4197,9 +4263,18 @@ impl OwnershipChecker {
                         strict_local_summary: method_syntax,
                     },
                 };
-                if let Some(failure) =
-                    self.bind_call_returned_borrow(call_site, args, named_args, *call_span)
+                let mut returned_failure =
+                    self.bind_call_returned_borrow(call_site, args, named_args, *call_span);
+                if returned_failure.is_none()
+                    && stored_callable_returns_borrow
+                    && self.last_returned_borrow_tokens.is_empty()
                 {
+                    returned_failure = Some(unproven_provenance(
+                        "callable stored in a struct field or container returns a shared borrow but has no statically proven closure provenance",
+                        *call_span,
+                    ));
+                }
+                if let Some(failure) = returned_failure {
                     results.push(failure);
                 }
                 results
@@ -4669,12 +4744,15 @@ impl OwnershipChecker {
                 } else {
                     None
                 };
+                let mut new_bindings = Vec::with_capacity(names.len());
                 for name in names {
                     let binding = &name.name;
                     let is_new = !self
                         .scope_keys
                         .iter()
                         .any(|scope| scope.contains_key(binding));
+                    self.mark_local_binding_unresolved(binding, is_new);
+                    new_bindings.push(is_new);
                     if !is_new {
                         self.record_overwrite_candidate(binding);
                     }
@@ -4691,6 +4769,29 @@ impl OwnershipChecker {
                     if is_new {
                         if let Some(scope) = self.scope_vars.last_mut() {
                             scope.push(binding.clone());
+                        }
+                    }
+                }
+                // 元组解构的闭包绑定与普通声明同一闭合口径：所有名字先已登记
+                // Unresolved 遮蔽模块同名摘要；仅新绑定且右侧同位置是直接lambda、
+                // 推断确认返回Ref时，才用唯一共享分析器计算实际形参来源。
+                if let crate::ast::Expr::Tuple(elements, _) = rhs.as_ref() {
+                    for ((name, is_new), element) in
+                        names.iter().zip(new_bindings.iter()).zip(elements.iter())
+                    {
+                        if !*is_new {
+                            continue;
+                        }
+                        let crate::ast::Expr::Lambda { params, body, .. } = element else {
+                            continue;
+                        };
+                        if !self.local_function_returns_shared_borrow(&name.name) {
+                            continue;
+                        }
+                        let ambient = self.effective_borrow_summaries();
+                        let summary = summarize_shared_return(params, body, &ambient);
+                        if let Some(scope) = self.local_function_bindings.last_mut() {
+                            scope.insert(name.name.clone(), LocalFunctionBinding::Summary(summary));
                         }
                     }
                 }

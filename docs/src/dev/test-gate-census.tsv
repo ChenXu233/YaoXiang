@@ -96,6 +96,9 @@ test_sar_shifts_negative_lhs_arithmetically	src/backends/interpreter/executor/te
 test_shr_shifts_negative_lhs_logically	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1 assert_nex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_shr_by_zero_keeps_negative_value	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_shr_out_of_range_amount_reports_runtime_error	src/backends/interpreter/executor/tests/shift_semantics.rs	assertx2 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_standard_vm_cancelled_pending_task_returns_typed_cancelled_error	src/backends/interpreter/executor/tests/spawn_error_vm.rs	matchesx4 assertx3 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_standard_vm_dependency_failed_cancel_returns_typed_cancelled_error	src/backends/interpreter/executor/tests/spawn_error_vm.rs	matchesx4 assertx3 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_executor_cancelled_error_with_stack_and_render_keeps_reason_and_message_once	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 matchesx1 assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_standard_vm_unknown_pending_task_returns_typed_scheduler_error	src/backends/interpreter/executor/tests/spawn_error_vm.rs	matchesx3 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_executor_scheduler_error_with_stack_and_render_keeps_variant_once	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 matchesx1 assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_standard_spawn_missing_dependency_returns_typed_spawn_error	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 matchesx3 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -294,6 +297,8 @@ test_yx_generic_record_projection_local_multi_field_t_move_linear_handle_release
 test_yx_generic_record_projection_temporary_multi_field_t_move_linear_handle_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_generic_record_projection_local_resource_siblings_drops_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_generic_record_projection_temporary_resource_siblings_drops_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_generic_record_projection_local_complex_custom_drop_sibling_drops_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_generic_record_projection_temporary_complex_custom_drop_sibling_drops_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_dispatch_roundtrip	src/backends/interpreter/tests/variant_guard.rs	expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_tag_guard_rejects_unwrapped_value	src/backends/interpreter/tests/variant_guard.rs	assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_weak_from_arc	src/backends/interpreter/tests/weak.rs	match_panicx1	待判	两门皆不过；断言为 match + panic! 形态，机器不判其覆盖力	待判
@@ -1179,6 +1184,13 @@ test_returned_borrow_local_closure_dynamic_parameter_reports_e4023	src/frontend/
 test_returned_borrow_local_closure_mutable_reassignment_reports_e4023	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_local_closure_from_factory_reports_e4023	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_local_closure_captured_environment_not_silently_accepted	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx2 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_callable_struct_field_reports_e4023	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_callable_struct_field_write_control_stays_conservative	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_callable_array_static_index_reports_e4023	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_callable_array_dynamic_index_reports_e4023	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_destructure_closure_shadows_module_getter_and_borrows_first_argument	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_destructure_closure_shadowing_does_not_borrow_second_argument	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_destructure_non_callable_values_do_not_report_borrow_provenance	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_defeq_syntactic_identity_is_proved	src/frontend/core/sema/layers/tests/equivalence.rs	matchesx1 assertx2 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_defeq_generic_with_same_literal_argument_is_proved	src/frontend/core/sema/layers/tests/equivalence.rs	assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_defeq_generic_with_different_literal_argument_is_disproved	src/frontend/core/sema/layers/tests/equivalence.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -4077,6 +4089,9 @@ test_native_generic_record_projection_owned_string_releases_once	tests/integrati
 test_native_generic_multifield_projection_local_linear_handle_drops_once_matches_vm	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_generic_multifield_projection_temporary_linear_handle_drops_once_matches_vm	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_generic_multifield_projection_owned_string_releases_once	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_generic_multifield_string_prefix_local_linear_handle_drops_once_matches_vm	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_generic_multifield_string_prefix_temporary_linear_handle_drops_once_matches_vm	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_generic_multifield_owned_string_prefix_local_linear_handle_releases_once	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_ownership_local_shared_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_ownership_atomic_shared_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_spawn_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

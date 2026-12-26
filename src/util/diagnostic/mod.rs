@@ -246,6 +246,9 @@ fn build_runtime_diagnostic(
             let message = error.to_string();
             ErrorCodeDefinition::runtime_error(message.as_str())
         }
+        ExecutorError::Cancelled { message, .. } => {
+            ErrorCodeDefinition::runtime_error(message.as_str())
+        }
         // limit 来自错误变体携带的真实上限（单点事实源是
         // `ExecutorConfig::max_stack_depth`），不再恒传 0。
         ExecutorError::StackOverflow { limit, .. } => ErrorCodeDefinition::stack_overflow(*limit),

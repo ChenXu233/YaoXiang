@@ -883,10 +883,13 @@ impl Interpreter {
                     }
                     TaskOutcome::Cancelled(reason) => {
                         let stack = self.capture_stack();
-                        Err(ExecutorError::runtime(
-                            self.format_cancel_reason(*task_id, &reason),
-                            stack,
-                        ))
+                        let message = self.format_cancel_reason(*task_id, &reason);
+                        Err(ExecutorError::Cancelled {
+                            task_id: *task_id,
+                            reason: reason.clone(),
+                            message,
+                            stack: Some(stack),
+                        })
                     }
                 }
             }

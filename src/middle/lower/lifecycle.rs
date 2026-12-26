@@ -1726,21 +1726,28 @@ pub(crate) fn reconcile_generic_return_aliases_with_mode(
     functions: &mut [FunctionIR],
     cleanup_projection_siblings: bool,
 ) {
-    let returns = generic_param_identity_returns(functions);
+    let returns = generic_param_identity_returns(functions, false);
     if returns.is_empty() {
         return;
     }
-    let projection_cleanups = if cleanup_projection_siblings {
-        generic_projection_cleanup_plans(functions, &returns)
-    } else {
-        HashMap::new()
-    };
-    for function in functions.iter_mut() {
-        if let Some(plan) = projection_cleanups.get(&function.name) {
-            if let Some(proof) = returns.get(&function.name) {
-                insert_generic_projection_sibling_drops(function, proof.param, plan);
+    if cleanup_projection_siblings {
+        let projection_cleanups = generic_projection_cleanup_plans(functions, &returns);
+        for function in functions.iter_mut() {
+            if let Some(plan) = projection_cleanups.get(&function.name) {
+                if let Some(proof) = returns.get(&function.name) {
+                    insert_generic_projection_sibling_drops(function, proof.param, plan);
+                }
             }
         }
+    }
+    apply_generic_return_alias_compensation(functions, &returns);
+}
+
+fn apply_generic_return_alias_compensation(
+    functions: &mut [FunctionIR],
+    returns: &HashMap<String, GenericReturnProof>,
+) {
+    for function in functions.iter_mut() {
         let FunctionBody::Code { blocks, .. } = &mut function.body else {
             continue;
         };
@@ -2130,7 +2137,10 @@ struct GenericReturnProof {
     projection_field: Option<usize>,
 }
 
-fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, GenericReturnProof> {
+fn generic_param_identity_returns(
+    functions: &[FunctionIR],
+    allow_aggregate_custom_siblings: bool,
+) -> HashMap<String, GenericReturnProof> {
     let mut result = HashMap::new();
     for function in functions {
         let Some(flow) = generic_param_origins(function) else {
@@ -2222,9 +2232,12 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, G
                     projection_field: None,
                 },
             );
-        } else if let Some((index, projection_field)) =
-            generic_aggregate_return_param(function, &flow, functions)
-        {
+        } else if let Some((index, projection_field)) = generic_aggregate_return_param(
+            function,
+            &flow,
+            functions,
+            allow_aggregate_custom_siblings,
+        ) {
             result.insert(
                 function.name.clone(),
                 GenericReturnProof {
@@ -2329,9 +2342,8 @@ fn projection_other_field_is_drop_free(ty: &MonoType) -> bool {
     }
 }
 
-/// 受限的自定义 Drop 同侪：类型实现 ...drop，且该类型的全部数据字段都是
-/// 无资源纯标量（直接调用用户钩子即可，无需生成递归聚合 helper）。
-fn projection_simple_custom_drop_target(
+/// 自定义 Drop 同侪的 ...drop 实现目标（类型声明必须唯一）。
+fn projection_custom_drop_target(
     ty: &MonoType,
     functions: &[FunctionIR],
 ) -> Option<String> {
@@ -2360,14 +2372,32 @@ fn projection_simple_custom_drop_target(
     if declarations.len() != 1 {
         return None;
     }
-    let FunctionBody::TypeDecl { body } = &declarations[0].body else {
+    Some(targets[0].name.clone())
+}
+
+/// 窄形自定义 Drop 同侪：类型只含无资源纯标量字段，直接调用钩子即可。
+fn projection_simple_custom_drop_target(
+    ty: &MonoType,
+    functions: &[FunctionIR],
+) -> Option<String> {
+    let target = projection_custom_drop_target(ty, functions)?;
+    let MonoType::TypeRef(name) = ty else {
+        return None;
+    };
+    let bare = name.bare();
+    let type_suffix = format!(".{bare}");
+    let declaration = functions.iter().find(|function| {
+        matches!(function.body, FunctionBody::TypeDecl { .. })
+            && (function.name == bare || function.name.ends_with(&type_suffix))
+    })?;
+    let FunctionBody::TypeDecl { body } = &declaration.body else {
         return None;
     };
     body.fields
         .iter()
         .filter(|field| !field.is_method)
         .all(|field| projection_other_field_is_drop_free(&field.ty))
-        .then(|| targets[0].name.clone())
+        .then_some(target)
 }
 
 fn projection_sibling_is_supported(
@@ -2379,6 +2409,14 @@ fn projection_sibling_is_supported(
         || projection_simple_custom_drop_target(ty, functions).is_some()
 }
 
+fn projection_aggregate_sibling_is_supported(
+    ty: &MonoType,
+    functions: &[FunctionIR],
+) -> bool {
+    projection_sibling_is_supported(ty, functions)
+        || projection_custom_drop_target(ty, functions).is_some()
+}
+
 /// 返回形参经单层或无嵌套聚合构造原样转移的受限证明：仅接受新聚合值中
 /// 恰好出现一次同一形参来源，并按槽位记录来源树；若同一形参出现多次、不同
 /// 参数/分支来源不同或聚合值/形参被其它指令消费则返回 None（保守）。
@@ -2386,6 +2424,7 @@ fn generic_aggregate_return_param(
     function: &FunctionIR,
     flow: &GenericParamOrigins,
     functions: &[FunctionIR],
+    allow_aggregate_custom_siblings: bool,
 ) -> Option<(usize, Option<usize>)> {
     let FunctionBody::Code { blocks, .. } = &function.body else {
         return None;
@@ -2420,6 +2459,11 @@ fn generic_aggregate_return_param(
             (!fields.is_empty()).then(|| (candidate.name.clone(), fields))
         })
         .collect();
+    let sibling_is_supported = |ty: &MonoType| {
+        projection_sibling_is_supported(ty, functions)
+            || (allow_aggregate_custom_siblings
+                && projection_aggregate_sibling_is_supported(ty, functions))
+    };
     let param_projection_is_supported = |origin: usize, field: usize| -> bool {
         let Some(param) = function.params.get(origin) else {
             return false;
@@ -2435,7 +2479,7 @@ fn generic_aggregate_return_param(
                     .iter()
                     .enumerate()
                     .filter(|(index, _)| *index != field)
-                    .all(|(_, ty)| projection_sibling_is_supported(ty, functions))
+                    .all(|(_, ty)| sibling_is_supported(ty))
         })
     };
     let mut value_trees: HashMap<u32, ParamReturnTree> = flow
@@ -2645,9 +2689,9 @@ fn generic_aggregate_return_param(
                                 if let Operand::Value(value) = operand {
                                     children.push(value.0);
                                 }
-                            } else if fields.is_some_and(|fields| {
-                                !projection_sibling_is_supported(&fields[slot], functions)
-                            }) {
+                            } else if fields
+                                .is_some_and(|fields| !sibling_is_supported(&fields[slot]))
+                            {
                                 supported = false;
                                 break;
                             }
@@ -2845,12 +2889,11 @@ fn generic_projection_cleanup_plans(
     plans
 }
 
-fn generic_projection_sibling_cleanup_plan(
+fn generic_projection_concrete_fields(
     function: &FunctionIR,
     functions: &[FunctionIR],
     param_index: usize,
-    projected_field: usize,
-) -> Option<Vec<ProjectionSiblingCleanup>> {
+) -> Option<Vec<MonoType>> {
     let MonoType::Generic { name, args } = function.params.get(param_index)? else {
         return None;
     };
@@ -2879,6 +2922,16 @@ fn generic_projection_sibling_cleanup_plan(
             }
         })
         .collect();
+    Some(fields)
+}
+
+fn generic_projection_sibling_cleanup_plan(
+    function: &FunctionIR,
+    functions: &[FunctionIR],
+    param_index: usize,
+    projected_field: usize,
+) -> Option<Vec<ProjectionSiblingCleanup>> {
+    let fields = generic_projection_concrete_fields(function, functions, param_index)?;
     if projected_field >= fields.len() {
         return None;
     }
@@ -2905,15 +2958,44 @@ fn insert_generic_projection_sibling_drops(
     if plan.is_empty() {
         return;
     }
-    let FunctionBody::Code { blocks, locals, .. } = &mut function.body else {
+    let FunctionBody::Code { locals, .. } = &mut function.body else {
         return;
     };
-    let mut temps = Vec::with_capacity(plan.len());
+    let mut steps = Vec::with_capacity(plan.len());
     for (field, ty, target) in plan {
         let slot = locals.len();
         locals.push(LocalSlot::temp(ty.clone()));
-        temps.push((slot, *field, target.clone()));
+        let temp = Operand::Local(slot);
+        let drop = if let Some(target) = target {
+            Instruction::Call {
+                dst: Some(temp.clone()),
+                func: Operand::Const(ConstValue::String(target.clone())),
+                args: vec![temp],
+                span: Span::dummy(),
+                def: None,
+            }
+        } else {
+            Instruction::Drop {
+                src: temp,
+                span: Span::dummy(),
+            }
+        };
+        steps.push((*field, slot, drop));
     }
+    insert_projection_cleanup_steps(function, param_index, &steps);
+}
+
+fn insert_projection_cleanup_steps(
+    function: &mut FunctionIR,
+    param_index: usize,
+    steps: &[(usize, usize, Instruction)],
+) {
+    if steps.is_empty() {
+        return;
+    }
+    let FunctionBody::Code { blocks, .. } = &mut function.body else {
+        return;
+    };
     let mut old_to_new = Vec::new();
     let mut new_len = 0usize;
     for block in blocks.iter_mut() {
@@ -2922,26 +3004,15 @@ fn insert_generic_projection_sibling_drops(
             old_to_new.push(new_len);
             if matches!(instruction, Instruction::Ret { .. }) {
                 let span = instruction.span();
-                for (slot, field, target) in &temps {
-                    let temp = Operand::Local(*slot);
+                for (field, slot, drop) in steps {
                     out.push(Instruction::LoadField {
-                        dst: temp.clone(),
+                        dst: Operand::Local(*slot),
                         src: Operand::Local(param_index),
                         field: *field,
                         span,
                     });
                     new_len += 1;
-                    if let Some(target) = target {
-                        out.push(Instruction::Call {
-                            dst: Some(temp.clone()),
-                            func: Operand::Const(ConstValue::String(target.clone())),
-                            args: vec![temp],
-                            span,
-                            def: None,
-                        });
-                    } else {
-                        out.push(Instruction::Drop { src: temp, span });
-                    }
+                    out.push(drop.clone());
                     new_len += 1;
                 }
             }
@@ -2951,6 +3022,40 @@ fn insert_generic_projection_sibling_drops(
         block.instructions = out;
     }
     remap_block_jump_targets(blocks, &old_to_new);
+}
+
+fn generic_typed_projection_cleanup_plans(
+    functions: &[FunctionIR],
+    returns: &HashMap<String, GenericReturnProof>,
+) -> HashMap<String, Vec<(usize, MonoType)>> {
+    let mut plans = HashMap::new();
+    for function in functions {
+        let Some(proof) = returns.get(&function.name) else {
+            continue;
+        };
+        let Some(projected_field) = proof.projection_field else {
+            continue;
+        };
+        let Some(fields) = generic_projection_concrete_fields(function, functions, proof.param)
+        else {
+            continue;
+        };
+        let mut plan = Vec::new();
+        for (index, ty) in fields.iter().enumerate() {
+            if index == projected_field || projection_other_field_is_drop_free(ty) {
+                continue;
+            }
+            if !projection_aggregate_sibling_is_supported(ty, functions) {
+                plan.clear();
+                break;
+            }
+            plan.push((index, ty.clone()));
+        }
+        if !plan.is_empty() {
+            plans.insert(function.name.clone(), plan);
+        }
+    }
+    plans
 }
 
 fn operand_has_param_origin(
@@ -3204,6 +3309,65 @@ fn generic_consumed_move_drop_replacements(
 }
 
 impl AstToIrGenerator {
+    /// 单文件/整程序最终 IR 的投影 sibling 清理：复用 typed_drop 生成 String、
+    /// 简单自定义 Drop 与带资源字段的显式 Drop 类型所需的精确释放/聚合 helper。
+    pub(in crate::middle) fn reconcile_generic_return_aliases_with_typed_siblings(
+        &mut self,
+        functions: &mut [FunctionIR],
+    ) -> Result<(), Diagnostic> {
+        let returns = generic_param_identity_returns(functions, true);
+        if returns.is_empty() {
+            return Ok(());
+        }
+        let plans = generic_typed_projection_cleanup_plans(functions, &returns);
+        apply_generic_return_alias_compensation(functions, &returns);
+        for function in functions.iter_mut() {
+            let Some(proof) = returns.get(&function.name).copied() else {
+                continue;
+            };
+            let Some(plan) = plans.get(&function.name) else {
+                continue;
+            };
+            self.insert_generic_projection_typed_sibling_drops(function, proof.param, plan)?;
+        }
+        Ok(())
+    }
+
+    fn insert_generic_projection_typed_sibling_drops(
+        &mut self,
+        function: &mut FunctionIR,
+        param_index: usize,
+        plan: &[(usize, MonoType)],
+    ) -> Result<(), Diagnostic> {
+        if plan.is_empty() {
+            return Ok(());
+        }
+        let span = match &function.body {
+            FunctionBody::Code { blocks, .. } => blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .find_map(|instruction| {
+                    matches!(instruction, Instruction::Ret { .. }).then(|| instruction.span())
+                })
+                .unwrap_or(Span::dummy()),
+            FunctionBody::TypeDecl { .. } => Span::dummy(),
+        };
+        let mut steps = Vec::with_capacity(plan.len());
+        {
+            let FunctionBody::Code { locals, .. } = &mut function.body else {
+                return Ok(());
+            };
+            for (field, ty) in plan {
+                let slot = locals.len();
+                locals.push(LocalSlot::temp(ty.clone()));
+                let drop = self.typed_drop(Operand::Local(slot), ty.clone(), span)?;
+                steps.push((*field, slot, drop));
+            }
+        }
+        insert_projection_cleanup_steps(function, param_index, &steps);
+        Ok(())
+    }
+
     /// 泛型函数体在单态化前把 T 当 Move/无 Drop，形参 T 在体内不会发用户 Drop；
     /// 调用方若把拥有的 Move+Drop 值（如只实现 Drop 的 LinearHandle）传给安全消费
     /// 泛型形参，调用点的值释放 Drop 仍是通用 Instruction::Drop（无用户 Drop）。

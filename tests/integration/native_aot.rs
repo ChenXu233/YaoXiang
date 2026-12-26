@@ -11314,6 +11314,144 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_generic_multifield_string_prefix_local_linear_handle_drops_once_matches_vm() {
+        // Arrange：Box(prefix:String,v:T) 的局部投影；LinearHandle v 须 Drop 一次，String prefix 与它同生命周期。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    prefix: String,\n",
+            "    v: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(\"heap-prefix\", v)\n",
+            "unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }\n",
+            "main: () -> Void = {\n",
+            "    resource = LinearHandle(31)\n",
+            "    box = wrap(resource)\n",
+            "    extracted = unwrap_v(box)\n",
+            "    io.println(extracted.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_multifield_string_prefix_local_linear_handle",
+            "31\ndrop:\n31\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "local String-prefix generic projection must match VM and Drop LinearHandle once at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_generic_multifield_string_prefix_temporary_linear_handle_drops_once_matches_vm()
+    {
+        // Arrange：Box(prefix:String,v:T) 的临时 wrap→unwrap_v；LinearHandle v 只随返回值释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    prefix: String,\n",
+            "    v: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(\"heap-prefix\", v)\n",
+            "unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }\n",
+            "main: () -> Void = {\n",
+            "    io.println(\"before\")\n",
+            "    extracted = unwrap_v(wrap(LinearHandle(33)))\n",
+            "    io.println(extracted.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_multifield_string_prefix_temporary_linear_handle",
+            "before\n33\ndrop:\n33\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "temporary String-prefix generic projection must match VM and Drop LinearHandle once at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_generic_multifield_owned_string_prefix_local_linear_handle_releases_once() {
+        // Arrange：wrap 在 Box(prefix:String,v:T) 的 prefix 位放入运行时拥有的 String（concat），投影 v 后 sibling prefix 须释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    prefix: String,\n",
+            "    v: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(\"heap-\" + \"prefix\", v)\n",
+            "unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }\n",
+            "main: () -> Void = {\n",
+            "    resource = LinearHandle(35)\n",
+            "    box = wrap(resource)\n",
+            "    extracted = unwrap_v(box)\n",
+            "    io.println(extracted.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_multifield_owned_prefix_local_linear_handle",
+            "35\ndrop:\n35\n",
+        );
+        let traces = native_owned_rc_traces(
+            source,
+            "generic_multifield_owned_prefix_local_linear_handle_rc",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "local owned String-prefix projection must match VM and Drop LinearHandle once at O0/O2: {failures:?}"
+        );
+        assert_eq!(
+            traces,
+            [(2, 2, 0), (2, 2, 0)],
+            "owned String prefix sibling and Box must each be released once per O0/O2 backend (alloc=Box+String, free, live): {traces:?}"
+        );
+    }
+
+    #[test]
     fn test_native_std_ownership_local_shared_is_rejected_with_location() {
         // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
         let source = concat!(

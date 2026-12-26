@@ -5636,3 +5636,97 @@ fn test_yx_generic_record_projection_temporary_resource_siblings_drops_once() {
         "temporary resource-sibling projection must not leak its LinearHandle value"
     );
 }
+
+#[test]
+fn test_yx_generic_record_projection_local_complex_custom_drop_sibling_drops_once() {
+    // Arrange：Prefix{value:Int,label:String} 自带显式 Drop；Box<T>{prefix:Prefix,v:T} 的 local 投影须释放整个 sibling 一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        use std.assert
+        mut prefix_drops: Int = 0
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Prefix: Type = { value: Int, label: String, Drop(Prefix) }
+        Prefix.drop: (self: Prefix) -> Void = (self) => {
+            prefix_drops = prefix_drops + 1
+            return
+        }
+        prefix_drops_value: () -> Int = () => prefix_drops
+        Box: (T: Type) -> Type = { prefix: Prefix, v: T }
+        wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(Prefix(0, "label"), v)
+        unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }
+        main: () -> Void = {
+            resource = LinearHandle(1)
+            box = wrap(resource)
+            extracted = unwrap_v(box)
+            assert.assert(prefix_drops_value() == 1, "local projection must Drop its complex Prefix sibling exactly once")
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "local complex custom-Drop sibling projection must execute without leak, double drop or missing sibling Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "local complex custom-Drop sibling projection must Drop its LinearHandle value exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "local complex custom-Drop sibling projection must not leak its LinearHandle value"
+    );
+}
+
+#[test]
+fn test_yx_generic_record_projection_temporary_complex_custom_drop_sibling_drops_once() {
+    // Arrange：临时 wrap(LinearHandle)→Box<T>{prefix:Prefix,v:T}→unwrap_v；Prefix helper 与返回 v 各一次，不得整 Box 再 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        use std.assert
+        mut prefix_drops: Int = 0
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Prefix: Type = { value: Int, label: String, Drop(Prefix) }
+        Prefix.drop: (self: Prefix) -> Void = (self) => {
+            prefix_drops = prefix_drops + 1
+            return
+        }
+        prefix_drops_value: () -> Int = () => prefix_drops
+        Box: (T: Type) -> Type = { prefix: Prefix, v: T }
+        wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(Prefix(0, "label"), v)
+        unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }
+        main: () -> Void = {
+            extracted = unwrap_v(wrap(LinearHandle(2)))
+            assert.assert(prefix_drops_value() == 1, "temporary projection must Drop its complex Prefix sibling exactly once")
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "temporary complex custom-Drop sibling projection must execute without leak, double drop or missing sibling Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "temporary complex custom-Drop sibling projection must Drop its LinearHandle value exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "temporary complex custom-Drop sibling projection must not leak its LinearHandle value"
+    );
+}

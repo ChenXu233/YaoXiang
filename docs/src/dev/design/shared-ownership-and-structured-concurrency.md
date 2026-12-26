@@ -464,9 +464,21 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   generic_struct_instance_scalar按args.len假设每参数一字段，而构造已按TypeDeclBody两字段。analysis
   保存泛型字段模板形状（字段序/具体标量/String保留，类型参数槽编码marker）并据模板逐字段实例化、
   嵌套Struct参数替换，旧零长哨兵兼容；未改codegen。新3条feature llvm local/temp LinearHandle一次drop
-  与owned String RC(1,1,0)全绿；相关旧16+新3共19以及全AOT20回归绿。残余：多输出、嵌套投影、非投影
-  兄弟字段含复杂自定义Drop资源或泛型资源的投影仍需通用partial-drop，当前保守未补偿可能有风险；条件
-  不同来源、跨模块不可追踪间接值/保守拒绝泛型形参泄漏仍未覆盖；Option仍为Move
+  与owned String RC(1,1,0)全绿；相关旧16+新3共19以及全AOT20回归绿。
+  复杂资源同侪续扩：单文件generator直接对读取出的sibling Local调用self.typed_drop，复用既有
+  aggregate helper递归精确释放String、自定义Drop及自身含资源字段的显式Drop类型，不再仅限纯标量字段。
+  Box<T>{prefix:Prefix,v:T}，Prefix{value:Int,label:String}+显式Drop local/temp VM新2测全绿：返回
+  LinearHandle DROP1/LIVE0、Prefix Drop hook计数1，内部String经helper释放；projection13→15/
+  generic_record12→14/test_yx_generic32→34/lifecycle162→164/cross10。多文件free linked仍保留
+  String/简单自定义窄路径，复杂自定义sibling多文件未扩。AOT补3新回归：字面量String prefix local/temp
+  VM/O0/O2一次drop；wrap内运行时owned String prefix local O0/O2 RC(2,2,0)（Box结构+String均释放）。
+  另捕获真实AOT红：owned String prefix temporary unwrap_v(wrap(...)) VM/Drop绿但O0/O2
+  RC(2,0,2)泄漏，
+  main临时路径无caller Drop temp Box、callee只释放LoadLocal副本后LLVM retain原temp无人释放；根因
+  lower缺临时aggregate参数部分释放计划，未做不安全LLVM补丁，失败临时用例已撤回，仅保留红证据/
+  位置为后续残。当前AOT总回归23条绿。残余：owned String临时prefix等临时aggregate partial-release
+  泄漏、多输出/嵌套投影、复杂多文件sibling、泛型资源sibling仍需完整partial-drop设计；条件不同来源、
+  跨模块不可追踪间接值/保守拒绝泛型形参泄漏仍未覆盖；Option仍为Move
   （不做 aggregate Dup），非泛型
   `MonoType::Enum`、Struct 字段内别名 Drop 与限定模块别名的 lower 展开
   仍留后续；
@@ -602,8 +614,15 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   执行BinaryOp Add强制等待，旧drive_dag_until把typed RuntimeError::DeadlockOrCycle字符串成Runtime
   ("No ready tasks but target is not finished...")；RuntimeError加Clone/PartialEq/Eq，ExecutorError
   新增内部Scheduler(RuntimeError,Option<Vec<StackFrame>>)，drive_dag_until匹配RuntimeFacadeError::Engine
-  保留typed错误/任务ID，with_stack/Display/diagnostic同走E6007原消息与单次栈。新增2测试，合计
-  spawn_error_vm5（原3+typed Scheduler/诊断单栈）。运行时用户任务panic均已隔离：
+  保留typed错误/任务ID，with_stack/Display/diagnostic同走E6007原消息与单次栈。TaskOutcome::Cancelled
+  也类型化：ExecutorError新增内部Cancelled{task_id,reason:TaskCancelReason,message,stack}，复用既有
+  TaskId/取消原因；message保留format_cancel_reason正文（依赖cause摘要来自运行时现场不可只由reason重建），
+  force_value_in_place不再拼Runtime(format_cancel_reason)。红：显式cancel旧Runtime("Task TaskId(0)
+  cancelled")、依赖失败旧Runtime("...cancelled: dependency failed; causes:...")；修后保Explicit/
+  DependencyFailed{primary,others}/taskid/正文/main栈，with_stack/Display/diagnostic仍E6007单栈。新增
+  3测试（显式/依赖失败/with_stack渲染），spawn_error_vm5→8。残余：字节码暂无cancel/close指令，测试用
+  runtime API预置取消态再VM强制读取；嵌套依赖完整结构化错误链仅保留在message文本，若D1需程序化cause
+  链另设计。运行时用户任务panic均已隔离：
   Standard worker与Embedded/spawn_coop任务体统一包catch_unwind(AssertUnwindSafe)，panic转
   TaskOutcome::Err(TaskFailure::message("task worker panicked: ..."))不伪造Ok/不吞业务Err；
   panic_payload_text仅读&'static str/String否则generic未知文案。Standard经Completed通道回主线程，
@@ -611,9 +630,9 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   failed1/pending0，失败后下一任务TaskId1正常Ok(78)；spawn_coop poll panic经graph.complete写终态、
   清除失效协作任务并唤醒，失败后下一任务TaskId1正常Ok(79)。旧红三条实拿：worker panic造成await永久
   阻塞由3s recv_timeout证；Embedded panic从Runtime::spawn外泄；spawn_coop panic从await_task外泄。
-  修后worker_panic3条、runtime47→49、spawn_error_vm5/task_error_fidelity3/spawn_concurrent1/
+  修后worker_panic3条、runtime47→49、spawn_error_vm8/task_error_fidelity3/spawn_concurrent1/
   diagnostic25绿。残余：仅包运行时用户任务体，Runtime::new/调度器内部/通道操作等宿主panic仍传播；
-  panic=abort不可捕获；非Engine facade错、TaskFailure/取消/无outcome与AsyncState::Error诊断仍保留
+  panic=abort不可捕获；非Engine facade错、TaskFailure/无outcome与AsyncState::Error诊断仍保留
   文本；worker循环自身通道不变量异常未覆盖。正式 YX 可见 std.* 模块/形状/诊断码仍由D1裁决；当前VM
   可达创建失败主要是DependencyNotFound，其余SpawnError变体由facade/嵌套路径测试；生产任务隔离接线、
   完整TaskScope/Future与其余spawn批量失败路径仍归D1；
@@ -756,8 +775,16 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   调用优先本地绑定，动态/捕获不静默。旧7测试中5个负例实得[]漏E2018（direct/path/alias/multi两向），
   修后11条全绿；覆盖live Move/写路径E2018、NLL/无关正例、别名、多来源两owner；另4保守边界动态形参
   高阶、mut重赋值、工厂返回闭包、捕获环境取得合法f(p)后E4023不误套。provenance131→142/layers243→254、
-  clippy lib无警告；只改ownership.rs未复制摘要模型。捕获环境借用仍未建模生命周期，容器/字段函数值、
-  条件选择闭包等未证稳定身份保守E4023。残余：method_borrow_summaries仅用户模块orchestrator填充，
+  clippy lib无警告；只改ownership.rs未复制摘要模型。复审再修P1解构遮蔽：DestructureAssign每个新绑定
+  登记当前scope Unresolved并遮顶层/导入；记录绑定前失效既有名旧摘要；简单tuple RHS元素为直接typed
+  lambda且返回Ref时按同位name复用唯一summarize_shared_return写Summary。旧模块get借b.x，而局部
+  (get,unused)=((typed a,b)=>&a.x,0)误复用模块摘要：Move pa漏E2018、Move pb误E2018；修后3定向绿
+  （Move pa真E2018/Move pb安全/普通非callable tuple无provenance噪声）。容器/字段函数值把静默漏检改
+  保守拒绝：Holder.f及Vec/Array/List的fs[0]/fs[i]旧实际均[]，现ownership识别stored callable字段或
+  容器元素返回Ref但身份未证时调用点E4023，4条真红转绿（Holder.f live/路径写控制、静态/动态索引）；
+  尚不做容器到闭包摘要精确关联，故即使静态可对应也保守E4023，不是已支持容器来源。provenance
+  142→149/layers254→261/clippy lib绿。捕获环境借用仍未建模生命周期，条件选择闭包等未证稳定身份
+  保守E4023。残余：method_borrow_summaries仅用户模块orchestrator填充，
   嵌入std/native无摘要Ref方法调用保守E4023；跨模块泛型仅证单来源borrow_x，多来源/泛型别名未承诺；
   完全无法解析receiver的动态方法分发/复杂链式/接口/泛型TypeVar仍可能走旧未知路径；高阶闭包返回/
   循环调用链/复杂模式与guard别名/聚合/多来源非直接参数字段路径/&mut/非直接来源仍保守或未析取；局部
@@ -766,8 +793,8 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   混合目标/rank-2注解返回与多候选歧义泛型方法 bounds、正式 SpawnError 语言面、共享句柄/任务与
   更广用户 Drop 形态的 AOT 支持集及外部/未注册TypeVar、refinement、借用形参的同名跨函数类型边界仍是 C1 完成前
   未收口项；VM schedule_task/drive_dag_until内部已携带typed
-  SpawnError/ExecutorError::Scheduler(RuntimeError)，
-  但正式YX模块/形状/诊断码与生产任务隔离仍归D1；
+  SpawnError/ExecutorError::Scheduler(RuntimeError)/Cancelled(TaskCancelReason+TaskId+message)，
+  但正式YX模块/形状/诊断码、取消/关闭生产指令与任务隔离仍归D1；
   泛型消费补偿仅覆盖可安全证明的安全形态，返回补偿非完整泛型体所有权重跑；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live

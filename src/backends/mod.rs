@@ -34,8 +34,9 @@ pub mod interpreter;
 pub mod llvm;
 pub mod runtime;
 
+use crate::backends::common::value::TaskId;
 use crate::backends::common::RuntimeValue;
-use crate::backends::runtime::engine::RuntimeError;
+use crate::backends::runtime::engine::{RuntimeError, TaskCancelReason};
 use crate::backends::runtime::SpawnError;
 use crate::middle::bytecode::{BytecodeFunction, BytecodeModule};
 
@@ -107,6 +108,14 @@ pub enum ExecutorError {
     Spawn(SpawnError, Option<Vec<StackFrame>>),
     /// 运行时调度器错误（typed `RuntimeError`，含任务 ID / 依赖图原因），调用栈供源码定位
     Scheduler(RuntimeError, Option<Vec<StackFrame>>),
+    /// 任务取消：保留 typed `TaskCancelReason` 与取消任务 ID；`message` 是捕获时的既有诊断正文
+    /// （依赖 cause 摘要来自运行时现场，不能只从 reason 重建），栈供源码定位。
+    Cancelled {
+        task_id: TaskId,
+        reason: TaskCancelReason,
+        message: String,
+        stack: Option<Vec<StackFrame>>,
+    },
 }
 
 impl ExecutorError {
@@ -134,6 +143,7 @@ impl ExecutorError {
             ExecutorError::FunctionNotFound(_, stack) => stack.as_ref(),
             ExecutorError::Spawn(_, stack) => stack.as_ref(),
             ExecutorError::Scheduler(_, stack) => stack.as_ref(),
+            ExecutorError::Cancelled { stack, .. } => stack.as_ref(),
         }
     }
 
@@ -241,6 +251,7 @@ impl ExecutorError {
             ExecutorError::FunctionNotFound(_, Some(_)) => self,
             ExecutorError::Spawn(_, Some(_)) => self,
             ExecutorError::Scheduler(_, Some(_)) => self,
+            ExecutorError::Cancelled { stack: Some(_), .. } => self,
             // Add stack trace
             ExecutorError::Runtime(msg, None) => ExecutorError::Runtime(msg, Some(stack)),
             ExecutorError::Type(msg, None) => ExecutorError::Type(msg, Some(stack)),
@@ -277,6 +288,17 @@ impl ExecutorError {
             }
             ExecutorError::Spawn(error, None) => ExecutorError::Spawn(error, Some(stack)),
             ExecutorError::Scheduler(error, None) => ExecutorError::Scheduler(error, Some(stack)),
+            ExecutorError::Cancelled {
+                task_id,
+                reason,
+                message,
+                stack: None,
+            } => ExecutorError::Cancelled {
+                task_id,
+                reason,
+                message,
+                stack: Some(stack),
+            },
         }
     }
 }
@@ -382,6 +404,15 @@ impl std::fmt::Display for ExecutorError {
             }
             ExecutorError::Scheduler(error, stack) => {
                 write!(f, "Runtime error: {}", error)?;
+                if let Some(frames) = stack {
+                    for frame in frames {
+                        writeln!(f, "{}", frame)?;
+                    }
+                }
+                Ok(())
+            }
+            ExecutorError::Cancelled { message, stack, .. } => {
+                write!(f, "Runtime error: {}", message)?;
                 if let Some(frames) = stack {
                     for frame in frames {
                         writeln!(f, "{}", frame)?;
