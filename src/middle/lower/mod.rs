@@ -165,6 +165,12 @@ pub struct AstToIrGenerator {
     /// 未定型的捕获不登记——「不知道」不写成 `TypeRef("?")` 以外的形态。
     pub(super) frame_upvalue_types: HashMap<usize, MonoType>,
 
+    /// 当前词法函数/路径作用域内的泛型参数名（当前函数 own 的声明，加上外层
+    /// 词法函数可引用的泛型参数）。按现有 NestedBodyGuard 帧边界保存/恢复：
+    /// 进入子函数体继承外层词法参数并追加本函数 own 参数，离开还原，避免串到
+    /// 无关兄弟/顶层函数。仅作当前帧类型事实的归属判据，不参与类型推断。
+    pub(super) current_generic_params: Vec<String>,
+
     /// FFI 库绑定
     pub(super) ffi_libs: Vec<crate::middle::ir::ir::FfiLibBinding>,
     /// 编译期 FFI 库变量绑定表（`mylib = Native.c("libdemo")` → `("c", "libdemo")`）
@@ -466,6 +472,7 @@ impl AstToIrGenerator {
             local_fn_value_types: HashMap::new(),
             frame_slot_types: HashMap::new(),
             frame_upvalue_types: HashMap::new(),
+            current_generic_params: Vec::new(),
             ffi_libs: Vec::new(),
             ffi_lib_vars: HashMap::new(),
             ffi_bindings: Vec::new(),

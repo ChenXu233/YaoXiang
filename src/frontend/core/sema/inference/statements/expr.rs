@@ -92,8 +92,15 @@ impl StatementChecker {
                                 &self.generic_fn_type_bounds,
                                 Some(&self.module_namespaces),
                             );
+                        let return_target_dependencies =
+                            super::super::function_alias::collect_return_target_dependencies(
+                                right,
+                                &self.scope,
+                            );
                         self.scope
                             .set_return_function_target(var_name, return_target);
+                        self.scope
+                            .set_return_target_dependencies(var_name, return_target_dependencies);
                     }
                     return Ok(MonoType::Void);
                 }

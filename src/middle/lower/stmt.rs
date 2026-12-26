@@ -527,6 +527,20 @@ impl AstToIrGenerator {
         };
         self.register_type_bindings(type_name, &[binding_entry]);
 
+        let method_generic_params = {
+            let type_positions = [method_type];
+            let extracted = crate::ast::extract_generic_param_names(
+                signature,
+                &type_positions,
+                &self.type_level,
+            );
+            if extracted.is_empty() {
+                None
+            } else {
+                Some(extracted.iter().map(|p| p.name.clone()).collect::<Vec<_>>())
+            }
+        };
+
         // #616：返回位是 `Fn` 的**柯里方法**——层切分与闭包包装交给普通函数的
         // 同一实现（`generate_curry_function_ir`）。此前方法面恒走「单层函数 +
         // 实现头当形参」：`Box.get: (self: &Box, N: Int) -> (n: N) -> Int = (n) => n`
@@ -536,7 +550,9 @@ impl AstToIrGenerator {
         if matches!(method_type, ast::Type::Fn { return_type, .. }
             if matches!(return_type.as_ref(), ast::Type::Fn { .. }))
         {
-            return self.generate_curry_function_ir(
+            let saved_generic_len = self.current_generic_params.len();
+            self.note_current_generic_params(method_generic_params.as_deref());
+            let result = self.generate_curry_function_ir(
                 &func_name,
                 method_type,
                 signature,
@@ -544,6 +560,8 @@ impl AstToIrGenerator {
                 constants,
                 None,
             );
+            self.current_generic_params.truncate(saved_generic_len);
+            return result;
         }
 
         // 解析返回类型
@@ -596,6 +614,7 @@ impl AstToIrGenerator {
         // 模块级声明，模块初始化序列的寄存器计数沿用既有口径（接着用子体终值），
         // 不改编号（C1 zero-diff）。#368：模块级已登记的具名槽位随 Drop 原样放回。
         let mut frame = NestedBodyGuard::enter_decl(self);
+        frame.note_current_generic_params(method_generic_params.as_deref());
         frame.next_temp = local_var_start;
         // 本函数是独立寄存器空间——具名高水位随之清零
         frame.temp_high_water = local_var_start;
@@ -732,6 +751,7 @@ impl AstToIrGenerator {
             .map_or(0, |m| m + 1);
         let local_var_start = params.len().max(used_max);
         let mut frame = NestedBodyGuard::enter_decl(self);
+        frame.note_current_generic_params(generic_params.as_deref());
         frame.next_temp = local_var_start;
         // 本函数是独立寄存器空间——具名高水位随之清零
         frame.temp_high_water = local_var_start;

@@ -2273,6 +2273,25 @@ fn collect_return_tree_params(
     }
 }
 
+/// 字段投影返回时，其余未返回字段必须是不承载 Drop 的纯标量（或纯标量元组）；
+/// 这是 lower 的 field_needs_drop 对这些无资源形态的直接判定，保守排除了
+/// 泛型字段、String、自定义/嵌套 Drop 与未知名义类型。
+fn projection_other_field_is_drop_free(ty: &MonoType) -> bool {
+    match ty {
+        MonoType::Int(_)
+        | MonoType::Bool
+        | MonoType::Float(_)
+        | MonoType::Void
+        | MonoType::Never => true,
+        MonoType::Literal { base_type, .. } => projection_other_field_is_drop_free(base_type),
+        MonoType::Refined { base, .. } => projection_other_field_is_drop_free(base),
+        MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
+            args.iter().all(projection_other_field_is_drop_free)
+        }
+        _ => false,
+    }
+}
+
 /// 返回形参经单层或无嵌套聚合构造原样转移的受限证明：仅接受新聚合值中
 /// 恰好出现一次同一形参来源，并按槽位记录来源树；若同一形参出现多次、不同
 /// 参数/分支来源不同或聚合值/形参被其它指令消费则返回 None（保守）。
@@ -2299,7 +2318,22 @@ fn generic_aggregate_return_param(
             (body.fields.len() == 1 && !body.fields[0].is_method).then(|| candidate.name.clone())
         })
         .collect();
-    let param_is_single_field_record = |origin: usize| -> bool {
+    let record_field_types: Vec<(String, Vec<MonoType>)> = functions
+        .iter()
+        .filter_map(|candidate| {
+            let FunctionBody::TypeDecl { body } = &candidate.body else {
+                return None;
+            };
+            let fields: Vec<MonoType> = body
+                .fields
+                .iter()
+                .filter(|field| !field.is_method)
+                .map(|field| field.ty.clone())
+                .collect();
+            (!fields.is_empty()).then(|| (candidate.name.clone(), fields))
+        })
+        .collect();
+    let param_projection_is_drop_free = |origin: usize, field: usize| -> bool {
         let Some(param) = function.params.get(origin) else {
             return false;
         };
@@ -2307,9 +2341,15 @@ fn generic_aggregate_return_param(
             MonoType::Generic { name, .. } | MonoType::TypeRef(name) => name.bare(),
             _ => return false,
         };
-        record_constructors
-            .iter()
-            .any(|name| name.rsplit('.').next() == Some(bare))
+        record_field_types.iter().any(|(name, fields)| {
+            name.rsplit('.').next() == Some(bare)
+                && field < fields.len()
+                && fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| *index != field)
+                    .all(|(_, ty)| projection_other_field_is_drop_free(ty))
+        })
     };
     let mut value_trees: HashMap<u32, ParamReturnTree> = flow
         .value_origins
@@ -2385,11 +2425,11 @@ fn generic_aggregate_return_param(
                     src,
                     field,
                     ..
-                } if *field == 0 => {
+                } => {
                     if let Some(ParamReturnTree::Param(origin)) =
                         return_tree_for_operand(src, flow, &value_trees)
                     {
-                        if param_is_single_field_record(origin) {
+                        if param_projection_is_drop_free(origin, *field) {
                             let children = match src {
                                 Operand::Value(value) => vec![value.0],
                                 _ => Vec::new(),
@@ -2398,7 +2438,7 @@ fn generic_aggregate_return_param(
                                 id.0,
                                 ParamReturnTree::Projection {
                                     param: origin,
-                                    field: 0,
+                                    field: *field,
                                 },
                                 children,
                                 &mut value_trees,
@@ -2498,25 +2538,45 @@ fn generic_aggregate_return_param(
                     func: Operand::Const(ConstValue::String(target)),
                     args,
                     ..
-                } if record_constructors.contains(target) && args.len() == 1 => {
-                    if let Some(child_tree) = return_tree_for_operand(&args[0], flow, &value_trees)
-                    {
+                } if record_constructors.contains(target)
+                    || record_field_types
+                        .iter()
+                        .any(|(name, fields)| name == target && fields.len() == args.len()) =>
+                {
+                    let fields = record_field_types
+                        .iter()
+                        .find(|(name, _)| name == target)
+                        .map(|(_, fields)| fields);
+                    if fields.is_none_or(|fields| fields.len() == args.len()) {
                         let mut slots = BTreeMap::new();
-                        slots.insert(0, child_tree);
-                        let children = match &args[0] {
-                            Operand::Value(value) => vec![value.0],
-                            _ => Vec::new(),
-                        };
-                        changed |= record_return_tree(
-                            id.0,
-                            ParamReturnTree::Aggregate {
-                                kind: AggregateReturnKind::Struct(target.clone()),
-                                slots,
-                            },
-                            children,
-                            &mut value_trees,
-                            &mut tree_children,
-                        );
+                        let mut children = Vec::new();
+                        let mut supported = true;
+                        for (slot, operand) in args.iter().enumerate() {
+                            if let Some(tree) = return_tree_for_operand(operand, flow, &value_trees)
+                            {
+                                slots.insert(slot, tree);
+                                if let Operand::Value(value) = operand {
+                                    children.push(value.0);
+                                }
+                            } else if fields.is_some_and(|fields| {
+                                !projection_other_field_is_drop_free(&fields[slot])
+                            }) {
+                                supported = false;
+                                break;
+                            }
+                        }
+                        if supported && !slots.is_empty() {
+                            changed |= record_return_tree(
+                                id.0,
+                                ParamReturnTree::Aggregate {
+                                    kind: AggregateReturnKind::Struct(target.clone()),
+                                    slots,
+                                },
+                                children,
+                                &mut value_trees,
+                                &mut tree_children,
+                            );
+                        }
                     }
                 }
                 _ => {}
@@ -2651,7 +2711,11 @@ fn generic_aggregate_return_param(
                 func: Operand::Const(ConstValue::String(target)),
                 args,
                 ..
-            } if record_constructors.contains(target) && args.len() == 1 => {
+            } if (record_constructors.contains(target) && args.len() == 1)
+                || record_field_types
+                    .iter()
+                    .any(|(name, fields)| name == target && fields.len() == args.len()) =>
+            {
                 if !allowed_nodes.contains(&id.0) {
                     return None;
                 }

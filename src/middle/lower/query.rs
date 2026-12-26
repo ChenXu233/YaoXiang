@@ -475,9 +475,9 @@ impl AstToIrGenerator {
     /// 构造器调用取类型名；普通函数调用取绑定函数类型的返回类型；其余返回
     /// `None`（调用方落显式未知 `TypeRef("?")`，不静默猜类型）。
     /// 当前帧声明与 sema 按名合并类型是否分别为两个不同的已注册名义类型
-    /// （结构体、和类型或其已确定实参的 Generic 应用，如 Pair(Int)）。仅此形态
-    /// 能确定是跨函数同名形参串型：裸泛型参数、未注册/含 TypeVar/Ref/细化实参
-    /// 的应用都不算，继续以 sema 的解析结果为准。
+    /// （结构体、和类型或其 Generic 应用，如 Pair(Int)/Pair(T)）。TypeRef 泛型
+    /// 实参必须命中当前词法作用域 own 的 generic_param_names；未注册名、外部
+    /// TypeVar、Ref/细化实参都不算，继续以 sema 的解析结果为准。
     fn frame_nominal_conflicts_with_sema(
         &self,
         frame_ty: &MonoType,
@@ -492,8 +492,9 @@ impl AstToIrGenerator {
         if frame_nominal != sema_nominal {
             return true;
         }
-        // 同一泛型头的不同确定实例化（如 Pair(Vec3) 被 main 同名局部 p: Pair(Int)
-        // 覆盖）也是冲突；仅比较已确定实参的 Generic 应用，其他复合仍由 sema 解析。
+        // 同一泛型头的不同实例化（如 Pair(Vec3) 被 main 同名局部 p: Pair(Int)
+        // 覆盖，或 Pair(T) 被 Pair(Int) 覆盖）也是冲突；frame 实参可为确定实参或
+        // 命中当前词法泛型参数集合的 TypeRef，sema 实参必须全确定，其余仍归 sema。
         match (frame_ty, sema_ty) {
             (
                 MonoType::Generic {
@@ -506,9 +507,10 @@ impl AstToIrGenerator {
                 },
             ) if frame_name == sema_name => {
                 frame_args != sema_args
-                    && frame_args
-                        .iter()
-                        .all(|arg| self.is_determinate_nominal_argument(arg))
+                    && frame_args.iter().all(|arg| {
+                        self.is_determinate_nominal_argument(arg)
+                            || self.is_generic_parameter_placeholder(arg)
+                    })
                     && sema_args
                         .iter()
                         .all(|arg| self.is_determinate_nominal_argument(arg))
@@ -534,9 +536,10 @@ impl AstToIrGenerator {
             MonoType::Enum(e) => e.name.clone(),
             MonoType::Generic { name, args }
                 if self.is_registered_nominal(name)
-                    && args
-                        .iter()
-                        .all(|arg| self.is_determinate_nominal_argument(arg)) =>
+                    && args.iter().all(|arg| {
+                        self.is_determinate_nominal_argument(arg)
+                            || self.is_generic_parameter_placeholder(arg)
+                    }) =>
             {
                 name.clone()
             }
@@ -567,6 +570,24 @@ impl AstToIrGenerator {
             MonoType::Generic { name, args } if name.bare() == "String" && args.is_empty() => true,
             _ => self.registered_nominal_of_type(ty).is_some(),
         }
+    }
+
+    /// 当前词法作用域（含本函数 own）的泛型参数占位：必须是裸 TypeRef 且名字
+    /// 已由 lower 在函数/方法/curry/closure 入口登记，不能以未注册名猜测。
+    fn is_generic_parameter_placeholder(
+        &self,
+        ty: &MonoType,
+    ) -> bool {
+        let MonoType::TypeRef(name) = ty else {
+            return false;
+        };
+        let bare = name.bare();
+        !bare.is_empty()
+            && bare != "?"
+            && self
+                .current_generic_params
+                .iter()
+                .any(|param| param == bare)
     }
 
     fn is_registered_nominal(

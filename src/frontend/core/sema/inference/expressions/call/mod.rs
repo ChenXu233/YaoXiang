@@ -285,9 +285,11 @@ impl<'a> ExpressionInferrer<'a> {
             .map(|(_, arg)| self.infer_expr(arg))
             .collect::<Result<Vec<_>, _>>()?;
         let named_types: Vec<&MonoType> = named_types.iter().collect();
-        if let Some(target) =
-            super::super::function_alias::resolve_call_result_function_target(func, self.scope)
-        {
+        if let Some(target) = super::super::function_alias::resolve_call_result_function_target(
+            func,
+            self.scope,
+            self.generic_fn_type_bounds,
+        ) {
             self.record_task_safe_call_with_args(&target, &arg_types, span);
         } else if let crate::ast::Expr::Var(name, _) = func {
             let bound_target = self

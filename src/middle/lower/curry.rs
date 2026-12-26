@@ -410,6 +410,7 @@ impl AstToIrGenerator {
         // curry 的各层是独立指令流——父帧整体摘进 guard，Drop 时原样
         // 返回；每一层在循环内自设基态（见下）。
         let mut frame = NestedBodyGuard::enter(self);
+        frame.note_current_generic_params(generic_params.as_deref());
 
         for (i, layer) in layers.iter().enumerate() {
             let is_innermost = i == layers.len() - 1;

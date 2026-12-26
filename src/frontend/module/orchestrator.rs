@@ -29,7 +29,7 @@ use crate::ast::{Expr, StmtKind};
 use crate::frontend::core::parser::{self, Module};
 use crate::frontend::core::sema::checker::TypeChecker;
 use crate::frontend::core::sema::inference::function_alias::{
-    resolve_block_exit_target_with_resolver, target_has_task_safe_bound, ReturnTargetResolver,
+    resolve_block_exit_evidence_with_resolver, target_has_task_safe_bound, ReturnTargetResolver,
 };
 use crate::frontend::core::sema::SemanticProbe;
 use crate::frontend::core::tokenize;
@@ -1343,7 +1343,7 @@ fn collect_returned_function_targets(
     fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
 ) -> HashMap<String, ReturnedFunctionTarget> {
     let mut function_targets: HashMap<String, String> = HashMap::new();
-    let mut returned_targets: HashMap<String, String> = HashMap::new();
+    let mut returned_targets: HashMap<String, (String, bool)> = HashMap::new();
     for stmt in &ast.items {
         let StmtKind::Assign {
             target,
@@ -1362,8 +1362,8 @@ fn collect_returned_function_targets(
         } else if let Some(value) = value.as_deref() {
             match value {
                 Expr::Var(source, _) => {
-                    if let Some(target) = returned_targets.get(source) {
-                        Some((true, target.clone()))
+                    if let Some((target, conservative)) = returned_targets.get(source) {
+                        Some((true, target.clone(), *conservative))
                     } else {
                         function_targets
                             .get(source)
@@ -1373,7 +1373,7 @@ fn collect_returned_function_targets(
                                     .contains_key(source)
                                     .then_some(source.clone())
                             })
-                            .map(|target| (false, target))
+                            .map(|target| (false, target, false))
                     }
                 }
                 Expr::Lambda { body, .. } => {
@@ -1381,8 +1381,8 @@ fn collect_returned_function_targets(
                         fn_type_bounds,
                         function_targets: &function_targets,
                     };
-                    resolve_block_exit_target_with_resolver(body, &resolver, false)
-                        .map(|target| (true, target))
+                    resolve_block_exit_evidence_with_resolver(body, &resolver, true)
+                        .map(|evidence| (true, evidence.target, evidence.conservative))
                 }
                 _ => None,
             }
@@ -1391,9 +1391,9 @@ fn collect_returned_function_targets(
         };
         function_targets.remove(name);
         returned_targets.remove(name);
-        if let Some((is_return, target)) = selected {
+        if let Some((is_return, target, conservative)) = selected {
             if is_return {
-                returned_targets.insert(name.clone(), target);
+                returned_targets.insert(name.clone(), (target, conservative));
             } else {
                 function_targets.insert(name.clone(), target);
             }
@@ -1401,7 +1401,7 @@ fn collect_returned_function_targets(
     }
     returned_targets
         .into_iter()
-        .filter_map(|(name, local_target)| {
+        .filter_map(|(name, (local_target, conservative))| {
             let bounds = fn_type_bounds.get(&local_target)?.clone();
             let target = DefPath::item(module_key, &local_target).project();
             Some((
@@ -1409,6 +1409,7 @@ fn collect_returned_function_targets(
                 ReturnedFunctionTarget {
                     target,
                     bounds: Some(bounds),
+                    conservative,
                 },
             ))
         })

@@ -5466,3 +5466,79 @@ fn test_yx_generic_record_field_projection_temporary_box_t_move_linear_handle_re
         "field projected from a temporary consumed Box must not leak"
     );
 }
+
+#[test]
+fn test_yx_generic_record_projection_local_multi_field_t_move_linear_handle_releases_once() {
+    // Arrange：Box<T>{x:Int,v:T} 的 local 记录按值消费后投影 v；唯一 Drop 字段应释放一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Box: (T: Type) -> Type = { x: Int, v: T }
+        wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(0, v)
+        unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }
+        main: () -> Void = {
+            resource = LinearHandle(1)
+            box = wrap(resource)
+            extracted = unwrap_v(box)
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "multi-field generic projection from local Box must execute without leak or double drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "multi-field local projection must Drop its LinearHandle field exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "multi-field local projection must not leak its LinearHandle field"
+    );
+}
+
+#[test]
+fn test_yx_generic_record_projection_temporary_multi_field_t_move_linear_handle_releases_once() {
+    // Arrange：临时 wrap(LinearHandle)→Box<T>{x:Int,v:T}→unwrap_v 返回 v；临时 Box 整值不得再 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Box: (T: Type) -> Type = { x: Int, v: T }
+        wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(0, v)
+        unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }
+        main: () -> Void = {
+            extracted = unwrap_v(wrap(LinearHandle(2)))
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "multi-field generic projection from temporary Box must execute without leak or double drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "multi-field temporary projection must Drop its LinearHandle field exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "multi-field temporary projection must not leak its LinearHandle field"
+    );
+}

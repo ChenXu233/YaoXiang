@@ -411,6 +411,14 @@ impl<'a> ExpressionInferrer<'a> {
                         self.module_namespaces,
                     )
                 });
+                let return_target_dependencies = value
+                    .as_deref()
+                    .map(|expr| {
+                        super::super::function_alias::collect_return_target_dependencies(
+                            expr, self.scope,
+                        )
+                    })
+                    .unwrap_or_default();
                 // #313：注解与初值的 unify 校验（镜像 checker 侧 enforce_unify 语义）。
                 // 此前 inferrer 侧丢弃注解，spawn 体/循环体内 `t: Int = "hello"`
                 // 静默通过并按推断类型注册。
@@ -492,6 +500,8 @@ impl<'a> ExpressionInferrer<'a> {
                         self.scope.set_function_target(&name, function_target);
                         self.scope
                             .set_return_function_target(&name, return_function_target);
+                        self.scope
+                            .set_return_target_dependencies(&name, return_target_dependencies);
                         return Ok(MonoType::Void);
                     }
                     BindingAction::Declare => {}
@@ -500,6 +510,8 @@ impl<'a> ExpressionInferrer<'a> {
                 self.scope.set_function_target(&name, function_target);
                 self.scope
                     .set_return_function_target(&name, return_function_target);
+                self.scope
+                    .set_return_target_dependencies(&name, return_target_dependencies);
                 Ok(MonoType::Void)
             }
             // #313：以下语句种类此前落 `_ => Ok(())` 静默跳过——spawn 体/循环体经

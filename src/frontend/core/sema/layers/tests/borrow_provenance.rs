@@ -55,6 +55,19 @@ MethodOwned.recursive: (self: &MethodOwned) -> &Int = (self) => self.recursive()
 make_method_owned: (x: Int) -> MethodOwned = (x) => MethodOwned(x, 4, [5])
 "#;
 
+/// 真实跨模块泛型方法库：类型构造器 Box(T) 与借用 receiver 字段的泛型方法。
+const CROSS_MODULE_GENERIC_METHOD_LIB: &str = r#"Box: (T: Type) -> Type = { x: Int, v: T }
+Box.borrow_x: (T: Type) -> ((self: &Box(T)) -> &Int) = (self) => &self.x
+Box.pick_x: (T: Type) -> ((self: &Box(T), other: &Box(T)) -> &Int) = (self, other) => {
+    if self.x > other.x {
+        return &self.x
+    } else {
+        return &other.x
+    }
+}
+Box.recursive_x: (T: Type) -> ((self: &Box(T)) -> &Int) = (self) => self.recursive_x()
+"#;
+
 fn check_cross_modules_diagnostics(
     libraries: &[(&str, &str)],
     entry_source: &str,
@@ -4036,5 +4049,143 @@ main()
             .iter()
             .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
         "同名 MethodOwned.get 分属alpha/beta时必须各保留.x/.y映射，写pa.x({line_x})与pb.y({line_y})均E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_generic_method_rejects_move_live_receiver() {
+    // Arrange: imported Box(T) generic method borrows self.x; pb lives while result is used.
+    let source = r#"use lib.{Box}
+main: () -> Void = {
+    pb: Box(Vec(Int)) = Box(3, [5])
+    r: &Int = pb.borrow_x()
+    moved: Box(Vec(Int)) = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics =
+        check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_GENERIC_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块泛型 Box(T).borrow_x() live期间Move接收者pb必须E2018且无E1002/E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_generic_method_path_write_invalidates() {
+    // Arrange: generic method result aliases receiver.x; writing pb.x while r lives overlaps.
+    let source = r#"use lib.{Box}
+main: () -> Void = {
+    mut pb: Box(Vec(Int)) = Box(3, [5])
+    r: &Int = pb.borrow_x()
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics =
+        check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_GENERIC_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块泛型方法返回pb.x，live期间写pb.x应在 `{write_line}` 行E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_generic_method_sibling_write_allowed() {
+    // Arrange: borrow_x only projects .x; generic payload field .v is a disjoint sibling.
+    let source = r#"use lib.{Box}
+main: () -> Void = {
+    mut pb: Box(Vec(Int)) = Box(3, [5])
+    r: &Int = pb.borrow_x()
+    pb.v = [9]
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics =
+        check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_GENERIC_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块泛型方法只借.x，写兄弟payload字段pb.v应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_generic_method_allows_nll_move_after_last_use() {
+    // Arrange: result r last used before moving generic receiver pb.
+    let source = r#"use lib.{Box}
+main: () -> Void = {
+    pb: Box(Vec(Int)) = Box(3, [5])
+    r: &Int = pb.borrow_x()
+    value: Bool = r == 3
+    moved: Box(Vec(Int)) = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics =
+        check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_GENERIC_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块泛型方法结果最后使用后Move接收者pb应NLL允许，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_generic_method_allows_unrelated_owner_move() {
+    // Arrange: borrow_x result belongs only to receiver pb; pa is an unrelated Box instance.
+    let source = r#"use lib.{Box}
+main: () -> Void = {
+    pa: Box(Vec(Int)) = Box(1, [2])
+    pb: Box(Vec(Int)) = Box(3, [5])
+    r: &Int = pb.borrow_x()
+    moved: Box(Vec(Int)) = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics =
+        check_cross_modules_diagnostics(&[("lib", CROSS_MODULE_GENERIC_METHOD_LIB)], source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块泛型方法来源仅pb，Move无关owner pa应零诊断，实际: {diagnostics:?}"
     );
 }

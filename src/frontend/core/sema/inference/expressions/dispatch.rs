@@ -122,6 +122,10 @@ impl<'a> ExpressionInferrer<'a> {
                                 self.generic_fn_type_bounds,
                                 self.module_namespaces,
                             );
+                        let return_target_dependencies =
+                            super::super::function_alias::collect_return_target_dependencies(
+                                right, self.scope,
+                            );
                         self.assign_var(
                             var_name,
                             right_ty,
@@ -132,6 +136,8 @@ impl<'a> ExpressionInferrer<'a> {
                         self.scope.set_function_target(var_name, function_target);
                         self.scope
                             .set_return_function_target(var_name, return_function_target);
+                        self.scope
+                            .set_return_target_dependencies(var_name, return_target_dependencies);
                         return Ok(MonoType::Void);
                     }
                     // 字段/下标赋值不是变量重赋值：推断接收者链并记录根绑定写事件。

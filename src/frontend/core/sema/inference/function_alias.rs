@@ -3,7 +3,7 @@
 //! 只解析当前作用域已确认的绑定身份：本地 lambda 遮蔽、传参或分支多目标
 //! 均返回 `None`，调用点不会凭裸名回退到模块同名泛型约束。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::{MonoType, TypeConstraintSolver, TypeVar};
@@ -51,7 +51,9 @@ pub(super) fn resolve_function_target(
                 .contains_key(&qualified)
                 .then_some(qualified)
         }
-        Expr::Call { .. } => resolve_call_result_function_target(expr, scope),
+        Expr::Call { .. } => {
+            resolve_call_result_function_target(expr, scope, generic_fn_type_bounds)
+        }
         _ => None,
     }
 }
@@ -61,15 +63,14 @@ pub(super) fn resolve_function_target(
 pub(super) fn resolve_call_result_function_target(
     expr: &crate::ast::Expr,
     scope: &ScopeManager,
+    generic_fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
 ) -> Option<String> {
     use crate::ast::Expr;
     let Expr::Call { func, .. } = expr else {
         return None;
     };
     match func.as_ref() {
-        Expr::Var(name, _) => scope
-            .get_var_info(name)
-            .and_then(|info| info.return_function_target.clone()),
+        Expr::Var(name, _) => resolve_binding_return_target(name, scope, generic_fn_type_bounds),
         Expr::FieldAccess { expr, field, .. } => {
             let Expr::Var(alias, _) = expr.as_ref() else {
                 return None;
@@ -98,9 +99,7 @@ pub(super) fn resolve_return_function_target(
         Expr::Block(block) => {
             resolve_block_exit_target(block, scope, generic_fn_type_bounds, module_namespaces)
         }
-        Expr::Var(name, _) => scope
-            .get_var_info(name)
-            .and_then(|info| info.return_function_target.clone()),
+        Expr::Var(name, _) => resolve_binding_return_target(name, scope, generic_fn_type_bounds),
         Expr::FieldAccess { expr, field, .. } => {
             let Expr::Var(alias, _) = expr.as_ref() else {
                 return None;
@@ -116,12 +115,41 @@ pub(super) fn resolve_return_function_target(
     }
 }
 
+/// 可变依赖可能在上游重赋值：调用时合并缓存目标与依赖当前目标，
+/// 任一候选带 TaskSafe 约束都优先保守传播，不让动态 wrapper 退化成 None。
+fn resolve_binding_return_target(
+    name: &str,
+    scope: &ScopeManager,
+    generic_fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+) -> Option<String> {
+    let info = scope.get_var_info(name)?;
+    let mut candidates: Vec<String> = info.return_function_target.clone().into_iter().collect();
+    for dependency in &info.return_target_dependencies {
+        let Some(dep_info) = scope.get_var_info(dependency) else {
+            continue;
+        };
+        if let Some(target) = &dep_info.function_target {
+            candidates.push(target.clone());
+        }
+        if let Some(target) = &dep_info.return_function_target {
+            candidates.push(target.clone());
+        }
+    }
+    candidates
+        .iter()
+        .find(|target| target_has_task_safe_bound(generic_fn_type_bounds, target))
+        .cloned()
+        .or_else(|| candidates.into_iter().next())
+}
+
 /// 控制流出口分析结果：`returns` 是可达的提前返回目标（`None` = 无法证明目标的
 /// 返回）；`fallthrough=true` 时表达式还可正常完成，`value` 为其结果目标。
 struct ReturnTargetFlow {
     returns: Vec<Option<String>>,
     fallthrough: bool,
     value: Option<String>,
+    /// `fallthrough` 时除 `value` 之外的其他可能正常出口目标（分支混合时保留全部）。
+    alternative_values: Vec<Option<String>>,
 }
 
 impl ReturnTargetFlow {
@@ -130,6 +158,7 @@ impl ReturnTargetFlow {
             returns: Vec::new(),
             fallthrough: true,
             value,
+            alternative_values: Vec::new(),
         }
     }
 }
@@ -180,6 +209,205 @@ pub(crate) fn target_has_task_safe_bound(
     })
 }
 
+/// lambda 返回目标依赖的可变/作用域绑定：调用点据此重查其当前目标，避免缓存过期。
+pub(super) fn collect_return_target_dependencies(
+    expr: &crate::ast::Expr,
+    scope: &ScopeManager,
+) -> Vec<String> {
+    use crate::ast::Expr;
+    let mut reads = HashSet::new();
+    match expr {
+        Expr::Lambda { params, body, .. } => {
+            let blocked: HashSet<&str> = params.iter().map(|param| param.name.as_str()).collect();
+            collect_read_block(body, &mut reads);
+            reads.retain(|name| !blocked.contains(name.as_str()));
+        }
+        Expr::Var(name, _) => {
+            return scope
+                .get_var_info(name)
+                .map(|info| info.return_target_dependencies.clone())
+                .unwrap_or_default();
+        }
+        _ => {}
+    }
+    let mut deps: Vec<String> = reads
+        .iter()
+        .filter(|name| scope.get_var_info(name).is_some())
+        .cloned()
+        .collect();
+    deps.sort();
+    deps.dedup();
+    deps
+}
+
+fn collect_read_block(
+    block: &crate::ast::Block,
+    reads: &mut HashSet<String>,
+) {
+    for stmt in &block.stmts {
+        collect_read_stmt(stmt, reads);
+    }
+}
+
+fn collect_read_stmt(
+    stmt: &crate::ast::Stmt,
+    reads: &mut HashSet<String>,
+) {
+    use crate::ast::StmtKind;
+    match &stmt.kind {
+        StmtKind::Expr(expr) => collect_read_expr(expr, reads),
+        StmtKind::Assign {
+            value: Some(expr), ..
+        } => collect_read_expr(expr, reads),
+        StmtKind::Assign { value: None, .. } => {}
+        StmtKind::Return(Some(expr)) => collect_read_expr(expr, reads),
+        StmtKind::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => {
+            collect_read_expr(condition, reads);
+            collect_read_block(then_branch, reads);
+            for (cond, branch) in else_if_branches {
+                collect_read_expr(cond, reads);
+                collect_read_block(branch, reads);
+            }
+            if let Some(branch) = else_branch {
+                collect_read_block(branch, reads);
+            }
+        }
+        StmtKind::For { iterable, body, .. } => {
+            collect_read_expr(iterable, reads);
+            collect_read_block(body, reads);
+        }
+        StmtKind::DestructureAssign { rhs, .. } => collect_read_expr(rhs, reads),
+        _ => {}
+    }
+}
+
+fn collect_read_expr(
+    expr: &crate::ast::Expr,
+    reads: &mut HashSet<String>,
+) {
+    use crate::ast::{Expr, FStringSegment};
+    match expr {
+        Expr::Var(name, _) => {
+            reads.insert(name.clone());
+        }
+        Expr::Block(block) => {
+            collect_read_block(block, reads);
+        }
+        Expr::Unsafe { body, .. } => {
+            collect_read_block(body, reads);
+        }
+        Expr::Lambda { body, .. } | Expr::Spawn { body, .. } => {
+            collect_read_block(body, reads);
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => {
+            collect_read_expr(condition, reads);
+            collect_read_block(then_branch, reads);
+            for (cond, branch) in else_if_branches {
+                collect_read_expr(cond, reads);
+                collect_read_block(branch, reads);
+            }
+            if let Some(branch) = else_branch {
+                collect_read_block(branch, reads);
+            }
+        }
+        Expr::Match { expr, arms, .. } => {
+            collect_read_expr(expr, reads);
+            for arm in arms {
+                collect_read_block(&arm.body, reads);
+            }
+        }
+        Expr::While {
+            condition, body, ..
+        } => {
+            collect_read_expr(condition, reads);
+            collect_read_block(body, reads);
+        }
+        Expr::For { iterable, body, .. } | Expr::SpawnFor { iterable, body, .. } => {
+            collect_read_expr(iterable, reads);
+            collect_read_block(body, reads);
+        }
+        Expr::Return(Some(inner), _) => collect_read_expr(inner, reads),
+        Expr::BinOp { left, right, .. } => {
+            collect_read_expr(left, reads);
+            collect_read_expr(right, reads);
+        }
+        Expr::UnOp { expr, .. }
+        | Expr::Cast { expr, .. }
+        | Expr::Try { expr, .. }
+        | Expr::Ref { expr, .. }
+        | Expr::Borrow { expr, .. }
+        | Expr::FieldAccess { expr, .. } => collect_read_expr(expr, reads),
+        Expr::In {
+            elem, container, ..
+        } => {
+            collect_read_expr(elem, reads);
+            collect_read_expr(container, reads);
+        }
+        Expr::Index { expr, index, .. } => {
+            collect_read_expr(expr, reads);
+            collect_read_expr(index, reads);
+        }
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } => {
+            collect_read_expr(func, reads);
+            for arg in args {
+                collect_read_expr(arg, reads);
+            }
+            for (_, arg) in named_args {
+                collect_read_expr(arg, reads);
+            }
+        }
+        Expr::Tuple(elems, _) | Expr::List(elems, _) => {
+            for elem in elems {
+                collect_read_expr(elem, reads);
+            }
+        }
+        Expr::Dict(pairs, _) => {
+            for (key, value) in pairs {
+                collect_read_expr(key, reads);
+                collect_read_expr(value, reads);
+            }
+        }
+        Expr::ListComp {
+            element,
+            generators,
+            ..
+        } => {
+            collect_read_expr(element, reads);
+            for generator in generators {
+                collect_read_expr(&generator.iterable, reads);
+                if let Some(condition) = &generator.condition {
+                    collect_read_expr(condition, reads);
+                }
+            }
+        }
+        Expr::FString { segments, .. } => {
+            for segment in segments {
+                if let FStringSegment::Interpolation { expr, .. } = segment {
+                    collect_read_expr(expr, reads);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ReturnTargetCtx<'a> {
     resolver: &'a dyn ReturnTargetResolver,
@@ -192,7 +420,23 @@ pub(crate) fn resolve_block_exit_target_with_resolver(
 ) -> Option<String> {
     let ctx = ReturnTargetCtx { resolver };
     let flow = analyze_return_block(block, ctx);
-    common_exit_target(&flow, resolver, conservative_mixed)
+    common_exit_evidence(&flow, resolver, conservative_mixed).map(|evidence| evidence.target)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReturnTargetEvidence {
+    pub target: String,
+    pub conservative: bool,
+}
+
+pub(crate) fn resolve_block_exit_evidence_with_resolver(
+    block: &crate::ast::Block,
+    resolver: &dyn ReturnTargetResolver,
+    conservative_mixed: bool,
+) -> Option<ReturnTargetEvidence> {
+    let ctx = ReturnTargetCtx { resolver };
+    let flow = analyze_return_block(block, ctx);
+    common_exit_evidence(&flow, resolver, conservative_mixed)
 }
 
 fn resolve_block_exit_target(
@@ -223,31 +467,40 @@ fn resolve_expr_exit_target(
     let ctx = ReturnTargetCtx {
         resolver: &resolver,
     };
-    common_exit_target(&analyze_return_expr(expr, ctx), &resolver, true)
+    common_exit_evidence(&analyze_return_expr(expr, ctx), &resolver, true)
+        .map(|evidence| evidence.target)
 }
 
-fn common_exit_target(
+fn common_exit_evidence(
     flow: &ReturnTargetFlow,
     resolver: &dyn ReturnTargetResolver,
     conservative_mixed: bool,
-) -> Option<String> {
+) -> Option<ReturnTargetEvidence> {
     let mut exits = flow.returns.clone();
     if flow.fallthrough {
         exits.push(flow.value.clone());
+        exits.extend(flow.alternative_values.iter().cloned());
     }
     let first = exits.first()?.clone();
     if exits.iter().all(|target| target == &first) {
-        return first;
+        return first.map(|target| ReturnTargetEvidence {
+            target,
+            conservative: false,
+        });
     }
     if !conservative_mixed {
         return None;
     }
     // 混合可能出口不能静默丢弃已证约束：任一可能出口带 TaskSafe 约束时，
     // 保守传播该目标令调用点必须接受约束校验（不声称动态路径已知安全）。
-    exits
-        .iter()
-        .flatten()
-        .find_map(|target| resolver.has_task_safe_bound(target).then(|| target.clone()))
+    exits.iter().flatten().find_map(|target| {
+        resolver
+            .has_task_safe_bound(target)
+            .then(|| ReturnTargetEvidence {
+                target: target.clone(),
+                conservative: true,
+            })
+    })
 }
 
 fn analyze_return_block(
@@ -263,6 +516,7 @@ fn analyze_return_block(
         flow.returns.append(&mut next.returns);
         flow.fallthrough = next.fallthrough;
         flow.value = next.value;
+        flow.alternative_values = next.alternative_values;
     }
     flow
 }
@@ -279,6 +533,7 @@ fn analyze_return_stmt(
             returns: vec![None],
             fallthrough: false,
             value: None,
+            alternative_values: Vec::new(),
         },
         StmtKind::If {
             condition,
@@ -298,6 +553,7 @@ fn analyze_return_stmt(
         } => {
             let mut flow = analyze_return_expr(expr, ctx);
             flow.value = None;
+            flow.alternative_values.clear();
             flow
         }
         StmtKind::For { iterable, body, .. } => {
@@ -311,12 +567,14 @@ fn analyze_return_stmt(
         StmtKind::DestructureAssign { rhs, .. } => {
             let mut flow = analyze_return_expr(rhs, ctx);
             flow.value = None;
+            flow.alternative_values.clear();
             flow
         }
         _ => ReturnTargetFlow {
             returns: vec![None],
             fallthrough: true,
             value: None,
+            alternative_values: Vec::new(),
         },
     }
 }
@@ -328,12 +586,14 @@ fn analyze_return_value_expr(
     let mut flow = analyze_return_expr(expr, ctx);
     if flow.fallthrough {
         flow.returns.push(flow.value.clone());
+        flow.returns.append(&mut flow.alternative_values);
         flow.fallthrough = false;
         flow.value = None;
         return flow;
     }
     if !flow.returns.is_empty() {
         flow.value = None;
+        flow.alternative_values.clear();
         return flow;
     }
     // Inner expression definitely terminates without a function-return exit (e.g. break):
@@ -355,6 +615,7 @@ fn analyze_return_if(
             returns,
             fallthrough: false,
             value: None,
+            alternative_values: Vec::new(),
         };
     }
     let mut normal_values: Vec<Option<String>> = Vec::new();
@@ -362,6 +623,7 @@ fn analyze_return_if(
     returns.append(&mut then_flow.returns);
     if then_flow.fallthrough {
         normal_values.push(then_flow.value);
+        normal_values.extend(then_flow.alternative_values);
     }
     let mut else_reachable = true;
     for (cond_expr, branch) in else_if_branches {
@@ -375,6 +637,7 @@ fn analyze_return_if(
         returns.append(&mut branch_flow.returns);
         if branch_flow.fallthrough {
             normal_values.push(branch_flow.value);
+            normal_values.extend(branch_flow.alternative_values);
         }
     }
     if else_reachable {
@@ -383,26 +646,22 @@ fn analyze_return_if(
             returns.append(&mut ef.returns);
             if ef.fallthrough {
                 normal_values.push(ef.value);
+                normal_values.extend(ef.alternative_values);
             }
         } else {
             normal_values.push(None);
         }
     }
     let fallthrough = !normal_values.is_empty();
-    let value = if fallthrough {
-        let first = normal_values[0].clone();
-        if normal_values.iter().all(|v| v == &first) {
-            first
-        } else {
-            None
-        }
-    } else {
-        None
+    let (value, alternative_values) = match normal_values.split_first() {
+        Some((first, rest)) => (first.clone(), rest.to_vec()),
+        None => (None, Vec::new()),
     };
     ReturnTargetFlow {
         returns,
         fallthrough,
         value,
+        alternative_values,
     }
 }
 
@@ -432,6 +691,7 @@ fn analyze_return_expr(
             returns: vec![None],
             fallthrough: false,
             value: None,
+            alternative_values: Vec::new(),
         },
         Expr::Lit(..) | Expr::Var(..) => {
             ReturnTargetFlow::normal(ctx.resolver.resolve_value_target(expr))
@@ -443,6 +703,7 @@ fn analyze_return_expr(
                 returns,
                 fallthrough: true,
                 value: ctx.resolver.resolve_value_target(expr),
+                alternative_values: Vec::new(),
             }
         }
         Expr::Lambda { .. } | Expr::Spawn { .. } => ReturnTargetFlow::normal(None),
@@ -464,6 +725,7 @@ fn analyze_return_expr(
                 returns,
                 fallthrough: true,
                 value: ctx.resolver.resolve_value_target(expr),
+                alternative_values: Vec::new(),
             }
         }
         Expr::BinOp { left, right, .. } => {
@@ -474,6 +736,7 @@ fn analyze_return_expr(
                 returns,
                 fallthrough: true,
                 value: None,
+                alternative_values: Vec::new(),
             }
         }
         Expr::In {
@@ -491,6 +754,7 @@ fn analyze_return_expr(
                 returns,
                 fallthrough: true,
                 value: None,
+                alternative_values: Vec::new(),
             }
         }
         Expr::UnOp { expr, .. }
@@ -504,6 +768,7 @@ fn analyze_return_expr(
                 returns,
                 fallthrough: true,
                 value: None,
+                alternative_values: Vec::new(),
             }
         }
         Expr::Tuple(elems, _) | Expr::List(elems, _) => {
@@ -515,6 +780,7 @@ fn analyze_return_expr(
                 returns,
                 fallthrough: true,
                 value: None,
+                alternative_values: Vec::new(),
             }
         }
         Expr::Dict(pairs, _) => {
@@ -527,6 +793,7 @@ fn analyze_return_expr(
                 returns,
                 fallthrough: true,
                 value: None,
+                alternative_values: Vec::new(),
             }
         }
         Expr::Match { .. }
@@ -539,11 +806,13 @@ fn analyze_return_expr(
             returns: vec![None],
             fallthrough: true,
             value: None,
+            alternative_values: Vec::new(),
         },
         Expr::Break(_) | Expr::Continue(_) => ReturnTargetFlow {
             returns: Vec::new(),
             fallthrough: false,
             value: None,
+            alternative_values: Vec::new(),
         },
     }
 }

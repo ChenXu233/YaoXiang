@@ -427,6 +427,20 @@ impl AstToIrGenerator {
         }
     }
 
+    /// 进入函数/路径体时追加本函数 own 泛型参数名（去重；外层词法参数已保留）。
+    pub(in crate::middle) fn note_current_generic_params(
+        &mut self,
+        names: Option<&[String]>,
+    ) {
+        if let Some(names) = names {
+            for name in names {
+                if !self.current_generic_params.contains(name) {
+                    self.current_generic_params.push(name.clone());
+                }
+            }
+        }
+    }
+
     /// 登记当前帧一个**形参槽**的声明类型（#600；只收确定类型）。
     pub(in crate::middle) fn note_slot_type(
         &mut self,
@@ -776,6 +790,7 @@ struct SavedFrame {
     /// 当前帧的形参槽 / upvalue 声明类型（#600）；随帧边界整体保存/恢复。
     frame_slot_types: std::collections::HashMap<usize, MonoType>,
     frame_upvalue_types: std::collections::HashMap<usize, MonoType>,
+    current_generic_params: Vec<String>,
     ownership_flags: std::collections::HashMap<(usize, String), usize>,
     possibly_unowned_bindings: std::collections::HashSet<(usize, String)>,
     ownership_flag_inits: Vec<Instruction>,
@@ -818,6 +833,9 @@ impl<'a> NestedBodyGuard<'a> {
             value_mode: gen.value_mode,
             frame_slot_types: std::mem::take(&mut gen.frame_slot_types),
             frame_upvalue_types: std::mem::take(&mut gen.frame_upvalue_types),
+            // 词法泛型参数跨函数体边界继承；本函数 own 参数由入口追加，
+            // Drop 时恢复进入前的外层词法集合。
+            current_generic_params: gen.current_generic_params.clone(),
             ownership_flags: std::mem::take(&mut gen.ownership_flags),
             possibly_unowned_bindings: std::mem::take(&mut gen.possibly_unowned_bindings),
             ownership_flag_inits: std::mem::take(&mut gen.ownership_flag_inits),
@@ -847,6 +865,9 @@ impl<'a> NestedBodyGuard<'a> {
             value_mode: gen.value_mode,
             frame_slot_types: std::mem::take(&mut gen.frame_slot_types),
             frame_upvalue_types: std::mem::take(&mut gen.frame_upvalue_types),
+            // 词法泛型参数跨函数体边界继承；本函数 own 参数由入口追加，
+            // Drop 时恢复进入前的外层词法集合。
+            current_generic_params: gen.current_generic_params.clone(),
             ownership_flags: std::mem::take(&mut gen.ownership_flags),
             possibly_unowned_bindings: std::mem::take(&mut gen.possibly_unowned_bindings),
             ownership_flag_inits: std::mem::take(&mut gen.ownership_flag_inits),
@@ -885,6 +906,7 @@ impl Drop for NestedBodyGuard<'_> {
         self.gen.value_mode = self.saved.value_mode;
         self.gen.frame_slot_types = std::mem::take(&mut self.saved.frame_slot_types);
         self.gen.frame_upvalue_types = std::mem::take(&mut self.saved.frame_upvalue_types);
+        self.gen.current_generic_params = std::mem::take(&mut self.saved.current_generic_params);
         self.gen.ownership_flags = std::mem::take(&mut self.saved.ownership_flags);
         self.gen.possibly_unowned_bindings =
             std::mem::take(&mut self.saved.possibly_unowned_bindings);

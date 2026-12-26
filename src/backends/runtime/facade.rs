@@ -286,11 +286,16 @@ impl EmbeddedRuntime {
 
         #[cfg(not(target_arch = "wasm32"))]
         let start = Instant::now();
-        let result = task(&SpawnHandle::noop());
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(&SpawnHandle::noop())));
         #[cfg(not(target_arch = "wasm32"))]
         let exec_time = start.elapsed();
         #[cfg(target_arch = "wasm32")]
         let exec_time = Duration::ZERO;
+        let result = match result {
+            Ok(result) => result,
+            Err(payload) => Err(task_panic_failure(payload)),
+        };
         self.total_exec_time += exec_time;
 
         let outcome = match result {
@@ -465,18 +470,34 @@ impl StandardRuntime {
                 self.graph.mark_running(next)?;
 
                 // Check if it's a cooperative task.
-                if let Some(task) = self.coop_tasks.get_mut(&next) {
+                if self.coop_tasks.contains_key(&next) {
                     let time_slice_enabled = self.graph.stats().pending_count > 0;
                     let start = Instant::now();
-                    let polled = task(time_slice_enabled);
+                    let polled = {
+                        let task = self
+                            .coop_tasks
+                            .get_mut(&next)
+                            .expect("cooperative task exists after contains_key");
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            task(time_slice_enabled)
+                        }))
+                    };
                     let exec_time = start.elapsed();
 
                     match polled {
-                        TaskPoll::Ready(result) => match result {
+                        Ok(TaskPoll::Ready(result)) => match result {
                             Ok(v) => self.graph.complete(next, TaskOutcome::Ok(v), exec_time)?,
                             Err(e) => self.graph.complete(next, TaskOutcome::Err(e), exec_time)?,
                         },
-                        TaskPoll::Pending => self.graph.yield_now(next, exec_time)?,
+                        Ok(TaskPoll::Pending) => self.graph.yield_now(next, exec_time)?,
+                        Err(payload) => {
+                            self.graph.complete(
+                                next,
+                                TaskOutcome::Err(task_panic_failure(payload)),
+                                exec_time,
+                            )?;
+                            self.coop_tasks.remove(&next);
+                        }
                     }
                     continue;
                 }
@@ -622,10 +643,7 @@ fn spawn_worker_threads(
                     task(&spawn_handle)
                 })) {
                     Ok(result) => result,
-                    Err(payload) => Err(TaskFailure::message(format!(
-                        "task worker panicked: {}",
-                        panic_payload_text(payload)
-                    ))),
+                    Err(payload) => Err(task_panic_failure(payload)),
                 };
                 let exec_time = start.elapsed();
                 if msg_tx
@@ -644,9 +662,17 @@ fn spawn_worker_threads(
     (work_tx, threads)
 }
 
+/// 把任务 panic payload 转成既有调度层失败消息（TaskFailure::message），供
+/// Embedded、协作任务与 Standard worker 共用同一语义。
+fn task_panic_failure(payload: Box<dyn std::any::Any + Send>) -> TaskFailure {
+    TaskFailure::message(format!(
+        "task worker panicked: {}",
+        panic_payload_text(payload)
+    ))
+}
+
 /// 从 `catch_unwind` 的 payload 取出可读文本；只信任常见的 `&'static str` / `String`，
 /// 其它类型（无法安全解释）统一给出 generic 文本，不向下转型未知数据。
-#[cfg(not(target_arch = "wasm32"))]
 fn panic_payload_text(payload: Box<dyn std::any::Any + Send>) -> String {
     if let Some(message) = payload.downcast_ref::<&'static str>() {
         (*message).to_string()

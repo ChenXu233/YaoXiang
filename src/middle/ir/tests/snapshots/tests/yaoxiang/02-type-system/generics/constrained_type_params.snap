@@ -48,8 +48,8 @@ module
     value v0: TypeRef("T") @block0
     value v1: TypeRef("?") @block0
     value v2: TypeRef("?") @block0
-    value v3: Generic { name: "Pair", args: [Int(64)] } @block0
-    value v4: Generic { name: "Pair", args: [Int(64)] } @block0
+    value v3: Generic { name: "Pair", args: [TypeRef("T")] } @block0
+    value v4: Generic { name: "Pair", args: [TypeRef("T")] } @block0
     Load v3 <- %0
     LoadField v1 <- v3.0
     Drop v3

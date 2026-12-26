@@ -480,6 +480,7 @@ get_cond = (flag: Bool) => if flag { id } else { id }
 get_early = (flag: Bool) => if { if flag { return id }; true } { id } else { id }
 get_mixed = (flag: Bool) => if flag { id } else { any_id }
 get_dyn = (flag: Bool) => if { if flag { return id }; true } { any_id } else { any_id }
+get_unbound = (flag: Bool) => if { if flag { return any_id }; true } { any_id } else { any_id }
 "#;
 
 #[test]
@@ -780,8 +781,8 @@ main()
 }
 
 #[test]
-fn test_task_safe_cross_module_conditional_getter_mixed_target_not_exported() {
-    // Arrange: conditional branches return different targets id vs any_id, so no target is exported.
+fn test_task_safe_cross_module_conditional_getter_mixed_target_conservatively_rejects() {
+    // Arrange: conditional branches return id vs any_id; exported evidence conservatively keeps bounded id.
     let source = r#"
 use lib
 use std.ownership
@@ -798,18 +799,18 @@ main()
 
     // Assert
     assert!(
-        !result
+        result
             .diagnostics
             .iter()
-            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
-        "mixed-target conditional getter must not export TaskSafe bounds: {:?}",
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "mixed-target conditional getter must conservatively reject LocalShared: {:?}",
         result.diagnostics
     );
 }
 
 #[test]
-fn test_task_safe_cross_module_conditional_getter_dynamic_target_not_exported() {
-    // Arrange: condition may early-return id while branches return any_id; dynamic mixed exits stay unexported.
+fn test_task_safe_cross_module_conditional_getter_dynamic_target_conservatively_rejects() {
+    // Arrange: condition may early-return id while branches return any_id; conservative evidence keeps id.
     let source = r#"
 use lib
 use std.ownership
@@ -826,11 +827,122 @@ main()
 
     // Assert
     assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "dynamic mixed-target getter must conservatively reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_dynamic_mixed_getter_conservatively_rejects_local_shared() {
+    // Arrange: lib getter may return bounded id (flag=true) while other exits return unbound any_id.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.get_dyn(true)
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "dynamic mixed getter potentially returning bounded id must conservatively reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_dynamic_mixed_getter_false_branch_still_conservative() {
+    // Arrange: flag=false runtime path returns any_id, but static exports include possible bounded id.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.get_dyn(false)
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "mixed getter must stay conservative on flag=false path: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_dynamic_all_unbound_getter_not_checked() {
+    // Arrange: all possible exits return unconstrained any_id; no TaskSafe evidence exists.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.get_unbound(true)
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
         !result
             .diagnostics
             .iter()
             .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
-        "dynamic mixed-target getter must not export TaskSafe bounds: {:?}",
+        "all-unbound getter must not acquire TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_mixed_getter_accepts_int_when_checked() {
+    // Arrange: possible bounded target id validates concrete Int successfully.
+    let source = r#"
+use lib
+main: () -> Void = {
+    g = lib.get_dyn(true)
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "mixed getter with concrete Int satisfying possible TaskSafe target must pass: {:?}",
         result.diagnostics
     );
 }

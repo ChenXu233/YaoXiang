@@ -1388,3 +1388,240 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_if_dynamic_mixed_branches_conservatively_rejects_local_shared() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    getter = (flag: Bool) => if flag { id } else { any_id }
+    y = getter(true)(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "dynamic if with bounded id branch must conservatively reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_if_dynamic_mixed_branches_false_flag_still_conservative() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    getter = (flag: Bool) => if flag { id } else { any_id }
+    y = getter(false)(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "dynamic if false branch must not drop possible bounded target: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_if_literal_true_mixed_branches_conservatively_rejects_local_shared() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    getter = () => if true { id } else { any_id }
+    y = getter()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "literal true mixed if must keep bounded id branch: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_if_literal_false_mixed_branches_conservatively_rejects_local_shared() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    getter = () => if false { any_id } else { id }
+    y = getter()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "literal false mixed if must keep bounded id branch: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_if_literal_true_all_unbound_branches_passes() {
+    // Arrange
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    getter = () => if true { any_id } else { any_id }
+    y = getter()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "all-unbound literal if must not report TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_global_wrapper_other_then_id_rejects_local_shared() {
+    // Arrange: wrapper caches initial unconstrained target, then mutable getter becomes TaskSafe id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+mut getter = () => any_id
+f = () => getter()
+main: () -> Void = {
+    getter = () => id
+    y = f()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "wrapper reading mutable getter later changed to id must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_mutable_global_wrapper_id_then_other_stays_conservative() {
+    // Arrange: wrapper defined while mutable getter returns id; later reassigned unconstrained.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+mut getter = () => id
+f = () => getter()
+main: () -> Void = {
+    getter = () => any_id
+    y = f()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "wrapper that may have observed bounded id must stay conservative: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_local_mutable_wrapper_all_unbound_is_not_checked() {
+    // Arrange: local mutable getter and wrapper never produce constrained TaskSafe target.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut getter = () => any_id
+    f = () => getter()
+    y = f()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "local mutable wrapper with only unbound target must not report TaskSafe: {:?}",
+        result.diagnostics
+    );
+}

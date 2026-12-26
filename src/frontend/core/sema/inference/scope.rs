@@ -193,6 +193,8 @@ pub struct VarInfo {
     pub return_function_target: Option<String>,
     /// 模块命名空间绑定上的成员名 → 调用该成员返回的泛型函数目标键。
     pub member_return_function_targets: HashMap<String, String>,
+    /// lambda 返回值目标依赖的可变绑定名（调用时重查其当前目标以保守取约束）。
+    pub return_target_dependencies: Vec<String>,
 }
 
 /// 语义定义事件：绑定期单点采集，由 TypeChecker 排空进 SemanticDB（#433/LSP 语义索引）。
@@ -459,6 +461,16 @@ impl ScopeManager {
     ) {
         if let Some(info) = self.var_info_mut_nearest(name) {
             info.member_return_function_targets.extend(targets);
+        }
+    }
+    /// 记录 lambda 返回目标所依赖的可变绑定名（只更新元数据，不引入新约束表）。
+    pub fn set_return_target_dependencies(
+        &mut self,
+        name: &str,
+        dependencies: Vec<String>,
+    ) {
+        if let Some(info) = self.var_info_mut_nearest(name) {
+            info.return_target_dependencies = dependencies;
         }
     }
     /// 分支合流前的可见绑定目标基线（身份 → (函数值目标, 返回目标)）。
@@ -874,6 +886,7 @@ impl ScopeManager {
             function_target: None,
             return_function_target: None,
             member_return_function_targets: HashMap::new(),
+            return_target_dependencies: Vec::new(),
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -944,6 +957,7 @@ impl ScopeManager {
             function_target: None,
             return_function_target: None,
             member_return_function_targets: HashMap::new(),
+            return_target_dependencies: Vec::new(),
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -975,6 +989,7 @@ impl ScopeManager {
             function_target: None,
             return_function_target: None,
             member_return_function_targets: HashMap::new(),
+            return_target_dependencies: Vec::new(),
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -1049,6 +1064,7 @@ impl ScopeManager {
             function_target: None,
             return_function_target: None,
             member_return_function_targets: HashMap::new(),
+            return_target_dependencies: Vec::new(),
         };
         if let Some(scope) = self.param_scopes.last_mut() {
             scope.insert(name, info);

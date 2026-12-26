@@ -296,6 +296,8 @@ pub struct ReturnedFunctionTarget {
     pub target: String,
     /// 该目标函数的声明期泛型 bounds（与目标声明序对齐）。
     pub bounds: Option<Vec<Vec<MonoType>>>,
+    /// true 表示目标来自混合可能出口中的保守 TaskSafe 证据（未证明所有路径同一目标）。
+    pub conservative: bool,
 }
 
 #[derive(Debug, Clone)]
