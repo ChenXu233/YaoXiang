@@ -12,6 +12,9 @@
 
 use super::super::proof::context::ProofContext;
 use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
+use super::borrow_provenance::{
+    borrowed_owner_projection, summarize_single_shared_return, AccessPath, FunctionBorrowSummary,
+};
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::trait_data::{TraitImplementation, TraitTable};
@@ -611,6 +614,10 @@ pub struct BrandNode {
     /// 会把它区间拉长穿越中间的写点，伪造 E2018（§12.4 链 q.sum→q.shift→q.sum）。
     /// var 绑定借用（v = &p）为 false，活到作用域结束（D5 裁决）。
     pub transient: bool,
+    /// 借用覆盖的字段路径；空路径表示根所有者/整值。
+    access_path: AccessPath,
+    /// 函数返回借用实例化出的持久令牌：只由结果别名消费，根变量读取不延长它。
+    returned_borrow: bool,
 }
 
 impl BrandNode {
@@ -631,6 +638,8 @@ impl BrandNode {
             ref_count: 1,
             birth_node,
             transient,
+            access_path: AccessPath::root(),
+            returned_borrow: false,
         }
     }
 }
@@ -695,6 +704,36 @@ impl BrandTree {
         id
     }
 
+    /// 函数调用返回的借用：令牌归实际所有者，路径为被借用字段，消费者只看结果别名。
+    fn create_returned_read_token(
+        &mut self,
+        source: String,
+        path: AccessPath,
+        birth_node: usize,
+    ) -> BrandId {
+        let id = self.create_read_token(source, birth_node, false);
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.access_path = path;
+            node.returned_borrow = true;
+        }
+        id
+    }
+
+    /// 字段写只需覆盖被写字段路径；根写/Move 使用空路径覆盖全部后代。
+    fn create_path_write_token(
+        &mut self,
+        source: String,
+        path: AccessPath,
+        birth_node: usize,
+        transient: bool,
+    ) -> BrandId {
+        let id = self.create_write_token(source, birth_node, transient);
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.access_path = path;
+        }
+        id
+    }
+
     // ── 派生 ──────────────────────────────────────────
 
     /// 从父令牌派生字段访问令牌。返回子令牌 ID。
@@ -709,9 +748,15 @@ impl BrandTree {
         let source_var = parent.source_var.clone();
         let kind = parent.kind;
         let transient = parent.transient;
+        let access_path = parent
+            .access_path
+            .append(&AccessPath::from_segments(vec![field.to_string()]));
+        let returned_borrow = parent.returned_borrow;
 
         let mut child = BrandNode::new(child_id.clone(), kind, source_var, birth_node, transient);
         child.parent = Some(parent_id.clone());
+        child.access_path = access_path;
+        child.returned_borrow = returned_borrow;
 
         self.nodes.insert(child_id.clone(), child);
         self.nodes
@@ -817,7 +862,9 @@ impl BrandTree {
             None => return false,
         };
 
-        if node_a.source_var != node_b.source_var {
+        if node_a.source_var != node_b.source_var
+            || !node_a.access_path.overlaps(&node_b.access_path)
+        {
             return false;
         }
 
@@ -832,6 +879,22 @@ impl BrandTree {
         self.nodes
             .keys()
             .filter(|other| *other != id && self.conflicts(id, other))
+            .collect()
+    }
+
+    /// 只取与所有者失效路径相交的“返回借用”令牌，避免把未返回的瞬态借用
+    /// 误升级为跨调用寿命义务。
+    fn returned_borrow_conflicts(
+        &self,
+        owner: &str,
+        path: &AccessPath,
+    ) -> Vec<&BrandId> {
+        self.nodes
+            .iter()
+            .filter(|(_, node)| {
+                node.returned_borrow && node.source_var == owner && node.access_path.overlaps(path)
+            })
+            .map(|(id, _)| id)
             .collect()
     }
 
@@ -1007,6 +1070,16 @@ fn fast_path_check_impl(
     allow_smt: bool,
 ) -> FastPathResult {
     let conflicting = tree.conflicting_with(write_token);
+    fast_path_check_for_conflicts(tree, cfg, conflicting, write_node, allow_smt)
+}
+
+fn fast_path_check_for_conflicts(
+    tree: &BrandTree,
+    cfg: &ControlFlowGraph,
+    conflicting: Vec<&BrandId>,
+    write_node: usize,
+    allow_smt: bool,
+) -> FastPathResult {
     if conflicting.is_empty() {
         return FastPathResult::Safe;
     }
@@ -1085,6 +1158,18 @@ fn fast_path_check_impl(
     } else {
         FastPathResult::Safe
     }
+}
+
+fn fast_path_check_owner_invalidation(
+    tree: &BrandTree,
+    cfg: &ControlFlowGraph,
+    owner: &str,
+    path: &AccessPath,
+    write_node: usize,
+    allow_smt: bool,
+) -> FastPathResult {
+    let conflicting = tree.returned_borrow_conflicts(owner, path);
+    fast_path_check_for_conflicts(tree, cfg, conflicting, write_node, allow_smt)
 }
 
 // ── 慢速通道：SMT 逻辑切断（RFC-009a §慢速通道） ─────────
@@ -1179,6 +1264,73 @@ fn emit_borrow_predicate_with_smt(
             },
         )),
     }
+}
+
+/// 所有者 Move/Drop/写失效：仅检查由此前调用返回、仍可能被消费的借用令牌。
+fn emit_owner_invalidation_predicate(
+    tree: &BrandTree,
+    cfg: &ControlFlowGraph,
+    owner: &str,
+    path: &AccessPath,
+    node_idx: usize,
+    span: Span,
+    allow_smt: bool,
+) -> ProofResult {
+    match fast_path_check_owner_invalidation(tree, cfg, owner, path, node_idx, allow_smt) {
+        FastPathResult::Safe => Ok(()),
+        FastPathResult::Unsafe { live_tokens } => Err(ProofFailure::Disproved(
+            super::super::proof::verdict::DisproofModel {
+                kind: super::super::proof::verdict::DisproofKind::BorrowConflict,
+                assignments: vec![
+                    ("token".into(), owner.to_string()),
+                    (
+                        "live_tokens".into(),
+                        live_tokens
+                            .iter()
+                            .map(|token| format!("{}", token))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                ],
+                constraint: format!("返回借用仍通过所有者 `{owner}` 指向 {path:?}"),
+                span: Some(span),
+                predicate_span: None,
+            },
+        )),
+    }
+}
+
+fn unproven_provenance(
+    reason: &str,
+    span: Span,
+) -> ProofResult {
+    Err(ProofFailure::Unproven {
+        reason: super::super::proof::verdict::UnprovenReason::BeyondKernel(format!(
+            "return borrow provenance: {reason}"
+        )),
+        proof_calls: Vec::new(),
+        budget: super::super::proof::verdict::BudgetReport {
+            steps_used: 0,
+            steps_limit: 0,
+        },
+        subject: None,
+        span: Some(span),
+    })
+}
+
+fn local_return_borrow_disproof(
+    owner: &str,
+    span: Span,
+) -> ProofResult {
+    Err(ProofFailure::Disproved(
+        super::super::proof::verdict::DisproofModel {
+            kind: super::super::proof::verdict::DisproofKind::BorrowConflict,
+            assignments: vec![("token".into(), owner.to_string())],
+            constraint: format!("返回借用来自局部所有者 `{owner}`，离开函数后失去所有者"),
+            span: Some(span),
+            predicate_span: None,
+        },
+    ))
 }
 
 /// Move 后使用谓词：`¬moved(v)`
@@ -1336,6 +1488,14 @@ struct PendingWrite {
     span: Span,
 }
 
+/// 所有者整值/单路径的失效事件；遍历结束后只对返回借用令牌作反向 BFS。
+struct PendingOwnerInvalidation {
+    owner: String,
+    path: AccessPath,
+    node_idx: usize,
+    span: Span,
+}
+
 /// 所有权检查器——遍历 AST 构建 BrandTree + CFG，执行所有权验证
 pub struct OwnershipChecker {
     brand_tree: BrandTree,
@@ -1343,6 +1503,7 @@ pub struct OwnershipChecker {
     /// 变量是否声明为 mut（用于可变性违规检测）
     var_mutability: HashMap<String, bool>,
     pending_writes: Vec<PendingWrite>,
+    pending_owner_invalidations: Vec<PendingOwnerInvalidation>,
     /// 当前 CFG 节点索引（walk 过程中推进）
     current_node: usize,
     /// 当前继承的路径条件（#290 F1b：逐语句节点继承分支/循环守卫，
@@ -1415,6 +1576,12 @@ pub struct OwnershipChecker {
     ref_bindings: HashMap<String, BrandId>,
     /// #312：最近一次 Borrow 表达式创建的令牌（Assign 臂捕获后绑到目标变量）
     last_created_token: Option<BrandId>,
+    /// 最近一次调用返回的唯一共享借用令牌（供赋值绑定到结果别名）。
+    last_returned_borrow_token: Option<BrandId>,
+    /// 本模块自由函数相对返回来源摘要；只在 ownership 层消费，不进类型。
+    fn_borrow_summaries: HashMap<String, FunctionBorrowSummary>,
+    /// 已因显式 Move/覆盖写失效的绑定，避免作用域出口重复报同一冲突。
+    owner_invalidated: HashSet<String>,
     /// 是否允许回边 SMT 逻辑切断（L0 免 Z3 模式为 false）
     allow_smt: bool,
 }
@@ -1432,6 +1599,7 @@ impl OwnershipChecker {
             cfg: ControlFlowGraph::new(),
             var_mutability: HashMap::new(),
             pending_writes: Vec::new(),
+            pending_owner_invalidations: Vec::new(),
             current_node: 0,
             current_condition: None,
             current_span: Span::dummy(),
@@ -1439,6 +1607,9 @@ impl OwnershipChecker {
             write_borrow_arg_depth: 0,
             ref_bindings: HashMap::new(),
             last_created_token: None,
+            last_returned_borrow_token: None,
+            fn_borrow_summaries: HashMap::new(),
+            owner_invalidated: HashSet::new(),
             scope_vars: Vec::new(),
             scope_drops: Vec::new(),
             drop_type_facts: HashMap::new(),
@@ -1483,6 +1654,7 @@ impl OwnershipChecker {
         self.cfg = ControlFlowGraph::new();
         self.var_mutability.clear();
         self.pending_writes.clear();
+        self.pending_owner_invalidations.clear();
         self.scope_vars.clear();
         self.scope_drops.clear();
         self.drop_type_facts.clear();
@@ -1511,6 +1683,8 @@ impl OwnershipChecker {
         self.write_borrow_arg_depth = 0;
         self.ref_bindings.clear();
         self.last_created_token = None;
+        self.last_returned_borrow_token = None;
+        self.owner_invalidated.clear();
         self.current_node = self.cfg.add_node(None); // 入口节点
         self.current_span = Span::dummy();
         self.current_plan_id = PlanId::UNPLANNED;
@@ -1745,7 +1919,11 @@ impl OwnershipChecker {
                     // 引用本身的用法，属写令牌活性。
                     // #315：瞬态令牌（调用实参/接收者自动借用）已随调用释放，
                     // 后文同名变量的使用不得延长其区间（§12.4 链 q.sum→q.shift→q.sum）
-                    n.source_var == var_name && n.kind.is_read() && !n.transient
+                    // 返回借用令牌的寿命只由结果别名消费；读取所有者本身不延长它。
+                    n.source_var == var_name
+                        && n.kind.is_read()
+                        && !n.transient
+                        && !n.returned_borrow
                 })
             })
             .cloned()
@@ -1759,6 +1937,58 @@ impl OwnershipChecker {
         if let Some(tok) = self.ref_bindings.get(var_name) {
             self.brand_tree.add_consumer(tok, self.current_node);
         }
+    }
+
+    fn record_owner_invalidation(
+        &mut self,
+        owner: &str,
+        path: AccessPath,
+        span: Span,
+    ) {
+        if owner.is_empty() {
+            return;
+        }
+        self.owner_invalidated.insert(owner.to_string());
+        self.pending_owner_invalidations
+            .push(PendingOwnerInvalidation {
+                owner: owner.to_string(),
+                path,
+                node_idx: self.current_node,
+                span,
+            });
+    }
+
+    /// 调用返回单一共享借用时，把相对来源摘要替换为实际所有者和路径，
+    /// 生成只由结果别名消费的持久读令牌。摘要已声明处拒绝时不重复报诊断。
+    fn bind_call_returned_borrow(
+        &mut self,
+        callee: Option<&str>,
+        args: &[Expr],
+        call_span: Span,
+    ) -> Option<ProofResult> {
+        let name = callee?;
+        let summary = self.fn_borrow_summaries.get(name)?.clone();
+        let FunctionBorrowSummary::SharedParam(origin) = summary else {
+            return None;
+        };
+        let Some(arg) = args.get(origin.param_index) else {
+            return Some(unproven_provenance(
+                "callee borrow origin has no matching actual argument",
+                call_span,
+            ));
+        };
+        let Some((owner, actual_path)) = borrowed_owner_projection(arg) else {
+            return Some(unproven_provenance(
+                "actual argument of returned borrow is not a stable owner projection",
+                call_span,
+            ));
+        };
+        let path = actual_path.append(&origin.path);
+        let token = self
+            .brand_tree
+            .create_returned_read_token(owner, path, self.current_node);
+        self.last_returned_borrow_token = Some(token);
+        None
     }
 
     /// #257：Linear 令牌（&mut T）赋值复制的拒绝诊断（E2003）
@@ -2393,6 +2623,7 @@ impl OwnershipChecker {
         var: &str,
         span: Span,
     ) {
+        self.record_owner_invalidation(var, AccessPath::root(), span);
         let Some(ty) = self.lookup_var_type(var) else {
             return;
         };
@@ -3446,6 +3677,7 @@ impl OwnershipChecker {
                 ..
             } => {
                 let mut results = Vec::new();
+                self.last_returned_borrow_token = None;
                 // 确定调用目标名（用于查签名和捕获）
                 let func_name = Self::extract_call_path(func);
                 // #335 G3 类型信息流接口：优先消费推断层的调用点所有权解析表
@@ -3583,6 +3815,11 @@ impl OwnershipChecker {
                     } else if matches!(ownership, ParamOwnership::Move) {
                         self.record_consumed_value_dups(arg);
                     }
+                }
+                if let Some(failure) =
+                    self.bind_call_returned_borrow(func_name.as_deref(), args, *call_span)
+                {
+                    results.push(failure);
                 }
                 results
             }
@@ -3746,13 +3983,15 @@ impl OwnershipChecker {
                         // 从不建令牌，派生读-写冲突静默放行（R1）。
                         // 经 ref 绑定的目标（w.x = v，w = &mut p）不建新令牌——
                         // 写经由 w 绑定的既有令牌，登记消费者延长其活性。
-                        if let Expr::FieldAccess { expr: inner, .. } = target.as_ref() {
-                            if let Some(root) = Self::extract_var_name(inner) {
+                        if matches!(target.as_ref(), Expr::FieldAccess { .. }) {
+                            if let Some((root, fields)) = Self::receiver_root_and_path(target) {
                                 if let Some(bound) = self.ref_bindings.get(&root).cloned() {
                                     self.brand_tree.add_consumer(&bound, self.current_node);
                                 } else {
-                                    let token = self.brand_tree.create_write_token(
+                                    let path = AccessPath::from_segments(fields);
+                                    let token = self.brand_tree.create_path_write_token(
                                         root.clone(),
+                                        path,
                                         self.current_node,
                                         true,
                                     );
@@ -3764,7 +4003,7 @@ impl OwnershipChecker {
                                         self.pending_writes.push(PendingWrite {
                                             token,
                                             node_idx: self.current_node,
-                                            span: self.current_span,
+                                            span: Self::expr_span(target),
                                         });
                                     }
                                 }
@@ -3780,6 +4019,7 @@ impl OwnershipChecker {
                 let is_new = !self.scope_keys.iter().any(|m| m.contains_key(&name));
                 if !is_new {
                     self.record_overwrite_candidate(&name);
+                    self.record_owner_invalidation(&name, AccessPath::root(), stmt.span);
                 }
                 self.record_binding(&name);
                 let initializer = value.as_deref();
@@ -3842,6 +4082,7 @@ impl OwnershipChecker {
                     }
                     // #312：清空上次残留，walk 后若初值是 `&x`（Borrow）则捕获新建令牌
                     self.last_created_token = None;
+                    self.last_returned_borrow_token = None;
                     self.note_consumed_value_matches(init);
                     results.extend(self.walk_expr(init));
                     if matches!(init, Expr::While { .. }) {
@@ -3851,6 +4092,15 @@ impl OwnershipChecker {
                         if let Some(tok) = self.last_created_token.take() {
                             // var 绑定：令牌活到作用域结束，撤销瞬态
                             self.brand_tree.set_transient(&tok, false);
+                            self.ref_bindings.insert(name.clone(), tok);
+                        }
+                    }
+                    if let Some(tok) = self.last_returned_borrow_token.take() {
+                        self.ref_bindings.insert(name.clone(), tok);
+                    } else if let Expr::Var(src_name, _) = init {
+                        // 借用句柄复制（&T: Dup）产生新别名；别名共用同一来源令牌，
+                        // 后文只读新别名仍会把消费者登记到来源所有者上。
+                        if let Some(tok) = self.ref_bindings.get(src_name).cloned() {
                             self.ref_bindings.insert(name.clone(), tok);
                         }
                     }
@@ -4123,9 +4373,13 @@ impl OwnershipChecker {
         // 产出与消费逐语句对齐（不再是「作用域退出时 current_span 恰好等于
         // 某条语句 span」的位置巧合）。
         let exit_plan_id = stmts.last().map_or(PlanId::UNPLANNED, |stmt| stmt.plan_id);
+        let exit_span = stmts.last().map_or(Span::dummy(), |stmt| stmt.span);
         if let Some(scope) = self.scope_vars.pop() {
             let scope_depth = self.scope_vars.len();
             for var in &scope {
+                if !self.owner_invalidated.contains(var) {
+                    self.record_owner_invalidation(var, AccessPath::root(), exit_span);
+                }
                 if let Some(ty) = self.lookup_var_type(var) {
                     self.drop_type_facts
                         .insert((exit_plan_id, scope_depth, var.clone()), ty);
@@ -4602,6 +4856,17 @@ impl OwnershipChecker {
                 self.allow_smt,
             ));
         }
+        for pending in self.pending_owner_invalidations.drain(..) {
+            results.push(emit_owner_invalidation_predicate(
+                &self.brand_tree,
+                &self.cfg,
+                &pending.owner,
+                &pending.path,
+                pending.node_idx,
+                pending.span,
+                self.allow_smt,
+            ));
+        }
 
         let release_plan = self.build_release_plan(params);
         let escaped = std::mem::take(&mut self.escaped_refs);
@@ -4621,6 +4886,46 @@ impl OwnershipChecker {
         self.global_var_types = global_var_types.clone();
         self.call_ownership = call_ownership.clone();
         let mut results = validate_lifecycle_contracts(module, _env);
+        self.fn_borrow_summaries.clear();
+        for stmt in &module.items {
+            let StmtKind::Assign { target, value, .. } = &stmt.kind else {
+                continue;
+            };
+            let crate::ast::Expr::Var(name, _) = target.as_ref() else {
+                continue;
+            };
+            let direct_shared_return = _env.get_var(name).is_some_and(|poly| {
+                matches!(
+                    &poly.body,
+                    MonoType::Fn { return_type, .. }
+                        if matches!(return_type.as_ref(), MonoType::Ref { .. })
+                )
+            });
+            if !direct_shared_return {
+                continue;
+            }
+            let summary = match value.as_deref() {
+                Some(crate::ast::Expr::Lambda { params, body, .. }) => {
+                    summarize_single_shared_return(params, body)
+                }
+                _ => FunctionBorrowSummary::Unproven {
+                    reason:
+                        "first slice requires a direct Lambda declaration with visible parameters"
+                            .to_string(),
+                    span: stmt.span,
+                },
+            };
+            match &summary {
+                FunctionBorrowSummary::LocalEscape { owner, span } => {
+                    results.push(local_return_borrow_disproof(owner, *span));
+                }
+                FunctionBorrowSummary::Unproven { reason, span } => {
+                    results.push(unproven_provenance(reason, *span));
+                }
+                FunctionBorrowSummary::SharedParam(_) => {}
+            }
+            self.fn_borrow_summaries.insert(name.clone(), summary);
+        }
         let mut merged_drops: HashMap<PlanId, Vec<String>> = HashMap::new();
         let mut merged_dups: HashMap<Span, MonoType> = HashMap::new();
         let mut merged_typed_drops: HashMap<PlanId, Vec<TypedDrop>> = HashMap::new();

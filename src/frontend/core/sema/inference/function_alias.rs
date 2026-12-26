@@ -100,6 +100,62 @@ fn resolve_block_target(
     resolve_function_target(tail, scope, generic_fn_type_bounds, module_namespaces)
 }
 
+/// 块是否必然以 `return` / `break` / `continue` 退出当前路径。
+///
+/// 仅按显式控制流保守判断；用于分支合流时排除不再落到后续语句的路径。
+pub(super) fn block_definitely_terminates(block: &crate::ast::Block) -> bool {
+    block.stmts.iter().any(stmt_definitely_terminates)
+}
+
+fn stmt_definitely_terminates(stmt: &crate::ast::Stmt) -> bool {
+    match &stmt.kind {
+        crate::ast::StmtKind::Return(_) => true,
+        crate::ast::StmtKind::Expr(expr) => expr_definitely_terminates(expr),
+        crate::ast::StmtKind::If {
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => branch_blocks_terminate(then_branch, else_if_branches, else_branch.as_deref()),
+        _ => false,
+    }
+}
+
+fn expr_definitely_terminates(expr: &crate::ast::Expr) -> bool {
+    match expr {
+        crate::ast::Expr::Return(_, _)
+        | crate::ast::Expr::Break(_)
+        | crate::ast::Expr::Continue(_) => true,
+        crate::ast::Expr::Block(block) => block_definitely_terminates(block),
+        crate::ast::Expr::Unsafe { body, .. } => block_definitely_terminates(body),
+        crate::ast::Expr::If {
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => branch_blocks_terminate(then_branch, else_if_branches, else_branch.as_deref()),
+        crate::ast::Expr::Match { arms, .. } => {
+            !arms.is_empty()
+                && arms
+                    .iter()
+                    .all(|arm| block_definitely_terminates(&arm.body))
+        }
+        _ => false,
+    }
+}
+
+fn branch_blocks_terminate(
+    then_branch: &crate::ast::Block,
+    else_if_branches: &[(Box<crate::ast::Expr>, Box<crate::ast::Block>)],
+    else_branch: Option<&crate::ast::Block>,
+) -> bool {
+    else_branch.is_some_and(block_definitely_terminates)
+        && block_definitely_terminates(then_branch)
+        && else_if_branches
+            .iter()
+            .all(|(_, branch)| block_definitely_terminates(branch))
+}
+
 /// 泛型函数值的 α 等价赋值判据。
 ///
 /// 声明期泛型签名把类型参数变量绑定到声明名 `TypeRef(T)`；直接 `decide`

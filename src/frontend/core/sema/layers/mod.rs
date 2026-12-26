@@ -6,6 +6,7 @@
 //! 「下层失败上层不跑」不成立（无此实现）：任一层证伪/证不出只转成诊断，不阻断后续层。
 //! 各层证明入口返回 `ProofResult` 或 `Vec<ProofResult>`；调用点清单见 `README.md`。
 
+pub(super) mod borrow_provenance;
 pub mod equivalence;
 pub mod ownership;
 pub mod predicate;

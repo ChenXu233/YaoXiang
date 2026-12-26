@@ -445,3 +445,138 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_alias_if_then_returns_keeps_else_target() {
+    // Arrange: then branch terminates; only else continues and assigns g=id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        return
+    } else {
+        g = id
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "if-then return must let continuing else g=id target apply TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_else_returns_keeps_then_target() {
+    // Arrange: else branch terminates; only then continues and assigns g=id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        g = id
+    } else {
+        return
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "if-else return must let continuing then g=id target apply TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_if_terminating_branch_write_does_not_leak() {
+    // Arrange: then writes g=id then returns; continuing else keeps baseline any_id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    if true {
+        g = id
+        return
+    } else {
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "terminated then-branch write g=id must not leak TaskSafe target to continuing else: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_alias_match_terminating_arm_keeps_assigning_arm_target() {
+    // Arrange: true arm returns; false arm continues and assigns g=id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+main: () -> Void = {
+    mut g = any_id
+    match true {
+        true -> { return }
+        false -> { g = id }
+    }
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "terminating match arm must not erase continuing arm's g=id target: {:?}",
+        result.diagnostics
+    );
+}

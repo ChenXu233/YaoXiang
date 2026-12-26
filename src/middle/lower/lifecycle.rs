@@ -1,6 +1,6 @@
 //! Dup/Drop 契约到普通 direct Call 的唯一降级实现。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::frontend::core::sema::layers::ownership::{find_trait_implementation, TypedDrop};
 use crate::frontend::core::types::trait_data::TraitMethodImplementation;
@@ -1976,15 +1976,378 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
                 }
             }
         }
-        if valid && saw_return {
-            if let Some(index) = returned {
-                if index < param_count {
-                    result.insert(function.name.clone(), index);
+        let scalar_returned = if valid && saw_return {
+            returned.filter(|index| *index < param_count)
+        } else {
+            None
+        };
+        if let Some(index) = scalar_returned {
+            result.insert(function.name.clone(), index);
+        } else if let Some(index) = generic_aggregate_return_param(function, &flow) {
+            result.insert(function.name.clone(), index);
+        }
+    }
+    result
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AggregateReturnKind {
+    Tuple,
+    Struct(String),
+    Variant { group: String, variant: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ParamReturnTree {
+    Param(usize),
+    Aggregate {
+        kind: AggregateReturnKind,
+        slots: BTreeMap<usize, ParamReturnTree>,
+    },
+}
+
+fn return_tree_for_operand(
+    operand: &Operand,
+    flow: &GenericParamOrigins,
+    value_trees: &HashMap<u32, ParamReturnTree>,
+) -> Option<ParamReturnTree> {
+    match operand {
+        Operand::Value(id) => value_trees.get(&id.0).cloned(),
+        Operand::Local(slot) => flow
+            .local_origins
+            .get(slot)
+            .copied()
+            .map(ParamReturnTree::Param),
+        _ => None,
+    }
+}
+
+fn record_return_tree(
+    id: u32,
+    tree: ParamReturnTree,
+    mut children: Vec<u32>,
+    value_trees: &mut HashMap<u32, ParamReturnTree>,
+    tree_children: &mut HashMap<u32, Vec<u32>>,
+) -> bool {
+    let mut changed = false;
+    if value_trees.get(&id) != Some(&tree) {
+        value_trees.insert(id, tree);
+        changed = true;
+    }
+    children.sort_unstable();
+    children.dedup();
+    if !children.is_empty() && tree_children.get(&id) != Some(&children) {
+        tree_children.insert(id, children);
+        changed = true;
+    }
+    changed
+}
+
+fn collect_return_tree_params(
+    tree: &ParamReturnTree,
+    params: &mut Vec<usize>,
+) {
+    match tree {
+        ParamReturnTree::Param(index) => params.push(*index),
+        ParamReturnTree::Aggregate { slots, .. } => {
+            for child in slots.values() {
+                collect_return_tree_params(child, params);
+            }
+        }
+    }
+}
+
+/// 返回形参经单层或无嵌套聚合构造原样转移的受限证明：仅接受新聚合值中
+/// 恰好出现一次同一形参来源，并按槽位记录来源树；若同一形参出现多次、不同
+/// 参数/分支来源不同或聚合值/形参被其它指令消费则返回 None（保守）。
+fn generic_aggregate_return_param(
+    function: &FunctionIR,
+    flow: &GenericParamOrigins,
+) -> Option<usize> {
+    let FunctionBody::Code { blocks, .. } = &function.body else {
+        return None;
+    };
+    let reachable_blocks: Vec<&BasicBlock> = blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| flow.reachable[index].then_some(block))
+        .collect();
+    // 单数据字段类型声明被 lower 的构造器调用 foo(x) 直接返回承载字段的记录。
+    let mut value_trees: HashMap<u32, ParamReturnTree> = flow
+        .value_origins
+        .iter()
+        .map(|(id, origin)| (*id, ParamReturnTree::Param(*origin)))
+        .collect();
+    let mut tree_children: HashMap<u32, Vec<u32>> = HashMap::new();
+    loop {
+        let mut changed = false;
+        for instr in reachable_blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+        {
+            match instr {
+                Instruction::Move {
+                    dst: Operand::Value(id),
+                    src,
+                    ..
+                } => {
+                    if let Some(tree) = return_tree_for_operand(src, flow, &value_trees) {
+                        let children = match src {
+                            Operand::Value(value) => {
+                                tree_children.get(&value.0).cloned().unwrap_or_default()
+                            }
+                            _ => Vec::new(),
+                        };
+                        changed |= record_return_tree(
+                            id.0,
+                            tree,
+                            children,
+                            &mut value_trees,
+                            &mut tree_children,
+                        );
+                    }
+                }
+                Instruction::Phi {
+                    dst: Operand::Value(id),
+                    incoming,
+                    ..
+                } => {
+                    let mut tree: Option<ParamReturnTree> = None;
+                    let mut consistent = !incoming.is_empty();
+                    let mut children = Vec::new();
+                    for (_, operand) in incoming {
+                        match return_tree_for_operand(operand, flow, &value_trees) {
+                            Some(candidate) if tree.is_none() => tree = Some(candidate),
+                            Some(candidate) if tree.as_ref() == Some(&candidate) => {}
+                            _ => {
+                                consistent = false;
+                                break;
+                            }
+                        }
+                        if let Operand::Value(value) = operand {
+                            if let Some(child) = tree_children.get(&value.0) {
+                                children.extend(child.iter().copied());
+                            }
+                        }
+                    }
+                    if consistent {
+                        if let Some(tree) = tree {
+                            changed |= record_return_tree(
+                                id.0,
+                                tree,
+                                children,
+                                &mut value_trees,
+                                &mut tree_children,
+                            );
+                        }
+                    }
+                }
+                Instruction::NewTuple {
+                    dst: Operand::Value(id),
+                    items,
+                    ..
+                } => {
+                    let mut slots = BTreeMap::new();
+                    let mut children = Vec::new();
+                    for (slot, operand) in items.iter().enumerate() {
+                        if let Some(tree) = return_tree_for_operand(operand, flow, &value_trees) {
+                            slots.insert(slot, tree);
+                            if let Operand::Value(value) = operand {
+                                children.push(value.0);
+                            }
+                        }
+                    }
+                    if !slots.is_empty() {
+                        changed |= record_return_tree(
+                            id.0,
+                            ParamReturnTree::Aggregate {
+                                kind: AggregateReturnKind::Tuple,
+                                slots,
+                            },
+                            children,
+                            &mut value_trees,
+                            &mut tree_children,
+                        );
+                    }
+                }
+                Instruction::CreateStruct {
+                    dst: Operand::Value(id),
+                    type_name,
+                    fields,
+                    ..
+                } => {
+                    let mut slots = BTreeMap::new();
+                    let mut children = Vec::new();
+                    for (slot, operand) in fields.iter().enumerate() {
+                        if let Some(tree) = return_tree_for_operand(operand, flow, &value_trees) {
+                            slots.insert(slot, tree);
+                            if let Operand::Value(value) = operand {
+                                children.push(value.0);
+                            }
+                        }
+                    }
+                    if !slots.is_empty() {
+                        changed |= record_return_tree(
+                            id.0,
+                            ParamReturnTree::Aggregate {
+                                kind: AggregateReturnKind::Struct(type_name.clone()),
+                                slots,
+                            },
+                            children,
+                            &mut value_trees,
+                            &mut tree_children,
+                        );
+                    }
+                }
+                Instruction::CreateVariant {
+                    dst: Operand::Value(id),
+                    group,
+                    variant,
+                    payload,
+                    ..
+                } => {
+                    if let Some(child_tree) = return_tree_for_operand(payload, flow, &value_trees) {
+                        let mut slots = BTreeMap::new();
+                        slots.insert(0, child_tree);
+                        let children = match payload {
+                            Operand::Value(value) => vec![value.0],
+                            _ => Vec::new(),
+                        };
+                        changed |= record_return_tree(
+                            id.0,
+                            ParamReturnTree::Aggregate {
+                                kind: AggregateReturnKind::Variant {
+                                    group: group.clone(),
+                                    variant: *variant,
+                                },
+                                slots,
+                            },
+                            children,
+                            &mut value_trees,
+                            &mut tree_children,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let void_sentinels: HashSet<u32> = if matches!(function.return_type, MonoType::Void) {
+        HashSet::new()
+    } else {
+        reachable_blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .filter_map(|instr| match instr {
+                Instruction::Load {
+                    dst: Operand::Value(id),
+                    src: Operand::Const(ConstValue::Void),
+                    ..
+                } => Some(id.0),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut returned_root: Option<ParamReturnTree> = None;
+    let mut returned_values: HashSet<u32> = HashSet::new();
+    let mut saw_return = false;
+    for instr in reachable_blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+    {
+        match instr {
+            Instruction::Ret {
+                value: Some(operand),
+                ..
+            } => {
+                if match operand {
+                    Operand::Value(value) => void_sentinels.contains(&value.0),
+                    Operand::Const(ConstValue::Void) => {
+                        !matches!(function.return_type, MonoType::Void)
+                    }
+                    _ => false,
+                } {
+                    continue;
+                }
+                saw_return = true;
+                let tree = return_tree_for_operand(operand, flow, &value_trees)?;
+                match &returned_root {
+                    None => returned_root = Some(tree),
+                    Some(existing) if existing == &tree => {}
+                    Some(_) => return None,
+                }
+                if let Operand::Value(value) = operand {
+                    returned_values.insert(value.0);
+                }
+            }
+            Instruction::Ret { value: None, .. } => return None,
+            _ => {}
+        }
+    }
+    if !saw_return {
+        return None;
+    }
+    let root = returned_root?;
+    if !matches!(root, ParamReturnTree::Aggregate { .. }) {
+        return None;
+    }
+    let mut params = Vec::new();
+    collect_return_tree_params(&root, &mut params);
+    if params.len() != 1 {
+        return None;
+    }
+    // 只有从最终返回值沿聚合构造子值可到达的节点才允许消费形参来源值。
+    let mut allowed_nodes = returned_values;
+    let mut stack: Vec<u32> = allowed_nodes.iter().copied().collect();
+    while let Some(id) = stack.pop() {
+        if let Some(children) = tree_children.get(&id) {
+            for child in children {
+                if allowed_nodes.insert(*child) {
+                    stack.push(*child);
                 }
             }
         }
     }
-    result
+    for instr in reachable_blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+    {
+        if !instr
+            .use_operands()
+            .iter()
+            .any(|operand| return_tree_for_operand(operand, flow, &value_trees).is_some())
+        {
+            continue;
+        }
+        match instr {
+            Instruction::Load { .. }
+            | Instruction::Drop { .. }
+            | Instruction::Move { .. }
+            | Instruction::Phi { .. }
+            | Instruction::Ret { .. } => {}
+            Instruction::NewTuple {
+                dst: Operand::Value(id),
+                ..
+            }
+            | Instruction::CreateVariant {
+                dst: Operand::Value(id),
+                ..
+            }
+            | Instruction::CreateStruct {
+                dst: Operand::Value(id),
+                ..
+            } => {
+                if !allowed_nodes.contains(&id.0) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(params[0])
 }
 
 fn operand_has_param_origin(

@@ -1657,6 +1657,20 @@ impl AstToIrGenerator {
         }
     }
 
+    /// 尾语句是否实际把值写进结果寄存器。`return`/`break`/`continue`
+    /// 只发射控制转移，不产出值：调用方不得为它们建立结果临时值或补 `Move`，
+    /// 否则死块会读取从未赋值的 `TypeRef("?")` 临时值。
+    pub(in crate::middle) fn tail_stmt_writes_value(stmt: &ast::Stmt) -> bool {
+        match &stmt.kind {
+            ast::StmtKind::Expr(expr) => !matches!(
+                expr.as_ref(),
+                ast::Expr::Return(..) | ast::Expr::Break(..) | ast::Expr::Continue(..)
+            ),
+            ast::StmtKind::If { .. } => true,
+            _ => false,
+        }
+    }
+
     /// 尾表达式生成后的统一收尾：`return` 作为尾语句时，
     /// [`Self::generate_return_expr_ir`] 已发出 `Ret`；不能再补一条落在无前驱
     /// 死块里的 `Ret Some(result_reg)`（其临时结果未赋值，类型停留在显式未知

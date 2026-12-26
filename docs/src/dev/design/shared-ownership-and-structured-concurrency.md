@@ -402,8 +402,7 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   MakeClosure/Load/Move/同目标 Phi/单次定义本地别名追踪函数值到原泛型目标；仅撤销调用点被返回实参
   临时值的 typed-drop，保留未返回实参与 consume 的释放。13 条 VM 回归覆盖直接/嵌套 id、wrap、
   first/second、本地别名返回、间接 g=id、match 多返回、AtomicShared、Weak、Int 正例与 consume 返回
-  Void 仍释放参数；lifecycle
-  136。另有真实 Move 类型形参释放缺口：泛型 consume(idVoid) 或不返回形参的
+  Void 仍释放参数；另有真实 Move 类型形参释放缺口：泛型 consume(idVoid) 或不返回形参的
   discard 对 LinearHandle 调用前 DROP_CALLS=0/LIVE=1，调用点仅有通用 Drop 占位且未转 typed。新增
   generic_param_origins 共用数据流与 generic_consumed_params_safely 不动点：仅对声明为裸 T、未返回/未逃逸、
   只经 Load/Move/Phi/Drop 占位或传给已证明安全消费泛型形参的值，在 module_ir 装配后把既有最后使用
@@ -415,10 +414,19 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   target，将跨模块已有 Drop 占位 typed 化；
   真实两文件 LinearHandle consume Void/discard Int/nested consume 修前 drop_count=0 转绿，identity
   防误删为绿，新增4条跨模块VM。驱动在合并 IR 上还跑返回补偿，使跨模块 id、具名别名返回、函数值 g=id、
-  consume 控制与不同来源不误补偿 5 条 multifile 回归通过；单文件补偿幂等。残余：跨模块消费只处理能找到
-  显式 Drop trait
-  target 的具体类型，需聚合 helper/无显式 Drop 的仍保守保留占位；跨模块不可追踪间接值、
-  条件不同来源、聚合/字段返回及保守拒绝的泛型形参内存泄漏仍未覆盖；Option 仍为 Move
+  consume 控制与不同来源不误补偿 5 条 multifile 回归通过；单文件补偿幂等。泛型返回形参又扩展单来源
+  聚合树：generic_param_identity_returns 在标量路径失败后，以 ParamReturnTree 沿 Load/Move/Phi、NewTuple/
+  CreateStruct/CreateVariant 追踪 Param 与 Tuple/Struct/Variant 子槽；所有可达 Ret 须同树且恰有一个
+  Param 出现，条件不同来源/同源多槽/参数多次出现拒绝，只消费最终 Ret 可达构造节点，其它字段与调用拒绝，
+  调用点仍仅取消对应实参临时值 typed-drop。tuple wrap(T)->(T,Int) 的 LocalShared 修前 double-release
+  红转绿，enum WrapEnum(T).only(x) 绿；tuple LinearHandle 与 record Box(T)(x) constructor
+  Call 是绿控制
+  （后者本就靠 caller 参数 drop 平衡，不按聚合来源取消）。test_yx_generic_24、crossmodule4、lifecycle
+  144
+  通过。残余：跨模块消费只处理能找到显式 Drop trait
+  target 的具体类型，需聚合 helper/无显式 Drop 的仍
+  保守保留占位；返回来源树不覆盖 constructor Call 建 record/多输出/字段投影/条件不同来源，跨模块不可
+  追踪间接值、条件不同来源及保守拒绝的泛型形参内存泄漏仍未覆盖；Option 仍为 Move
   （不做 aggregate Dup），非泛型
   `MonoType::Enum`、Struct 字段内别名 Drop 与限定模块别名的 lower 展开
   仍留后续；
@@ -432,16 +440,19 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   与注解转调不再误 E4023。函数泛型实参 bounds 在签名扫描保存，调用实例化第三遍后按已解析实参复核：
   推断/显式 id(Int) 通过，id(LocalShared) 报 E4001，未绑定/缺证实参报 E4023；外层 T: TaskSafe
   转调 id(x) 的词法 TypeVar 归一为 T 不再误 E4023，本地 lambda 遮蔽同名模块泛型不再误套旧 bounds。
-  39 条 TaskSafe、16 条外层转调/遮蔽/函数别名/分支流与15条跨模块 bounds 回归含生产 checker 驱动的
+  39 条 TaskSafe、20 条外层转调/遮蔽/函数别名/分支流与15条跨模块 bounds 回归含生产 checker 驱动的
   struct/tuple/enum、递归环/旧 std.weak.Weak/E4023/词法遮蔽/函数调用正负例。VarInfo 增加
   function_target 绑定元数据，经统一 resolve_function_target：Var/FieldAccess/If 同目标各臂/纯尾表达式
   Block 可传播，不同目标、lambda
   wrapper、循环保守清除；分支写日志按绑定身份与基线分段，if/match 出口
   全路径同 target 保留、否则清除。g=id、if 双臂 id、{id} 后 g(LocalShared) 报 E4001、g(Int) 通过，
-  本地 lambda/遮蔽/不一致分支不误套；同模块及跨模块 qualified alias 均覆盖。泛型函数值重赋值经目标
-  声明的 α 等价判定只把两侧声明参数 TypeVar 换共同 fresh 变量，普通类型不匹配仍 E1002，因此
-  mut g=any_id; g=id 可用且随后保留 TaskSafe
-  bounds。Export 新增与 type_params 对齐的 type_param_bounds（普通/
+  本地 lambda/遮蔽/不一致分支不误套；同模块及跨模块 qualified alias 均覆盖。续用共享
+  block_definitely_terminates 保守识别 Return/Break/Continue、必终止 Block/Unsafe/If/Match 全臂；
+  If/Match 合并只纳入可继续路径，终止臂上的写入经 scan_start 扫描但不泄漏其 target，修复
+  if true{return}else{g=id}、对称臂与 match return 三处漏 E4001，task_safe_generic_evidence 20 绿。
+  泛型函数值重赋值经目标声明的 α 等价判定只把两侧声明参数 TypeVar 换共同 fresh 变量，普通类型不匹配
+  仍 E1002，因此 mut g=any_id; g=id 可用且随后保留 TaskSafe bounds。Export 新增与 type_params 对齐的
+  type_param_bounds（普通/
   无约束兼容 None/空表），orchestrator/std yx_sources 填充，registry 保留；imports 按实际本地
   binding_name（含 use lib.{id as
   h} 重命名）与限定 full_path 登记来源函数 bounds，模块别名导入不再把
@@ -480,12 +491,23 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   新增尾 return、用户 Drop 尾 return、lambda 显式 return
   3 条 AOT 红绿回归，另外3条返回所有权VM/O0/O2
   一致回归及既有控制流正例通过。56个IR快照仅移除重复死 Ret、将释放后的占位改为无返回值或减少死局部槽，
-  人工审阅后同步；break/continue AOT 的既有 TypeRef("?") 拒绝仍未修。共享句柄/任务支持集仍待裁决，
-  现有拒绝负例不等于完整支持正例；
-- 来源/访问路径证明、D1 生产 TaskSafe 隔离/同步与用户库实现、参数传递/解构/方法引用泛型 bounds、
-  正式 SpawnError 语言面、共享句柄/任务与更广用户 Drop 形态的 AOT 支持集证据仍是 C1 完成前未收口项；
-  来源/路径当前仍缺返回借用来源与路径失效事实，已形成以相对参数位置+AccessPath 为核心的后续切片设计；
-  泛型消费补偿仅覆盖可解析显式 Drop target 的安全形态，返回补偿仍非完整泛型体所有权重跑；
+  人工审阅后同步。while 值尾共享 tail_stmt_writes_value：尾 Return/Break/Continue 不写值，loops 不再为
+  其分配/读取未赋值 body_value 或发死 Move；既有 break_continue
+  AOT 红转绿，16条循环/汇合/尾返回/用户
+  Drop定向VM/O0/O2通过，无快照漂移。共享句柄/任务支持集仍待裁决，现有拒绝负例不等于完整支持正例；
+- 来源/访问路径证明接通首个端到端窄切片：layers/borrow_provenance.rs 纯摘要，对同模块顶层 lambda 自由
+  函数、声明返回直接 MonoType::Ref、全部可达 Ret 为单一共享参数投影 &param[.field...] 提取相对 Param
+  与 AccessPath（非 BrandId）。ownership 在调用点替换为实际实参 owner/path，创建持久 returned_borrow
+  读令牌；结果别名及直接变量复制别名登记消费者，读取 owner 本身不延期。所有者显式 Move/覆盖写/作用域
+  退出令来源失效，字段写按 AccessPath 前缀重叠，反向 BFS NLL 只使对应返回令牌过期并报带位置 E2018；
+  未知/不支持来源返 E4023，局部投影返回也 E2018；同层 BrandTree 采用路径感知，兄弟字段写不误冲突。
+  7条单测覆盖来源 Move拒、无关owner过、最后使用后Move过、未知来源E4023、来源路径写E2018、兄弟字段过、
+  局部owner逃逸；fast既有ownership回归全绿。残余：聚合/多来源/分支并集/循环/提前返回、方法/泛型/跨
+  模块/函数值/&mut/非直接来源未析取，部分仅保守E4023而非覆盖，整体来源证明仍远未完整；
+- 完整来源/访问路径证明、D1 生产 TaskSafe 隔离/同步与用户库实现、方法/关联函数/重载与参数传递/解构/
+  返回值泛型 bounds、正式 SpawnError 语言面、共享句柄/任务与更广用户 Drop 形态的 AOT 支持集证据仍是
+  C1 完成前未收口项；泛型消费补偿仅覆盖可解析显式 Drop
+  target 的安全形态，返回补偿非完整泛型体所有权重跑；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

@@ -449,14 +449,13 @@ impl ScopeManager {
         &mut self,
         baseline: &HashMap<(Span, String), Option<String>>,
         segments: &[(usize, usize)],
+        scan_start: usize,
     ) {
         let mut touched: Vec<(Span, String)> = Vec::new();
-        for &(start, end) in segments {
-            for (span, name, _) in self.function_target_writes.get(start..end).unwrap_or(&[]) {
-                let key = (*span, name.clone());
-                if !touched.contains(&key) {
-                    touched.push(key);
-                }
+        for (span, name, _) in self.function_target_writes.get(scan_start..).unwrap_or(&[]) {
+            let key = (*span, name.clone());
+            if !touched.contains(&key) {
+                touched.push(key);
             }
         }
         for key in touched {

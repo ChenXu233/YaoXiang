@@ -1120,6 +1120,7 @@ impl StatementChecker {
         // 开完后再写回“if 整个表达式的类型”。无 else 分支时 if 的值恒为 Void。
         let saved_tail = self.last_expr_stmt_ty.take();
         let target_baseline = self.scope.function_target_baseline();
+        let target_scan_start = self.scope.function_target_checkpoint();
         let mut target_segments = Vec::new();
 
         // 6.9.4 P4（Γ 的**唯一收集点**）：分支入口把守卫事实注入流敏感 Γ，分支出口
@@ -1132,7 +1133,9 @@ impl StatementChecker {
         let target_start = self.scope.function_target_checkpoint();
         let then_result = self.check_block(then_branch);
         self.gamma_pop_guard();
-        target_segments.push((target_start, self.scope.function_target_checkpoint()));
+        if !super::super::function_alias::block_definitely_terminates(then_branch) {
+            target_segments.push((target_start, self.scope.function_target_checkpoint()));
+        }
         then_result?;
         let mut branch_tys: Vec<MonoType> = vec![self.take_tail_ty()];
 
@@ -1152,7 +1155,9 @@ impl StatementChecker {
             let target_start = self.scope.function_target_checkpoint();
             let else_if_result = self.check_block(else_if_block);
             self.gamma_pop_guard();
-            target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            if !super::super::function_alias::block_definitely_terminates(else_if_block) {
+                target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            }
             else_if_result?;
             branch_tys.push(self.take_tail_ty());
         }
@@ -1166,7 +1171,9 @@ impl StatementChecker {
             let target_start = self.scope.function_target_checkpoint();
             let else_result = self.check_block(else_block);
             self.gamma_pop_guard();
-            target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            if !super::super::function_alias::block_definitely_terminates(else_block) {
+                target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            }
             else_result?;
             branch_tys.push(self.take_tail_ty());
             // 各分支类型必须互相兼容（取首个非 Never 分支为基准）
@@ -1201,8 +1208,11 @@ impl StatementChecker {
             MonoType::Void
         };
 
-        self.scope
-            .merge_function_target_branches(&target_baseline, &target_segments);
+        self.scope.merge_function_target_branches(
+            &target_baseline,
+            &target_segments,
+            target_scan_start,
+        );
         self.last_expr_stmt_ty = Some(if_ty);
         // 保留外层已记录的尾类型？不必——调用方（check_stmt）会以本语句的新类型覆盖，
         // 而 `saved_tail` 只在“if 不是末位语句”时才会被外层覆盖回去。

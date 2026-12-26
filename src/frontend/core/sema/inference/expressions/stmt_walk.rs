@@ -206,12 +206,15 @@ impl<'a> ExpressionInferrer<'a> {
         }
 
         let target_baseline = self.scope.function_target_baseline();
+        let target_scan_start = self.scope.function_target_checkpoint();
         let mut target_segments = Vec::new();
         self.scope.enter_block();
         let target_start = self.scope.function_target_checkpoint();
         let then_result = self.infer_block(then_branch, true, None);
         self.scope.exit_block();
-        target_segments.push((target_start, self.scope.function_target_checkpoint()));
+        if !super::super::function_alias::block_definitely_terminates(then_branch) {
+            target_segments.push((target_start, self.scope.function_target_checkpoint()));
+        }
         let _then_ty = then_result?;
 
         for (else_if_cond, else_if_block) in else_if_branches {
@@ -227,7 +230,9 @@ impl<'a> ExpressionInferrer<'a> {
             let target_start = self.scope.function_target_checkpoint();
             let else_if_result = self.infer_block(else_if_block, true, None);
             self.scope.exit_block();
-            target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            if !super::super::function_alias::block_definitely_terminates(else_if_block) {
+                target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            }
             let _ = else_if_result?;
         }
 
@@ -236,7 +241,9 @@ impl<'a> ExpressionInferrer<'a> {
             let target_start = self.scope.function_target_checkpoint();
             let else_result = self.infer_block(else_block, true, None);
             self.scope.exit_block();
-            target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            if !super::super::function_alias::block_definitely_terminates(else_block) {
+                target_segments.push((target_start, self.scope.function_target_checkpoint()));
+            }
             else_result
         } else {
             Ok(MonoType::Void)
@@ -245,8 +252,11 @@ impl<'a> ExpressionInferrer<'a> {
             let at = self.scope.function_target_checkpoint();
             target_segments.push((at, at));
         }
-        self.scope
-            .merge_function_target_branches(&target_baseline, &target_segments);
+        self.scope.merge_function_target_branches(
+            &target_baseline,
+            &target_segments,
+            target_scan_start,
+        );
         result
     }
     /// 推断语句的类型

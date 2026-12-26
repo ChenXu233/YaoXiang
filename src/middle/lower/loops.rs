@@ -153,9 +153,7 @@ impl AstToIrGenerator {
         // Body：体尾有值语句（Expr/If）时先落到临时值，再经过语句释放边界（覆盖
         // 旧循环值的条件 Drop）后 Move 进结果槽——新值评估先于旧值 Drop。
         // 体尾不是值语句时保持既有语义：不写结果槽，保留上一轮值或初始 Void。
-        let value_tail = body.stmts.last().is_some_and(|stmt| {
-            matches!(stmt.kind, ast::StmtKind::Expr(_) | ast::StmtKind::If { .. })
-        });
+        let value_tail = body.stmts.last().is_some_and(Self::tail_stmt_writes_value);
         if value_tail {
             let body_value = self.next_temp_reg();
             self.generate_block_ir(body, Some(body_value.clone()), instructions, constants)?;

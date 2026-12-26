@@ -4838,3 +4838,101 @@ main = () => {
         "cross-module generic identity must not over-drop a returned Move LinearHandle: {execution:?}"
     );
 }
+
+#[test]
+fn test_yx_generic_tuple_wrap_local_shared_releases_once() {
+    // Arrange：泛型 wrap 把形参 x 放进返回元组的第 0 槽；LocalShared 参数是 Dup 类型。
+    let source = "use std.ownership\nwrap: (T: Type) -> (x: T) -> (T, Int) = (x) => (x, 1)\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = wrap(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic tuple wrapper returning LocalShared must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic tuple wrapper returning LocalShared must release the strong handle exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_tuple_wrap_t_move_linear_handle_releases_once() {
+    // Arrange：泛型 wrap 返回 (T, Int)；T 实例化为 Move+Drop 的 LinearHandle。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        wrap: (T: Type) -> (x: T) -> (T, Int) = (x) => (x, 1)
+        main: () -> Void = { resource = LinearHandle(1); holder = wrap(resource); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic tuple wrapper returning Move LinearHandle must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "generic tuple wrapper returning Move LinearHandle must execute exactly one Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "generic tuple wrapper returning Move LinearHandle must not leak"
+    );
+}
+
+#[test]
+fn test_yx_generic_record_wrap_local_shared_releases_once() {
+    // Arrange：泛型函数把形参装入单字段记录 Box(T) 并返回；LocalShared 为 Dup 类型。
+    let source = "use std.ownership\nBox: (T: Type) -> Type = { value: T }\nwrap_box: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = wrap_box(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic record wrapper returning LocalShared must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic record wrapper returning LocalShared must release the strong handle exactly once"
+    );
+}
+
+#[test]
+fn test_yx_generic_enum_wrap_local_shared_releases_once() {
+    // Arrange：泛型函数把形参装入单参构造的枚举变体 WrapEnum(T).only 并返回。
+    let source = "use std.ownership\nWrapEnum: (T: Type) -> Type = { only: (T) -> WrapEnum(T) }\nwrap_enum: (T: Type) -> (x: T) -> WrapEnum(T) = (x) => WrapEnum(T).only(x)\nmain: () -> Void = { shared = ownership.LocalShared.new(7); holder = wrap_enum(shared); return }\nmain()\n";
+    let before = crate::backends::common::ownership::local_handle_counts();
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic enum wrapper returning LocalShared must not double-release: {execution:?}"
+    );
+    assert_eq!(
+        crate::backends::common::ownership::local_handle_counts(),
+        before,
+        "generic enum wrapper returning LocalShared must release the strong handle exactly once"
+    );
+}
