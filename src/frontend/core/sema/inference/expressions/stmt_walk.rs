@@ -403,6 +403,18 @@ impl<'a> ExpressionInferrer<'a> {
                         self.module_namespaces,
                     )
                 });
+                let return_function_target = if *is_mut {
+                    None
+                } else {
+                    value.as_deref().and_then(|expr| {
+                        super::super::function_alias::resolve_return_function_target(
+                            expr,
+                            self.scope,
+                            self.generic_fn_type_bounds,
+                            self.module_namespaces,
+                        )
+                    })
+                };
                 // #313：注解与初值的 unify 校验（镜像 checker 侧 enforce_unify 语义）。
                 // 此前 inferrer 侧丢弃注解，spawn 体/循环体内 `t: Int = "hello"`
                 // 静默通过并按推断类型注册。
@@ -482,12 +494,15 @@ impl<'a> ExpressionInferrer<'a> {
                             function_target.as_deref(),
                         )?;
                         self.scope.set_function_target(&name, function_target);
+                        self.scope.set_return_function_target(&name, None);
                         return Ok(MonoType::Void);
                     }
                     BindingAction::Declare => {}
                 }
                 self.try_add_var(name.clone(), PolyType::mono(init_ty), *stmt_span, *is_mut)?;
                 self.scope.set_function_target(&name, function_target);
+                self.scope
+                    .set_return_function_target(&name, return_function_target);
                 Ok(MonoType::Void)
             }
             // #313：以下语句种类此前落 `_ => Ok(())` 静默跳过——spawn 体/循环体经

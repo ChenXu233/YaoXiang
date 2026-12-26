@@ -96,6 +96,9 @@ test_sar_shifts_negative_lhs_arithmetically	src/backends/interpreter/executor/te
 test_shr_shifts_negative_lhs_logically	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1 assert_nex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_shr_by_zero_keeps_negative_value	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_shr_out_of_range_amount_reports_runtime_error	src/backends/interpreter/executor/tests/shift_semantics.rs	assertx2 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_standard_spawn_missing_dependency_returns_typed_spawn_error	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 matchesx3 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_executor_spawn_error_with_stack_keeps_variant_and_first_stack	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_executor_spawn_error_render_keeps_runtime_code_and_location_once	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_capture_stack_single_frame_not_duplicated	src/backends/interpreter/executor/tests/stack_frames.rs	assert_eqx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_capture_stack_nested_call_reports_full_chain	src/backends/interpreter/executor/tests/stack_frames.rs	assert_eqx2 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_capture_stack_empty_after_normal_return	src/backends/interpreter/executor/tests/stack_frames.rs	assertx1 unwrapx1 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1051,8 +1054,8 @@ test_returned_borrow_lambda_tail_block_allows_last_use_move	src/frontend/core/se
 test_returned_borrow_same_origin_early_returns_invalidate_source	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_same_origin_early_returns_allow_nll_move_after_use	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_same_origin_early_returns_keep_path_write_check	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_different_return_parameters_report_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 is_somex1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_different_return_paths_report_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 is_somex1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_different_return_parameters_invalidate_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_different_return_paths_reject_possible_owner_move	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_partially_unknown_branch_reports_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 is_somex1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_through_ref_alias_invalidates_true_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_through_ref_alias_keeps_path_write_check	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
@@ -1070,36 +1073,56 @@ test_returned_borrow_forwarded_call_swapped_ignores_unrelated_owner	src/frontend
 test_returned_borrow_forwarded_named_call_maps_reordered_arguments	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_forwarding_chain_resolves_before_definition	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_recursive_forwarding_reports_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 is_somex1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_statement_if_condition_different_source_reports_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_expression_if_condition_different_source_reports_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_statement_if_condition_different_source_invalidates_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_expression_if_condition_different_source_invalidates_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_statement_if_condition_same_source_invalidates_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_expression_if_condition_same_source_invalidates_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_normal_condition_expression_preserves_nll	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
-test_returned_borrow_else_if_condition_return_joins_origins	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_else_if_condition_return_joins_possible_owners	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_match_same_origin_rejects_owner_move	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_match_literal_wildcard_same_origin_invalidates	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_match_same_origin_keeps_path_write_check	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_match_same_origin_allows_owner_move_after_last_use	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_match_arm_explicit_return_same_origin_invalidates	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_match_different_arm_owners_report_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_match_different_arm_paths_report_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_match_different_arm_owners_invalidate_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_match_different_arm_paths_reject_overlapping_write	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_match_partially_unknown_arm_reports_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 is_somex1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_match_guard_early_return_different_source_reports_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 is_somex1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_match_guard_early_return_preserves_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_returned_borrow_match_normal_guard_same_origin_invalidates	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
-test_returned_borrow_match_scrutinee_early_return_different_source_reports_unproven	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_match_scrutinee_early_return_preserves_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_returned_borrow_short_circuit_or_dead_local_exit_ignored	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_short_circuit_or_dead_argument_exit_ignored	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_short_circuit_and_dead_local_exit_ignored	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_short_circuit_and_dead_argument_exit_ignored	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_dynamic_lhs_rhs_exit_still_joined	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_true_and_rhs_exit_still_joined	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_false_or_rhs_exit_still_joined	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-test_returned_borrow_refutable_guard_exit_keeps_fallthrough_live_for_false_call	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
-test_returned_borrow_refutable_guard_exit_keeps_fallthrough_live_for_true_call	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_dynamic_lhs_rhs_exit_joins_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_true_and_rhs_exit_joins_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_false_or_rhs_exit_joins_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_refutable_guard_exit_false_call_rejects_possible_owner_move	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_refutable_guard_exit_true_call_rejects_possible_owner_move	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_returned_borrow_match_dead_false_guard_local_body_ignored	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_returned_borrow_match_dead_false_guard_other_origin_ignored	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_returned_borrow_match_always_returning_guard_skips_body_and_later_arms	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
-test_returned_borrow_match_dynamic_guard_other_body_still_joined	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_match_dynamic_guard_other_body_joins_possible_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_multi_origin_if_rejects_move_of_first_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_if_rejects_move_of_second_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_if_allows_unrelated_owner_move	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_if_allows_both_moves_after_last_use	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_same_owner_paths_reject_write_x	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_same_owner_paths_reject_write_y	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_same_owner_paths_allow_unrelated_field_write	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_match_rejects_move_of_first_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_match_rejects_move_of_second_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_static_true_if_excludes_dead_else_origin	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_static_match_excludes_dead_literal_arm_origin	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_forwarding_maps_swapped_owner_paths	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_forwarding_allows_unrelated_mapped_sibling	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_cross_module_multi_origin_rejects_move_of_first_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_cross_module_multi_origin_rejects_move_of_second_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_cross_module_multi_origin_allows_unrelated_owner_move	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_wildcard_guard_keeps_earlier_arm_and_tail_sources	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_multi_origin_copied_alias_keeps_first_owner_live	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_copied_alias_keeps_second_owner_live	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_multi_origin_copied_alias_nll_expires_all_sources	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_defeq_syntactic_identity_is_proved	src/frontend/core/sema/layers/tests/equivalence.rs	matchesx1 assertx2 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_defeq_generic_with_same_literal_argument_is_proved	src/frontend/core/sema/layers/tests/equivalence.rs	assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_defeq_generic_with_different_literal_argument_is_disproved	src/frontend/core/sema/layers/tests/equivalence.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1881,6 +1904,13 @@ test_task_safe_alias_if_infinite_while_keeps_else_target	src/frontend/core/sema/
 test_task_safe_alias_if_nested_loop_break_keeps_outer_termination_target	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_alias_if_dynamic_while_does_not_keep_else_target	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_alias_if_while_with_break_does_not_keep_else_target	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_unannotated_lambda_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_unannotated_lambda_accepts_int	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_block_return_id_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_inline_chain_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_alias_getter_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_non_generic_target_not_checked	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_dynamic_parameter_not_checked	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_method_rejects_local_shared	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_method_accepts_int	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_cross_module_generic_method_rejects_local_shared	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -3936,6 +3966,9 @@ test_native_user_drop_while_value_guard_matches_vm	tests/integration/native_aot.
 test_native_user_drop_discarded_owned_string_temp_releases_once	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_user_drop_nested_custom_field_matches_vm	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_user_drop_nested_custom_field_same_named_receivers_matches_vm	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_generic_record_wrap_linear_handle_drops_once_matches_vm	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_generic_record_wrap_owned_string_releases_once	tests/integration/native_aot.rs	assert_eqx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_record_local_field_linear_handle_drops_once_matches_vm	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_ownership_local_shared_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_ownership_atomic_shared_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_spawn_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

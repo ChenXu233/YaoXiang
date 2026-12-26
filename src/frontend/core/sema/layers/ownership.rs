@@ -1574,11 +1574,11 @@ pub struct OwnershipChecker {
     /// #312：引用变量 → 其持有的令牌（`view = &p` 把 view 绑到 p 的读令牌）。
     /// 此前透过引用的使用（view.x）按 source_var 匹配不到令牌，消费者从未注册，
     /// 借用活性对「通过引用使用」完全失明——反向 BFS 缺少最关键的种子。
-    ref_bindings: HashMap<String, BrandId>,
+    ref_bindings: HashMap<String, Vec<BrandId>>,
     /// #312：最近一次 Borrow 表达式创建的令牌（Assign 臂捕获后绑到目标变量）
     last_created_token: Option<BrandId>,
     /// 最近一次调用返回的唯一共享借用令牌（供赋值绑定到结果别名）。
-    last_returned_borrow_token: Option<BrandId>,
+    last_returned_borrow_tokens: Vec<BrandId>,
     /// 本模块自由函数相对返回来源摘要；只在 ownership 层消费，不进类型。
     fn_borrow_summaries: HashMap<String, FunctionBorrowSummary>,
     /// 当前函数已有闭合的符号返回来源；其体内把引用形参转发给已知被调时，
@@ -1611,7 +1611,7 @@ impl OwnershipChecker {
             write_borrow_arg_depth: 0,
             ref_bindings: HashMap::new(),
             last_created_token: None,
-            last_returned_borrow_token: None,
+            last_returned_borrow_tokens: Vec::new(),
             fn_borrow_summaries: HashMap::new(),
             inside_shared_summary_function: false,
             owner_invalidated: HashSet::new(),
@@ -1688,7 +1688,7 @@ impl OwnershipChecker {
         self.write_borrow_arg_depth = 0;
         self.ref_bindings.clear();
         self.last_created_token = None;
-        self.last_returned_borrow_token = None;
+        self.last_returned_borrow_tokens.clear();
         self.owner_invalidated.clear();
         self.inside_shared_summary_function = false;
         self.current_node = self.cfg.add_node(None); // 入口节点
@@ -1940,8 +1940,10 @@ impl OwnershipChecker {
         // #312：引用变量的使用 = 其持有令牌的消费（view.x 消费 view 绑定的读令牌）。
         // 令牌 source_var 是被借变量名，按名匹配不到引用变量——此前透过引用的
         // 使用从未注册消费者，借用活性失明。
-        if let Some(tok) = self.ref_bindings.get(var_name) {
-            self.brand_tree.add_consumer(tok, self.current_node);
+        if let Some(tokens) = self.ref_bindings.get(var_name) {
+            for token in tokens {
+                self.brand_tree.add_consumer(token, self.current_node);
+            }
         }
     }
 
@@ -1964,8 +1966,9 @@ impl OwnershipChecker {
             });
     }
 
-    /// 调用返回单一共享借用时，把相对来源摘要替换为实际所有者和路径，
-    /// 生成只由结果别名消费的持久读令牌。摘要已声明处拒绝时不重复报诊断。
+    /// 调用返回共享借用时，把摘要中的每个可能来源分别映射到实际所有者/路径，
+    /// 为每个最终来源生成由结果别名消费的持久读令牌。任一来源映射失败则整次
+    /// 绑定 Unproven、不留下部分令牌；本地面摘要失败已在声明处诊断，不重复。
     fn bind_call_returned_borrow(
         &mut self,
         callee: Option<&str>,
@@ -1991,8 +1994,8 @@ impl OwnershipChecker {
             }
             return None;
         };
-        let origin = match summary {
-            FunctionBorrowSummary::SharedParam(origin) => origin,
+        let origins = match summary {
+            FunctionBorrowSummary::SharedParams(origins) => origins,
             // 本地面摘要失败已由声明处诊断，调用处不重复。
             FunctionBorrowSummary::Unproven { .. } | FunctionBorrowSummary::LocalEscape { .. }
                 if !imported =>
@@ -2009,26 +2012,46 @@ impl OwnershipChecker {
                 ));
             }
         };
-        let arg = match select_borrow_actual_argument(args, named_args, &origin) {
-            Ok(arg) => arg,
-            Err(reason) => return Some(unproven_provenance(reason, call_span)),
-        };
-        let Some((owner, actual_path)) = self.resolve_actual_borrow_projection(arg) else {
-            if self.inside_shared_summary_function {
-                // 符号摘要已把“调用结果 → 本函数形参”的关系闭合；这里仅检查
-                // 函数体本帧的实际绑定，引用形参没有具体所有者不是证据缺口。
-                return None;
-            }
+        if origins.is_empty() {
             return Some(unproven_provenance(
-                "actual argument of returned borrow has no known owner binding",
+                "callee shared borrow summary contains no possible origins",
                 call_span,
             ));
-        };
-        let path = actual_path.append(&origin.path);
-        let token = self
-            .brand_tree
-            .create_returned_read_token(owner, path, self.current_node);
-        self.last_returned_borrow_token = Some(token);
+        }
+        // 先把所有来源映射完毕，再创建令牌：任一来源没有已知实际投影，整条
+        // 摘要不可用，不能只绑定成功映射的子集而静默丢失其他可能所有者。
+        let mut mapped: Vec<(String, AccessPath)> = Vec::new();
+        for origin in &origins {
+            let arg = match select_borrow_actual_argument(args, named_args, origin) {
+                Ok(arg) => arg,
+                Err(reason) => return Some(unproven_provenance(reason, call_span)),
+            };
+            let Some(actuals) = self.resolve_actual_borrow_projections(arg) else {
+                if self.inside_shared_summary_function {
+                    // 符号摘要已把“调用结果 → 本函数形参”的关系闭合；这里仅检查
+                    // 函数体本帧的实际绑定，引用形参没有具体所有者不是证据缺口。
+                    return None;
+                }
+                return Some(unproven_provenance(
+                    "actual argument of returned borrow has no known owner binding",
+                    call_span,
+                ));
+            };
+            for (owner, actual_path) in actuals {
+                let candidate = (owner, actual_path.append(&origin.path));
+                if !mapped.contains(&candidate) {
+                    mapped.push(candidate);
+                }
+            }
+        }
+        mapped.sort();
+        mapped.dedup();
+        for (owner, path) in mapped {
+            let token = self
+                .brand_tree
+                .create_returned_read_token(owner, path, self.current_node);
+            self.last_returned_borrow_tokens.push(token);
+        }
         None
     }
 
@@ -2071,27 +2094,37 @@ impl OwnershipChecker {
         )
     }
 
-    /// 实际参数先还原为本帧的持久借用令牌，再取其底层所有者与已借用路径；
-    /// 未登记的引用形参或不能解析的令牌没有已知所有者，交调用点保守拒绝。
-    fn resolve_actual_borrow_projection(
+    /// 实际参数先还原为本帧该绑定持有的全部持久借用令牌，再取每个底层所有者
+    /// 与已借用路径；多来源别名可映射出多个实际投影。任一令牌损坏或未登记
+    /// 引用形参没有已知所有者，整次映射失败，交调用点保守拒绝。
+    fn resolve_actual_borrow_projections(
         &self,
         arg: &Expr,
-    ) -> Option<(String, AccessPath)> {
+    ) -> Option<Vec<(String, AccessPath)>> {
         let (binding, actual_path) = borrowed_owner_projection(arg)?;
-        if let Some(token) = self.ref_bindings.get(&binding) {
-            let node = self.brand_tree.get(token)?;
-            if !node.kind.is_read() {
+        if let Some(tokens) = self.ref_bindings.get(&binding) {
+            if tokens.is_empty() {
                 return None;
             }
-            return Some((
-                node.source_var.clone(),
-                node.access_path.append(&actual_path),
-            ));
+            let mut actuals = Vec::with_capacity(tokens.len());
+            for token in tokens {
+                let node = self.brand_tree.get(token)?;
+                if !node.kind.is_read() {
+                    return None;
+                }
+                actuals.push((
+                    node.source_var.clone(),
+                    node.access_path.append(&actual_path),
+                ));
+            }
+            actuals.sort();
+            actuals.dedup();
+            return Some(actuals);
         }
         if matches!(self.lookup_var_type(&binding), Some(MonoType::Ref { .. })) {
             return None;
         }
-        Some((binding, actual_path))
+        Some(vec![(binding, actual_path)])
     }
 
     /// #257：Linear 令牌（&mut T）赋值复制的拒绝诊断（E2003）
@@ -3683,7 +3716,7 @@ impl OwnershipChecker {
                                 if let Some(tok) = self.last_created_token.take() {
                                     // var 绑定：令牌活到作用域结束，撤销瞬态
                                     self.brand_tree.set_transient(&tok, false);
-                                    self.ref_bindings.insert(name.clone(), tok);
+                                    self.ref_bindings.insert(name.clone(), vec![tok]);
                                 }
                             }
                             if !is_mut {
@@ -3707,7 +3740,7 @@ impl OwnershipChecker {
                                 if let Some(tok) = self.last_created_token.take() {
                                     // var 绑定：令牌活到作用域结束，撤销瞬态
                                     self.brand_tree.set_transient(&tok, false);
-                                    self.ref_bindings.insert(name.clone(), tok);
+                                    self.ref_bindings.insert(name.clone(), vec![tok]);
                                 }
                             }
                             r.extend(self.walk_expr(left));
@@ -3781,7 +3814,7 @@ impl OwnershipChecker {
                 ..
             } => {
                 let mut results = Vec::new();
-                self.last_returned_borrow_token = None;
+                self.last_returned_borrow_tokens.clear();
                 // 确定调用目标名（用于查签名和捕获）
                 let func_name = Self::extract_call_path(func);
                 // #335 G3 类型信息流接口：优先消费推断层的调用点所有权解析表
@@ -3836,8 +3869,10 @@ impl OwnershipChecker {
                         // ref 绑定则登记消费者延长既有令牌；否则建瞬态根令牌
                         // + 冲突登记（顺序链式调用不互斥；写令牌只与活跃借用冲突）。
                         // 读借用链由 walk_expr 的 derive_field 读子令牌覆盖
-                        if let Some(bound) = self.ref_bindings.get(root).cloned() {
-                            self.brand_tree.add_consumer(&bound, self.current_node);
+                        if let Some(bound_tokens) = self.ref_bindings.get(root).cloned() {
+                            for bound in &bound_tokens {
+                                self.brand_tree.add_consumer(bound, self.current_node);
+                            }
                         } else if is_write {
                             let token = self.brand_tree.create_write_token(
                                 root.clone(),
@@ -3920,6 +3955,9 @@ impl OwnershipChecker {
                         self.record_consumed_value_dups(arg);
                     }
                 }
+                // 实参里嵌套的调用也可能捕获返回借用令牌；仅外层调用的绑定
+                // 才是此次调用结果的来源集合。
+                self.last_returned_borrow_tokens.clear();
                 if let Some(failure) = self.bind_call_returned_borrow(
                     func_name.as_deref(),
                     args,
@@ -4092,8 +4130,10 @@ impl OwnershipChecker {
                         // 写经由 w 绑定的既有令牌，登记消费者延长其活性。
                         if matches!(target.as_ref(), Expr::FieldAccess { .. }) {
                             if let Some((root, fields)) = Self::receiver_root_and_path(target) {
-                                if let Some(bound) = self.ref_bindings.get(&root).cloned() {
-                                    self.brand_tree.add_consumer(&bound, self.current_node);
+                                if let Some(bound_tokens) = self.ref_bindings.get(&root).cloned() {
+                                    for bound in &bound_tokens {
+                                        self.brand_tree.add_consumer(bound, self.current_node);
+                                    }
                                 } else {
                                     let path = AccessPath::from_segments(fields);
                                     let token = self.brand_tree.create_path_write_token(
@@ -4189,7 +4229,7 @@ impl OwnershipChecker {
                     }
                     // #312：清空上次残留，walk 后若初值是 `&x`（Borrow）则捕获新建令牌
                     self.last_created_token = None;
-                    self.last_returned_borrow_token = None;
+                    self.last_returned_borrow_tokens.clear();
                     self.note_consumed_value_matches(init);
                     results.extend(self.walk_expr(init));
                     if matches!(init, Expr::While { .. }) {
@@ -4199,16 +4239,18 @@ impl OwnershipChecker {
                         if let Some(tok) = self.last_created_token.take() {
                             // var 绑定：令牌活到作用域结束，撤销瞬态
                             self.brand_tree.set_transient(&tok, false);
-                            self.ref_bindings.insert(name.clone(), tok);
+                            self.ref_bindings.insert(name.clone(), vec![tok]);
                         }
                     }
-                    if let Some(tok) = self.last_returned_borrow_token.take() {
-                        self.ref_bindings.insert(name.clone(), tok);
+                    if !self.last_returned_borrow_tokens.is_empty() {
+                        // 多来源调用结果：把全部可能来源的持久令牌绑定到同一结果别名。
+                        let tokens = std::mem::take(&mut self.last_returned_borrow_tokens);
+                        self.ref_bindings.insert(name.clone(), tokens);
                     } else if let Expr::Var(src_name, _) = init {
-                        // 借用句柄复制（&T: Dup）产生新别名；别名共用同一来源令牌，
-                        // 后文只读新别名仍会把消费者登记到来源所有者上。
-                        if let Some(tok) = self.ref_bindings.get(src_name).cloned() {
-                            self.ref_bindings.insert(name.clone(), tok);
+                        // 借用句柄复制（&T: Dup）产生新别名；别名共用全部来源令牌，
+                        // 后文只读新别名仍会把消费者登记到每个来源所有者上。
+                        if let Some(tokens) = self.ref_bindings.get(src_name).cloned() {
+                            self.ref_bindings.insert(name.clone(), tokens);
                         }
                     }
                     if let Expr::Var(src_name, _) = init {
@@ -4934,7 +4976,7 @@ impl OwnershipChecker {
         self.reset();
         self.inside_shared_summary_function = matches!(
             self.fn_borrow_summaries.get(_name),
-            Some(FunctionBorrowSummary::SharedParam(_))
+            Some(FunctionBorrowSummary::SharedParams(_))
         );
 
         // 设置类型环境引用（供 walk_expr 使用）
@@ -5061,7 +5103,7 @@ impl OwnershipChecker {
                 FunctionBorrowSummary::Unproven { reason, span } => {
                     results.push(unproven_provenance(reason, *span));
                 }
-                FunctionBorrowSummary::SharedParam(_) => {}
+                FunctionBorrowSummary::SharedParams(_) => {}
             }
         }
         let mut merged_drops: HashMap<PlanId, Vec<String>> = HashMap::new();

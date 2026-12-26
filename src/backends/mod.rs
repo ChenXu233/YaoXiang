@@ -35,6 +35,7 @@ pub mod llvm;
 pub mod runtime;
 
 use crate::backends::common::RuntimeValue;
+use crate::backends::runtime::SpawnError;
 use crate::middle::bytecode::{BytecodeFunction, BytecodeModule};
 
 /// Stack frame information for error reporting
@@ -101,6 +102,8 @@ pub enum ExecutorError {
     },
     /// Function not found
     FunctionNotFound(String, Option<Vec<StackFrame>>),
+    /// 任务创建/提交失败（typed `SpawnError`），调用栈供源码定位
+    Spawn(SpawnError, Option<Vec<StackFrame>>),
 }
 
 impl ExecutorError {
@@ -126,6 +129,7 @@ impl ExecutorError {
             ExecutorError::FieldNotFound(_, stack) => stack.as_ref(),
             ExecutorError::KeyNotFound { stack, .. } => stack.as_ref(),
             ExecutorError::FunctionNotFound(_, stack) => stack.as_ref(),
+            ExecutorError::Spawn(_, stack) => stack.as_ref(),
         }
     }
 
@@ -231,6 +235,7 @@ impl ExecutorError {
             ExecutorError::AssertionFailed(_, Some(_)) => self,
             ExecutorError::FieldNotFound(_, Some(_)) => self,
             ExecutorError::FunctionNotFound(_, Some(_)) => self,
+            ExecutorError::Spawn(_, Some(_)) => self,
             // Add stack trace
             ExecutorError::Runtime(msg, None) => ExecutorError::Runtime(msg, Some(stack)),
             ExecutorError::Type(msg, None) => ExecutorError::Type(msg, Some(stack)),
@@ -265,6 +270,7 @@ impl ExecutorError {
             ExecutorError::FunctionNotFound(name, None) => {
                 ExecutorError::FunctionNotFound(name, Some(stack))
             }
+            ExecutorError::Spawn(error, None) => ExecutorError::Spawn(error, Some(stack)),
         }
     }
 }
@@ -352,6 +358,15 @@ impl std::fmt::Display for ExecutorError {
             }
             ExecutorError::FunctionNotFound(name, stack) => {
                 write!(f, "Function not found: {}", name)?;
+                if let Some(frames) = stack {
+                    for frame in frames {
+                        writeln!(f, "{}", frame)?;
+                    }
+                }
+                Ok(())
+            }
+            ExecutorError::Spawn(error, stack) => {
+                write!(f, "Runtime error: {}", error)?;
                 if let Some(frames) = stack {
                     for frame in frames {
                         writeln!(f, "{}", frame)?;

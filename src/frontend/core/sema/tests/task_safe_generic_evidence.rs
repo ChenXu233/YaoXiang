@@ -725,3 +725,193 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_generic_return_unannotated_lambda_rejects_local_shared() {
+    // Arrange: unannotated get_id infers its returned generic function from id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+get_id = () => id
+main: () -> Void = {
+    g = get_id()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "unannotated get_id returning id must propagate TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_unannotated_lambda_accepts_int() {
+    // Arrange: returned generic id called at Int satisfies TaskSafe.
+    let source = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+get_id = () => id
+main: () -> Void = {
+    g = get_id()
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "unannotated get_id returning id called at Int must pass: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_block_return_id_rejects_local_shared() {
+    // Arrange: unannotated lambda with block return id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+make_id = () => { return id }
+main: () -> Void = {
+    g = make_id()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "block-return lambda returning id must propagate TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_inline_chain_rejects_local_shared() {
+    // Arrange: get_id() result invoked immediately with LocalShared.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+get_id = () => id
+main: () -> Void = {
+    y = get_id()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "inline get_id()(LocalShared) must propagate TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_alias_getter_rejects_local_shared() {
+    // Arrange: alias_get = get_id carries the returned generic function target.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+get_id = () => id
+alias_get = get_id
+main: () -> Void = {
+    g = alias_get()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "alias getter must keep returned TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_non_generic_target_not_checked() {
+    // Arrange: plain_get returns a non-generic function, not id.
+    let source = r#"
+plain_fn: (x: Int) -> Int = (x) => x + 1
+plain_get = () => plain_fn
+main: () -> Void = {
+    g = plain_get()
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "non-generic returned function must not acquire TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_dynamic_parameter_not_checked() {
+    // Arrange: pass-through returns a parameter; no generic TaskSafe target is proven.
+    let source = r#"
+passthrough = (f: (Int) -> Int) => f
+main: () -> Void = {
+    g = passthrough((x: Int) => x + 1)
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "dynamically returned parameter must not inherit TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}

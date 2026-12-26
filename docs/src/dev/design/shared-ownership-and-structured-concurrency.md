@@ -493,6 +493,14 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   unresolved_value_method_key，instantiation对值接收者命中方法组、首参非receiver的幽灵形状在单候选
   arity匹配时按空type_args复用同一RecordedTaskSafeCall校验，Holder.log(Int)现报E4023；
   task_safe_method_bounds 33→34绿，显式Temp.id(Int)(7)/m.keep(Int,SharedAlias)(shared)保持绿。
+  泛型函数值返回也接通合法无注解语法：get_id = () => id 的 g=get_id();g(LocalShared) 旧漏E4001，
+  现VarInfo新增per-binding
+  return_function_target（仅不可变绑定记录，重赋值清None），resolve_return_function_target
+  支持单尾/单return lambda、别名链、同目标if，resolve_call_result_function_target对直接getter Call
+  透传目标；外层get_id()(args)复用既有TaskSafe bounds校验。7条新回归覆盖直接/块显式return/内联/
+  alias链/E4001与Int过、非泛型目标不误套、动态参数返回不推广；task_safe_generic_evidence 24→31绿，
+  method34/task39/boundary27/cross15保持。残余：带rank-2注解的泛型函数返回仍受既有E1010/E4023限制；
+  经参数返回/可变绑定/不同目标分支/跨模块getter/更深inline链保守不传播。
   泛型函数值重赋值经目标声明的 α 等价判定只把两侧声明参数 TypeVar 换共同 fresh 变量，普通类型不匹配
   仍 E1002，因此 mut g=any_id; g=id 可用且随后保留 TaskSafe bounds。Export 新增与 type_params 对齐的
   type_param_bounds（普通/
@@ -524,9 +532,18 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   `Ok(TaskId)`+failed_count/ID 消耗转 Err(SpawnError)，Local 缺失依赖旧 RuntimeError 已独立类型化，
   `spawn_coop`/嵌套/关闭通道分别核对错误映射；Standard Runtime::spawn/spawn_coop 缺失依赖直接测试
   错误变体/零统计/不耗 ID/后续合法任务，Embedded 任务体失败仍为 Ok(id)+TaskOutcome::Err，嵌套失败
-  后子任务 ID 连续且统计无幽灵；任务体 TaskFailure 保真、业务 Result.err 仍为 Ok 载荷。正式 YX 可见
-  `std.*` 模块/形状/诊断码仍由 D1 裁决；VM schedule_task 目前仍将创建错误字符串化为
-  ExecutorError::runtime，生产任务隔离接线、完整 TaskScope/Future 与其余 spawn 批量失败路径归 D1；
+  后子任务 ID 连续且统计无幽灵；任务体 TaskFailure 保真、业务 Result.err 仍为 Ok 载荷。VM
+  schedule_task
+  创建错误也已类型化：ExecutorError新增内部 Spawn(SpawnError,
+  Option<Vec<StackFrame>>)，schedule_task
+  直接携带独立SpawnError与capture_stack不再字符串化；stack_trace/with_stack/Display保栈，诊断层显式
+  arm继续映射既有E6007/原消息且只渲染一次栈。真实VM Standard Spawn捕获伪造Pending TaskId(99)旧得
+  ExecutorError::Runtime("Dependency not found...")红，修后typed
+  DependencyNotFound且total_spawned=0；
+  新增3测试（typed variant/stack保留/诊断单栈）+runtime46/task_error_fidelity3/spawn_concurrent1/
+  diagnostic25回归绿。正式 YX 可见 std.* 模块/形状/诊断码仍由 D1 裁决；当前VM可达创建失败主要是
+  DependencyNotFound，其余SpawnError变体由facade/嵌套路径测试；生产任务隔离接线、完整TaskScope/Future
+  与其余spawn批量失败路径仍归D1；
 - C1 跨后端边界证据（部分）：AOT/O0/O2 对普通 direct Call（Int 加法与 owned String 返回）与 VM 输出/
   分配回收一致；std.ownership.LocalShared/AtomicShared 构造与 spawn 在 VM 可执行、AOT 在 O0/O2 均带
   源码位置拒绝且不产生产物。用户 Drop 普通 Call 的临时值与具名局部绑定已在 O0/O2 与 VM 输出一致
@@ -572,8 +589,14 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   canonical_surface旧快照sum_x参数p:Point的v1确被main同名局部p:Pair(Int)串成Generic Pair；扩展后
   实测仅1/247漂移，人工审阅更新该1行v1 Pair→TypeRef("Point")，其余246零diff，最终snapshot stable
   247/247绿。两个Drop钩子都用合法参数名self的Outer/Inner夹具修前O0报ValueId type Outer disagrees
-  with Inner，修后VM/O0/O2输出与RC正确；最终AOT定向11绿（ordinary direct Call+10条用户Drop，50.14s）
-  （35.17s，nested same/different name+Tick Temp/Drop8）、VM lifecycle152串行13.46s。跨模块泛型消费
+  with Inner，修后VM/O0/O2输出与RC正确；上一轮AOT定向11绿（ordinary direct
+  Call+10条用户Drop，50.14s）、
+  VM lifecycle152串行13.46s。泛型record释放补AOT证据3条：generic wrap Box(LinearHandle) VM/O0/O2输出
+  main/drop/7且一次Drop；generic wrap Box(owned String) O0/O2 RC均alloc1/free1/live0；普通BoxLocal
+  局部LinearHandle一次Drop；最终合跑14条AOT定向全绿（30.59s）。首次AOT红因LLVM
+  generic_struct_instance_scalar/constructor call的
+  ContainerScalar拒绝已具体化的Struct(LinearHandle)/Struct(Inner)嵌套layout；analysis对已知嵌套Struct
+  复用intern_struct_field_layout解析为ContainerScalar::Struct，targeted全绿。跨模块泛型消费
   聚合helper也接通：linked replacement对每条候选调用临时AstToIrGenerator.typed_drop，复用per-unit
   显式Drop/aggregate helper降级，优先聚合helper，将生成nested_functions按签名名去重并入merged，
   driver缓存TypeLevelNamespace和交叉AST类型表；库本地Payload{String,LinearHandle}与嵌套Outer的
@@ -581,52 +604,47 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   hook1/field1；幂等且只替换原Drop占位，test_yx_crossmodule6→10、test_yx_generic24、lifecycle152、
   driver143/1ignored、ownership69绿。共享句柄/任务支持集仍待裁决，拒绝负例不等于完整支持正例；
   含TypeVar/未注册/refinement/借用或未知实参的泛型形参仍以sema结果为准，未纳入跨函数纠正范围；
-- 来源/访问路径证明首片已扩面：layers/borrow_provenance.rs 共享 ReturnFlow 处理 Expr::If/StmtKind::If、
-  Return与裸尾表达式，对同模块顶层 lambda 自由函数、直接Ref声明返回且全部返回路径同一
-  (Param,AccessPath)的单一共享参数投影 &param[.field...] 提取相对来源（非BrandId）；同源同路径多个
-  显式/早返回可摘要，异参数/异路径/一支转发Call/部分未知保守E4023并保留disagree原因。BorrowOrigin另
-  携带param_name，ownership按形参名匹配named_args并与位置实参统一；named乱序正确解析，同名位置+具名
-  同时出现报歧义E4023。实际参数为引用变量时经ref_bindings/持久读令牌还原底层owner+path（未知引用
-  形参E4023），不再错把别名当owner。调用点仍创建持久returned_borrow读令牌，结果别名及直接复制别名
-  登记消费者；所有者显式Move/覆盖写/退出使来源失效，字段写按AccessPath前缀重叠，反向BFS NLL仅令对应
-  返回令牌过期报带位置E2018；同层BrandTree路径感知，兄弟字段写不误冲突。条件提前退出已修：
-  ReturnFlow先递归分析每个If及else-if条件表达式，将条件内提前Return出口与then/else路径并集；异源
-  条件/分支报E4023含disagree，同源投影仍令对应owner Move/路径写E2018，正常Bool条件零诊断且保留NLL。
-  短路And/Or经condition_logical_flow保留LHS完整flow，仅静态Bool LHS确定的 true-or/false-and 跳过
-  死RHS，动态或活RHS照常并入；修复true-or内死local误E2018与死q-return误E4023，反向true-and/false-or
-  仍正确拒。Expr::Match也走同一ReturnFlow：scrutinee提前退出/未知、每arm的Pattern::Guard条件退出/
-  未知及arm body显式Return或裸尾值并入；Bool/Int字面量+通配穷举由既有类型检查保证，纯Bool guard可
-  证明，绑定模式（非通配Identifier及复合模式内绑定）保守unknown防把模式局部误认参数。同源各arm返回
-  后Move/路径写/NLL正确，异源/异路径/guard或scrutinee提前返回异源均E4023；新增短路4+Match9共18红
-  转绿，旧HEAD 55中42绿13红。复审再修Match死守卫：静态false guard整臂（guard条件流与body）跳过，
-  guard流may_continue=false时body不可达只保留其提前返回，无guard通配在恒真guard/恒退出后截断后续死臂；
-  动态guard仍保守并入，非wildcard可反驳guard保留fallback。修复通配if false死local误E2018、死q误
-  E4023及恒return guard后死臂误E4023 3红。复审再修非wildcard恒退出guard：该arm仍可能pattern不匹配
-  而走后续，仅跳过自身body，不再将全局may_continue置false；只有覆盖全部剩余值的wildcard恒退出才截断。
-  b=true guard提前返q.x而b=false走通配/尾返p.x的混合来源，现保守E4023（此前只摘q.x导致漏/误E2018；
-  非路径敏感摘要不能按运行常量精确细分）。While/For/ListComp/Try/Unsafe/Spawn或Break/Continue条件未
-  建模时仍保守unknown。同模块已知自由函数转发可闭合：summarize_shared_return接收上一轮摘要快照，
-  projection_of_return_expr识别直接Call并按被调param_name/index经共享select_borrow_actual_argument
-  映射实参，将实参投影与返回Path拼接；所有权check_module固定点最多候选数+1轮，支持逆序定义/多级链/
-  交换与具名转发，已证明SharedParam函数转发已知被调时跳过本帧具体owner防符号误E4023；递归/互递归/
-  动态高阶callee/非直接Var/多候选/被调Unproven保守Unproven。本轮跨模块摘要正式接通：新增中性
-  module::borrow_summary携带唯一AccessPath/BorrowOrigin/FunctionBorrowSummary，borrow_provenance
-  re-export供ownership复用（避免L2→L3）；Export新增borrow_summary Option，orchestrator/std生成/
-  registry/既有构造点同步。抽出summarize_module_borrows固定点供extract_module_info嵌入库与ownership
-  共用；无法闭合候选作为Some(Unproven)导出，非借出函数None。ImportFace按显式短名/inline别名/模块
-  别名/限定prefix.export登记摘要，重复同写名登记Unproven不last-wins；缺失但导出签名直接返Ref也保守。
-  ownership调用绑定先本地后导入，导入SharedParam沿实际位置/具名乱序/入口引用别名解析到真实owner+path，
-  Unproven/LocalEscape在调用span报E4023，本地面声明不重复。真实两文件extract→registry→TypeChecker
-  17条跨模块回归：get(&pb)后Move pb E2018/无关pa过/末次使用后过、写pb.x定位E2018/兄弟pb.y过、inline
-  alias与plain/qualified lib.get、named乱序、入口ref alias、库内forward链、递归Unproven E4023均绿。
-  provenance单测59→77、layers189、module86/import_face4/qualified_call_evidence13定向绿，旧同模块59
-  和fast既有回归保持。残余：路径敏感多来源/常量分支只保守E4023，方法/泛型接收者、闭包函数值callee、
-  循环调用链、绑定模式与guard别名、聚合/不同路径并集/&mut/非直接来源未析取；函数体内局部use/重复
-  导入冲突/缺摘要外部Ref callee有实现fallback但未黑盒专门覆盖；整体来源证明仍远未完整；
-- 完整来源/访问路径证明、D1 生产 TaskSafe 隔离/同步与用户库实现、参数传递/解构/返回值与多候选歧义
-  泛型方法 bounds、正式 SpawnError 语言面、共享句柄/任务与更广用户 Drop 形态的 AOT 支持集及含
-  TypeVar/refinement/借用形参的同名跨函数类型边界仍是 C1 完成前未收口项；泛型消费补偿仅覆盖可安全证明的
-  安全形态，返回补偿非完整泛型体所有权重跑；
+- 来源/访问路径证明：layers/borrow_provenance.rs 共享 ReturnFlow 处理 Expr::If/StmtKind::If、Expr::Match、
+  Return与裸尾表达式，对同模块顶层lambda自由函数/直接Ref声明返回收集所有可执行返回出口的
+  (Param,AccessPath)来源（不存BrandId）。FunctionBorrowSummary::SharedParams保存有限多来源Vec，按
+  param_index+param_name+path稳定排序去重；If/Match多owner或同owner多path均保留，任一未知/不支持/
+  may_continue/映射失败整条Unproven不丢未知。静态Bool条件/ scrutinee可确定死分支不贡献来源；短路
+  And/Or按static_bool仅跳过确定死RHS，动态/活RHS并入。Match死guard/可反驳guard/wildcard恒退guard
+  区分已修：静态false guard整臂跳过；非wildcard恒退出不截断后续/尾语句；只有覆盖全部剩余值的
+  wildcard恒退出且此前无可正常完成arm才置全局不继续，否则仍break后续死arm但保留尾语句继续分析。
+  动态guard继续并入，绑定模式/复杂控制流保守unknown。异源混合返回不再简单判disagree，而按多来源处理。
+  BorrowOrigin携带param_name，ownership按名匹配named_args/位置统一，乱序正确/重复歧义E4023；
+  引用变量实参经ref_bindings/持久读令牌还原实际底层owner+path，未知引用形参E4023。
+- ownership调用点绑定多来源：每个callee origin按同一select_borrow_actual_argument映射实际实参并拼
+  返回AccessPath，全部映射成功后才为每个最终(owner,path)创建持久returned_borrow读令牌（失败不建
+  部分token）；结果及复制别名共用令牌组并登记全部消费者。live期间Move任一可能owner或写任一重叠
+  路径均E2018（例如条件返回p.x/q.x时Move pa或pb均拒），无关owner/无关字段允许；最后使用后反向BFS
+  NLL令整组令牌过期，两owner随后Move均允许。同模块摘要固定点最多候选数+1轮，支持逆序定义/多级链/
+  交换/具名/多来源转发逐origin换实参，已证明摘要内转发跳过本帧具体owner防符号误E2018；递归/互递归/
+  动态高阶callee/非直接Var/多候选/被调Unproven保守Unproven。旧符号期望E4023的多来源回归已按更强
+  E2018语义更新（非删除/放宽），未知来源仍E4023。
+- 跨模块摘要通过中性DAG-safe
+  module::borrow_summary唯一模型（AccessPath/BorrowOrigin/FunctionBorrowSummary），
+  borrow_provenance re-export供ownership复用避免L2→L3；Export新增borrow_summary
+  Option，orchestrator/
+  std生成/registry/既有构造点同步。summarize_module_borrows固定点供extract_module_info嵌入库与
+  ownership共用；无法闭合候选导出Some(Unproven)，非借出None。ImportFace按显式短名/inline别名/
+  模块命名空间/限定prefix.export登记，重复同写名Unproven不last-wins，缺失但导出直接返Ref保守。
+  ownership先本地后导入，导入SharedParams逐来源映射真实owner/path；Unproven/LocalEscape在调用span
+  报E4023，本地面声明不重复。真实两文件17条原始跨模块回归保持绿，新增多来源导出后Move pa/pb均
+  E2018/Move无关pc过；既有跨模块单来源/alias/qualified/named/ref alias/forward/递归Unproven继续。
+- 本轮provenance单测77→97（新增20：If/Match多owner/多path、静态死分支、多来源转发、跨模块多来源、
+  复制别名live/NLL、保护前arm完成后wildcard guard+尾返P1等），layers同层189→209、cargo clippy --lib
+  无警告；module86/import_face4/qualified_call_evidence13定向保持。残余：仍是直接共享参数字段路径
+  有限集合，方法/泛型接收者、闭包/函数值callee、循环调用链、复杂模式/guard别名、聚合/多来源不是
+  直接参数字段路径/&mut/非直接来源不析取或保守E4023；函数体内局部use/重复导入冲突/缺摘要外部Ref
+  callee有fallback但未专门黑盒覆盖；整体来源证明仍未完整；
+- 完整来源/访问路径证明、D1 生产 TaskSafe 隔离/同步与用户库实现、参数传递/解构返回值/可变绑定/
+  跨模块getter与rank-2注解返回与多候选歧义泛型方法 bounds、正式 SpawnError 语言面、共享句柄/任务与
+  更广用户 Drop 形态的 AOT 支持集及含TypeVar/refinement/借用形参的同名跨函数类型边界仍是 C1 完成前
+  未收口项；VM schedule_task内部已携带typed
+  SpawnError，但正式YX模块/形状/诊断码与生产任务隔离仍归D1；
+  泛型消费补偿仅覆盖可安全证明的安全形态，返回补偿非完整泛型体所有权重跑；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线仍由 D1 完成；其 TypeVar 快照与测试普查随集成统一再生；

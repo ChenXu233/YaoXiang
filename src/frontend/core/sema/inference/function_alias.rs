@@ -80,6 +80,105 @@ pub(super) fn resolve_function_target(
                 .contains_key(&qualified)
                 .then_some(qualified)
         }
+        Expr::Call { .. } => resolve_call_result_function_target(expr, scope),
+        _ => None,
+    }
+}
+
+/// 调用表达式返回值作为函数值时的泛型目标：仅当被调方是绑定且该绑定
+/// 声明期/赋值期已证明返回某个泛型函数目标（`get_id = () => id`）。
+pub(super) fn resolve_call_result_function_target(
+    expr: &crate::ast::Expr,
+    scope: &ScopeManager,
+) -> Option<String> {
+    use crate::ast::Expr;
+    let Expr::Call { func, .. } = expr else {
+        return None;
+    };
+    let Expr::Var(name, _) = func.as_ref() else {
+        return None;
+    };
+    scope
+        .get_var_info(name)
+        .and_then(|info| info.return_function_target.clone())
+}
+
+/// 赋值右值本身作为“返回泛型函数目标”的证明：lambda 单尾表达式/单 return、
+/// 同返回目标的 if 分支，或别名链上已经携带的返回目标。
+pub(super) fn resolve_return_function_target(
+    expr: &crate::ast::Expr,
+    scope: &ScopeManager,
+    generic_fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+    module_namespaces: Option<&HashMap<String, String>>,
+) -> Option<String> {
+    use crate::ast::Expr;
+    match expr {
+        Expr::Lambda { body, .. } => {
+            resolve_return_block_target(body, scope, generic_fn_type_bounds, module_namespaces)
+        }
+        Expr::Block(block) => {
+            resolve_return_block_target(block, scope, generic_fn_type_bounds, module_namespaces)
+        }
+        Expr::Var(name, _) => scope
+            .get_var_info(name)
+            .and_then(|info| info.return_function_target.clone()),
+        Expr::If {
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => {
+            let mut targets = vec![resolve_return_block_target(
+                then_branch,
+                scope,
+                generic_fn_type_bounds,
+                module_namespaces,
+            )?];
+            for (_, branch) in else_if_branches {
+                targets.push(resolve_return_block_target(
+                    branch,
+                    scope,
+                    generic_fn_type_bounds,
+                    module_namespaces,
+                )?);
+            }
+            targets.push(resolve_return_block_target(
+                else_branch.as_deref()?,
+                scope,
+                generic_fn_type_bounds,
+                module_namespaces,
+            )?);
+            let first = targets.first()?.clone();
+            targets
+                .iter()
+                .all(|target| target == &first)
+                .then_some(first)
+        }
+        _ => None,
+    }
+}
+
+fn resolve_return_block_target(
+    block: &crate::ast::Block,
+    scope: &ScopeManager,
+    generic_fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+    module_namespaces: Option<&HashMap<String, String>>,
+) -> Option<String> {
+    if block.stmts.len() != 1 {
+        return None;
+    }
+    match &block.stmts[0].kind {
+        crate::ast::StmtKind::Expr(expr) => match expr.as_ref() {
+            crate::ast::Expr::Return(Some(inner), _) => {
+                resolve_function_target(inner, scope, generic_fn_type_bounds, module_namespaces)
+            }
+            other => {
+                resolve_function_target(other, scope, generic_fn_type_bounds, module_namespaces)
+            }
+        },
+        crate::ast::StmtKind::Return(Some(expr)) => {
+            resolve_function_target(expr, scope, generic_fn_type_bounds, module_namespaces)
+        }
         _ => None,
     }
 }

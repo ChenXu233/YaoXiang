@@ -660,7 +660,8 @@ impl Interpreter {
 
         let id = self.rt.spawn(meta, task_fn).map_err(|e| {
             let stack = self.capture_stack();
-            ExecutorError::runtime(format!("{e}"), stack)
+            // 保留 typed SpawnError 跨越 VM 调度边界；公开诊断码/可见类型仍由 D1 裁决。
+            ExecutorError::Spawn(e, Some(stack))
         })?;
         Ok(id)
     }

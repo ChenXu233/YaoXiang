@@ -85,6 +85,21 @@ impl StatementChecker {
                             function_target.as_deref(),
                         )?;
                         self.scope.set_function_target(var_name, function_target);
+                        let return_target =
+                            super::super::function_alias::resolve_return_function_target(
+                                right,
+                                &self.scope,
+                                &self.generic_fn_type_bounds,
+                                Some(&self.module_namespaces),
+                            );
+                        let mutable = self
+                            .scope
+                            .get_var_info(var_name)
+                            .is_some_and(|info| info.is_mut);
+                        self.scope.set_return_function_target(
+                            var_name,
+                            if mutable { None } else { return_target },
+                        );
                     }
                     return Ok(MonoType::Void);
                 }

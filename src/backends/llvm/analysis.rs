@@ -943,7 +943,19 @@ fn generic_struct_instance_scalar(
     for (index, arg) in args.iter().enumerate() {
         match ContainerScalar::from_mono(arg) {
             Ok(field) => fields[index] = field,
-            Err(error) => return Some(Err(anyhow!("{error}"))),
+            Err(error) => {
+                if let Some(name) = struct_type_name_of_mono(arg) {
+                    let layout = structs
+                        .get(name)
+                        .or_else(|| name.rsplit('.').next().and_then(|short| structs.get(short)));
+                    if let Some(layout) = layout {
+                        fields[index] =
+                            ContainerScalar::Struct(intern_struct_field_layout(*layout));
+                        continue;
+                    }
+                }
+                return Some(Err(anyhow!("{error}")));
+            }
         }
     }
     Some(Ok(ScalarType::Struct(StructLayout {
@@ -3968,11 +3980,16 @@ fn analyze_stream(
                     }
                     let mut fields = [ContainerScalar::Int; 8];
                     for (index, ty) in arg_types.iter().enumerate() {
-                        fields[index] = ContainerScalar::try_from(*ty).map_err(|_| {
-                            unsupported(format!(
-                                "generic Struct {generic_target:?} field type {ty:?} is outside the S4.6 slice; call-site instances need Int, Bool, Float or String fields"
-                            ))
-                        })?;
+                        fields[index] = match *ty {
+                            ScalarType::Struct(layout) => {
+                                ContainerScalar::Struct(intern_struct_field_layout(layout))
+                            }
+                            other => ContainerScalar::try_from(other).map_err(|_| {
+                                unsupported(format!(
+                                    "generic Struct {generic_target:?} field type {other:?} is outside the S4.6 slice; call-site instances need scalar, String or known nested Struct fields"
+                                ))
+                            })?,
+                        };
                     }
                     let layout = StructLayout {
                         shape: TupleShape {

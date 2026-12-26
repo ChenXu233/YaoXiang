@@ -189,6 +189,8 @@ pub struct VarInfo {
     /// `g = id` 只在当前绑定上记录函数值目标身份，约束仍由既有 bounds 表持有；
     /// 本地 lambda/普通函数/传入参数目标为 None，不凭裸名回退模块约束。
     pub function_target: Option<String>,
+    /// 调用该绑定返回的泛型函数目标键（仅由可证明的直接返回/别名传播）。
+    pub return_function_target: Option<String>,
 }
 
 /// 语义定义事件：绑定期单点采集，由 TypeChecker 排空进 SemanticDB（#433/LSP 语义索引）。
@@ -416,6 +418,17 @@ impl ScopeManager {
     /// 分支合流前记录函数值目标变更日志的位置。
     pub fn function_target_checkpoint(&self) -> usize {
         self.function_target_writes.len()
+    }
+
+    /// 记录/清除绑定的函数返回值目标身份（不参与可变分支目标合流）。
+    pub fn set_return_function_target(
+        &mut self,
+        name: &str,
+        target: Option<String>,
+    ) {
+        if let Some(info) = self.var_info_mut_nearest(name) {
+            info.return_function_target = target;
+        }
     }
     /// 分支合流前的可见绑定目标基线（身份 → 目标）。
     pub fn function_target_baseline(&self) -> HashMap<(Span, String), Option<String>> {
@@ -807,6 +820,7 @@ impl ScopeManager {
             type_identity: None,
             function_declaration,
             function_target: None,
+            return_function_target: None,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -875,6 +889,7 @@ impl ScopeManager {
             type_identity: None,
             function_declaration: false,
             function_target: None,
+            return_function_target: None,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -904,6 +919,7 @@ impl ScopeManager {
             type_identity: None,
             function_declaration: false,
             function_target: None,
+            return_function_target: None,
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -976,6 +992,7 @@ impl ScopeManager {
             type_identity: None,
             function_declaration: false,
             function_target: None,
+            return_function_target: None,
         };
         if let Some(scope) = self.param_scopes.last_mut() {
             scope.insert(name, info);

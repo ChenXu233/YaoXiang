@@ -10960,6 +10960,112 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_generic_record_wrap_linear_handle_drops_once_matches_vm() {
+        // Arrange：泛型 wrap<T>(x)->Box(T) 经一字段构造器返回；T=LinearHandle，holder 退出须递归执行用户 Drop 一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    value: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)\n",
+            "main: () -> Void = {\n",
+            "    handle = LinearHandle(7)\n",
+            "    box = wrap(handle)\n",
+            "    io.println(\"main\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_record_wrap_linear_handle",
+            "main\ndrop:\n7\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "generic record wrap with LinearHandle must Drop its field once in VM/O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_generic_record_wrap_owned_string_releases_once() {
+        // Arrange：泛型 wrap<T>(x)->Box(T) 返回记录的 T=owned String；holder 退出须恰好释放该堆字段一次。
+        let source = concat!(
+            "use std.io\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    value: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)\n",
+            "main: () -> Void = {\n",
+            "    text = \"owned\"\n",
+            "    box = wrap(text)\n",
+            "    io.println(\"main\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let traces = native_owned_rc_traces(source, "generic_record_wrap_owned_string");
+
+        // Assert
+        assert_eq!(
+            traces,
+            [(1, 1, 0), (1, 1, 0)],
+            "owned String inside generic record must be released exactly once per O0/O2 backend (alloc,free,live): {traces:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_record_local_field_linear_handle_drops_once_matches_vm() {
+        // Arrange：普通 BoxLocal{handle: LinearHandle} 具名局部退出须递归执行字段用户 Drop 一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "BoxLocal: Type = {\n",
+            "    handle: LinearHandle,\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    box = BoxLocal(LinearHandle(3))\n",
+            "    io.println(\"main\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "record_local_field_linear_handle",
+            "main\ndrop:\n3\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "ordinary record holder must Drop its LinearHandle field once in VM/O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
     fn test_native_std_ownership_local_shared_is_rejected_with_location() {
         // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
         let source = concat!(

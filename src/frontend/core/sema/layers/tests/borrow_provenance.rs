@@ -35,6 +35,7 @@ get: (p: &OwnedPoint) -> &Int = (p) => &p.x
 get_pair: (p: &Pair) -> &Int = (p) => &p.x
 get_second: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
 forward: (p: &OwnedPoint) -> &Int = (p) => get(p)
+get_multi: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => { if b { return &q.x } else { return &p.x } }
 make_owned: (x: Int) -> OwnedPoint = (x) => OwnedPoint(x, [x])
 recursive_ref: (p: &OwnedPoint) -> &Int = (p) => recursive_ref(p)
 "#;
@@ -879,19 +880,20 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_different_return_parameters_report_unproven() {
-    // Arrange: different branch parameters must not be collapsed into one owner.
-    let source = r#"Point: Type = { x: Int, y: Int }
-choose_param: (c: Bool, a: &Point, b: &Point) -> &Int = (c, a, b) => {
+fn test_returned_borrow_different_return_parameters_invalidate_possible_owner() {
+    // Arrange: different branch parameters {a.x,b.x} are both live possible owners.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+choose_param: (c: Bool, a: &OwnedPoint, b: &OwnedPoint) -> &Int = (c, a, b) => {
     if c {
         return &a.x
     }
     return &b.x
 }
 main: () -> Void = {
-    pa: Point = Point(1, 2)
-    pb: Point = Point(3, 4)
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
     r: &Int = choose_param(true, &pa, &pb)
+    moved: OwnedPoint = pa
     value: Bool = r == 3
     return
 }
@@ -903,31 +905,31 @@ main()
 
     // Assert
     assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023"
-                && diagnostic.span.is_some()
-                && diagnostic.message.contains("disagree")
-        }) && diagnostics
+        diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "E2018"),
-        "不同参数返回必须保留为 E4023 而不是任选一个所有者，实际: {diagnostics:?}"
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "不同参数返回 [a.x,b.x] 必须保留两所有者并拒绝 Move pa(E2018)，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_different_return_paths_report_unproven() {
-    // Arrange: x and y are disjoint paths in one owner and cannot be joined.
-    let source = r#"Point: Type = { x: Int, y: Int }
-choose_path: (c: Bool, p: &Point) -> &Int = (c, p) => {
+fn test_returned_borrow_different_return_paths_reject_possible_owner_move() {
+    // Arrange: x and y are distinct returned paths in one owner; both stay live on r.
+    let source = r#"Triple: Type = { x: Int, y: Int, z: Int, keep: Vec(Int) }
+choose_path: (c: Bool, p: &Triple) -> &Int = (c, p) => {
     if c {
         return &p.x
     }
     return &p.y
 }
 main: () -> Void = {
-    mut p: Point = Point(1, 2)
+    mut p: Triple = Triple(1, 2, 3, [4])
     r: &Int = choose_path(true, &p)
-    value: Bool = r == 3
+    moved: Triple = p
+    value: Bool = r == 1
     return
 }
 main()
@@ -938,14 +940,13 @@ main()
 
     // Assert
     assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023"
-                && diagnostic.span.is_some()
-                && diagnostic.message.contains("disagree")
-        }) && diagnostics
+        diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "E2018"),
-        "同参数不同路径返回必须保留为 E4023，实际: {diagnostics:?}"
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("p") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "同参数多路径 [p.x,p.y] 的根 Move p 应 E2018，实际: {diagnostics:?}"
     );
 }
 
@@ -1465,7 +1466,7 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_statement_if_condition_different_source_reports_unproven() {
+fn test_returned_borrow_statement_if_condition_different_source_invalidates_possible_owner() {
     // Arrange: the condition can return q.x before the branches return p.x; both origins must join.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 stmt_choose: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
@@ -1492,14 +1493,14 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
-        }) && diagnostics.iter().all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "语句 if 条件返回 q.x 与分支 p.x 异源必须 E4023，不得误判为 p 或漏报，实际: {diagnostics:?}"
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics.iter().all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "语句 if 条件返回 q.x 与分支 p.x 均保留可能来源，r 存活时 Move pb 应 E2018(pb)，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_expression_if_condition_different_source_reports_unproven() {
+fn test_returned_borrow_expression_if_condition_different_source_invalidates_possible_owner() {
     // Arrange: expression-position if lives under arrow return and its condition may also return q.x.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 expr_choose: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => if { return &q.x; true } { &p.x } else { &p.x }
@@ -1520,11 +1521,11 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "表达式 if 条件返回 q.x 与分支 p.x 异源必须 E4023，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "表达式 if 条件返回 q.x 与分支 p.x 均保留可能来源，r 存活时 Move pb 应 E2018，实际: {diagnostics:?}"
     );
 }
 
@@ -1623,7 +1624,7 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_else_if_condition_return_joins_origins() {
+fn test_returned_borrow_else_if_condition_return_joins_possible_owners() {
     // Arrange: the second condition may return q.x while every branch value returns p.x.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 elif_choose: (flag: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (flag, p, q) => {
@@ -1652,11 +1653,11 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "else-if 条件返回 q.x 与分支 p.x 异源必须 E4023，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "else-if 条件返回 q.x 与分支 p.x 均保留可能来源，r 存活时 Move pb 应 E2018，实际: {diagnostics:?}"
     );
 }
 
@@ -1824,17 +1825,18 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_match_different_arm_owners_report_unproven() {
-    // Arrange: two arms derive from different parameters and cannot select one owner.
-    let source = r#"Pair: Type = { x: Int, y: Int }
-match_owner: (flag: Bool, a: &Pair, b: &Pair) -> &Int = (flag, a, b) => match flag {
+fn test_returned_borrow_match_different_arm_owners_invalidate_possible_owner() {
+    // Arrange: two arms derive from different parameters; both are live possible owners.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+match_owner: (flag: Bool, a: &OwnedPoint, b: &OwnedPoint) -> &Int = (flag, a, b) => match flag {
     true -> &a.x,
     false -> &b.x
 }
 main: () -> Void = {
-    pa: Pair = Pair(1, 2)
-    pb: Pair = Pair(3, 4)
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
     r: &Int = match_owner(true, &pa, &pb)
+    moved: OwnedPoint = pa
     value: Bool = r == 3
     return
 }
@@ -1846,31 +1848,34 @@ main()
 
     // Assert
     assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
-        }) && diagnostics
+        diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "match 不同 arm 所有者必须 E4023(disagree)，实际: {diagnostics:?}"
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "match 不同 arm 所有者形成 [a.x,b.x] 集合，Move pa 必须 E2018(pa)，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_match_different_arm_paths_report_unproven() {
-    // Arrange: same owner parameter but arms borrow disjoint fields x and y.
-    let source = r#"Pair: Type = { x: Int, y: Int }
-match_path: (flag: Bool, p: &Pair) -> &Int = (flag, p) => match flag {
+fn test_returned_borrow_match_different_arm_paths_reject_overlapping_write() {
+    // Arrange: same owner arms return .x/.y; both paths are live while r remains used.
+    let source = r#"Triple: Type = { x: Int, y: Int, z: Int }
+match_path: (flag: Bool, p: &Triple) -> &Int = (flag, p) => match flag {
     true -> &p.x,
     false -> &p.y
 }
 main: () -> Void = {
-    mut p: Pair = Pair(1, 2)
+    mut p: Triple = Triple(1, 2, 3)
     r: &Int = match_path(true, &p)
-    value: Bool = r == 3
+    p.x = 10
+    value: Bool = r == 1
     return
 }
 main()
 "#;
+    let write_line = line_of(source, "p.x = 10");
 
     // Act
     let diagnostics = check_diagnostics(source);
@@ -1878,11 +1883,14 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "match 不同 arm 字段路径必须 E4023(disagree)，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "match 多路径 [p.x,p.y] 活在 r 期间写 p.x 应在 `{write_line}` 行 E2018，实际: {diagnostics:?}"
     );
 }
 
@@ -1914,14 +1922,21 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_match_guard_early_return_different_source_reports_unproven() {
-    // Arrange: evaluating a guard condition may return q.x before the arms return p.x.
+fn test_returned_borrow_match_guard_early_return_preserves_possible_owner() {
+    // Arrange: guard condition may return q.x while its arm/fallback return p.x; both stay live.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 guard_choose: (n: Int, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (n, p, q) => match n {
     0 if { return &q.x; true } -> &p.x,
     _ -> &p.x
 }
-main: () -> Void = { return }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = guard_choose(0, &pb, &pa)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
 main()
 "#;
 
@@ -1930,13 +1945,12 @@ main()
 
     // Assert
     assert!(
-        diagnostics
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
+        }) && diagnostics
             .iter()
-            .any(|diagnostic| { diagnostic.code == "E4023" && diagnostic.span.is_some() })
-            && diagnostics
-                .iter()
-                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "guard 条件提前返回 q.x 与 arm p.x 异源必须保守 E4023，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "guard 条件提前返回 q.x 与 arm p.x 都保留为可能来源，r 存活时 Move pa(q) 应 E2018，实际: {diagnostics:?}"
     );
 }
 
@@ -1974,14 +1988,21 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_match_scrutinee_early_return_different_source_reports_unproven() {
-    // Arrange: evaluating match scrutinee may return q.x, while both arms return p.x.
+fn test_returned_borrow_match_scrutinee_early_return_preserves_possible_owner() {
+    // Arrange: scrutinee may return q.x while arms return p.x; both owners must stay live.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 scrutinee_choose: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => match { return &q.x; true } {
     true -> &p.x,
     false -> &p.x
 }
-main: () -> Void = { return }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = scrutinee_choose(&pb, &pa)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
 main()
 "#;
 
@@ -1991,11 +2012,11 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "scrutinee 提前返回 q.x 与 arm p.x 异源必须 E4023(disagree)，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "scrutinee 提前返回 q.x 与 arm p.x 都保留为可能来源，r 存活时 Move pa(q) 应 E2018，实际: {diagnostics:?}"
     );
 }
 
@@ -2146,8 +2167,8 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_dynamic_lhs_rhs_exit_still_joined() {
-    // Arrange: a runtime Bool LHS may be false, so RHS return q.x is live and must join.
+fn test_returned_borrow_dynamic_lhs_rhs_exit_joins_possible_owner() {
+    // Arrange: runtime LHS may be false, so RHS q.x and branch p.x are both possible sources.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 live_dynamic_or: (flag: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (flag, p, q) => {
     if flag or { return &q.x; false } {
@@ -2156,7 +2177,14 @@ live_dynamic_or: (flag: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (flag, p
         return &p.x
     }
 }
-main: () -> Void = { return }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = live_dynamic_or(true, &pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
 main()
 "#;
 
@@ -2166,17 +2194,17 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "非静态 LHS 的 RHS 提前返回仍必须并入并报异源 E4023，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "非静态 LHS 的活 RHS q.x 与分支 p.x 均保留为可能来源，Move pb(q) 应 E2018，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_true_and_rhs_exit_still_joined() {
-    // Arrange: true and evaluates RHS, so its return q.x differs from arm p.x.
+fn test_returned_borrow_true_and_rhs_exit_joins_possible_owner() {
+    // Arrange: true-and evaluates RHS return q.x; branch p.x remains the other collected origin.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 live_true_and: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
     if true and { return &q.x; true } {
@@ -2185,7 +2213,14 @@ live_true_and: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
         return &p.x
     }
 }
-main: () -> Void = { return }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = live_true_and(&pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
 main()
 "#;
 
@@ -2195,17 +2230,17 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "true and 的活 RHS 返回必须并入并报异源 E4023，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "true and 的活 RHS q.x 与分支 p.x 均保留为可能来源，Move pb(q) 应 E2018，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_false_or_rhs_exit_still_joined() {
-    // Arrange: false or evaluates RHS, so its return q.x differs from arm p.x.
+fn test_returned_borrow_false_or_rhs_exit_joins_possible_owner() {
+    // Arrange: false-or evaluates RHS return q.x; branch p.x remains the other collected origin.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 live_false_or: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
     if false or { return &q.x; false } {
@@ -2214,7 +2249,14 @@ live_false_or: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
         return &p.x
     }
 }
-main: () -> Void = { return }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = live_false_or(&pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
 main()
 "#;
 
@@ -2224,16 +2266,16 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "false or 的活 RHS 返回必须并入并报异源 E4023，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "false or 的活 RHS q.x 与分支 p.x 均保留为可能来源，Move pb(q) 应 E2018，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_refutable_guard_exit_keeps_fallthrough_live_for_false_call() {
+fn test_returned_borrow_refutable_guard_exit_false_call_rejects_possible_owner_move() {
     // Arrange: true arm guard returns q.x only when pattern b=true matches; false falls through to p.x.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
@@ -2260,16 +2302,16 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "可反驳 b=true 的 guard 恒退出不得截断 b=false 的 p.x 出口；混合 q.x/p.x 应保守 E4023，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "可反驳 b=true guard 恒退出不得截断 b=false 的 p.x 出口；多来源含 pa，Move pa 应 E2018，实际: {diagnostics:?}"
     );
 }
 
 #[test]
-fn test_returned_borrow_refutable_guard_exit_keeps_fallthrough_live_for_true_call() {
+fn test_returned_borrow_refutable_guard_exit_true_call_rejects_possible_owner_move() {
     // Arrange: true call returns q.x from guard; the function still has live p.x fallthrough for false.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
@@ -2283,8 +2325,8 @@ main: () -> Void = {
     pa: OwnedPoint = OwnedPoint(1, [1])
     pb: OwnedPoint = OwnedPoint(3, [2])
     r: &Int = get(true, &pa, &pb)
-    value: Bool = r == 3
     moved: OwnedPoint = pb
+    value: Bool = r == 3
     return
 }
 main()
@@ -2296,11 +2338,11 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "守卫分支 q.x 与可继续到 p.x 的 fallthrough 异源，不得只摘 q.x 而误报 Move pb E2018，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "守卫 q.x 与可继续到 p.x 的 fallthrough 都保留；多来源含 pb，Move pb 应 E2018，实际: {diagnostics:?}"
     );
 }
 
@@ -2404,14 +2446,21 @@ main()
 }
 
 #[test]
-fn test_returned_borrow_match_dynamic_guard_other_body_still_joined() {
-    // Arrange: a runtime Bool guard may fail or pass, so q.x body and guarded fallthrough p.x are both live.
+fn test_returned_borrow_match_dynamic_guard_other_body_joins_possible_owner() {
+    // Arrange: a runtime Bool guard may fail or pass, so q.x body and fallthrough p.x are both live.
     let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
 dynamic_guard_other: (flag: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (flag, p, q) => match true {
     _ if flag -> { return &q.x },
     _ -> { return &p.x }
 }
-main: () -> Void = { return }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = dynamic_guard_other(true, &pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
 main()
 "#;
 
@@ -2421,10 +2470,660 @@ main()
     // Assert
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
         }) && diagnostics
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
-        "动态 Bool guard 的 body q.x 与 fallthrough p.x 都须并入并报异源 E4023，实际: {diagnostics:?}"
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "动态 Bool guard 的 body q.x 与 fallthrough p.x 都保留可能来源，Move pb 应 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_if_rejects_move_of_first_owner() {
+    // Arrange: returned origin may be q.x or p.x; moving pa (= p) while r is live must fail.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    if b {
+        return &q.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(true, &pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "If 多来源含 p.x：r 存活时 Move pa 必须 E2018(pa)，不得 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_if_rejects_move_of_second_owner() {
+    // Arrange: same get; pb (= q) is also a possible live origin and cannot be moved.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    if b {
+        return &q.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(false, &pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "If 多来源含 q.x：r 存活时 Move pb 必须 E2018(pb)，不得 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_if_allows_unrelated_owner_move() {
+    // Arrange: r may borrow pa or pb; pc is a third owner outside the returned set.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    if b { return &q.x } else { return &p.x }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    pc: OwnedPoint = OwnedPoint(5, [3])
+    r: &Int = get(true, &pa, &pb)
+    moved: OwnedPoint = pc
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "多来源仅含 pa/pb，第三所有者 pc 的 Move 应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_if_allows_both_moves_after_last_use() {
+    // Arrange: r is last read at value; afterwards both possible owners may move under NLL.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    if b { return &q.x } else { return &p.x }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(true, &pa, &pb)
+    value: Bool = r == 3
+    moved_a: OwnedPoint = pa
+    moved_b: OwnedPoint = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "多来源令牌在 r 最后使用后应全部过期，Move pa 与 pb 都应允许，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_same_owner_paths_reject_write_x() {
+    // Arrange: branches return p.x and p.y of the same owner; writing .x while r lives conflicts.
+    let source = r#"Triple: Type = { x: Int, y: Int, z: Int }
+choose_path: (c: Bool, p: &Triple) -> &Int = (c, p) => {
+    if c { return &p.x } else { return &p.y }
+}
+main: () -> Void = {
+    mut p: Triple = Triple(3, 4, 5)
+    r: &Int = choose_path(true, &p)
+    p.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "p.x = 30");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "同 owner 多路径集合含 .x：活在 r 期间写 p.x 应在 `{write_line}` 行报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_same_owner_paths_reject_write_y() {
+    // Arrange: same choose_path set {p.x,p.y}; writing .y must likewise conflict.
+    let source = r#"Triple: Type = { x: Int, y: Int, z: Int }
+choose_path: (c: Bool, p: &Triple) -> &Int = (c, p) => {
+    if c { return &p.x } else { return &p.y }
+}
+main: () -> Void = {
+    mut p: Triple = Triple(3, 4, 5)
+    r: &Int = choose_path(false, &p)
+    p.y = 40
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "p.y = 40");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "同 owner 多路径集合含 .y：活在 r 期间写 p.y 应在 `{write_line}` 行报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_same_owner_paths_allow_unrelated_field_write() {
+    // Arrange: returned paths are only .x/.y; sibling .z of the same owner is disjoint.
+    let source = r#"Triple: Type = { x: Int, y: Int, z: Int }
+choose_path: (c: Bool, p: &Triple) -> &Int = (c, p) => {
+    if c { return &p.x } else { return &p.y }
+}
+main: () -> Void = {
+    mut p: Triple = Triple(3, 4, 5)
+    r: &Int = choose_path(true, &p)
+    p.z = 50
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "多路径只借 .x/.y，同 owner 的完全无关字段 .z 写应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_match_rejects_move_of_first_owner() {
+    // Arrange: Bool match arms borrow a.x and b.x; moving caller pa (= a) while r lives fails.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+match_owner: (flag: Bool, a: &OwnedPoint, b: &OwnedPoint) -> &Int = (flag, a, b) => match flag {
+    true -> &a.x,
+    false -> &b.x
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = match_owner(true, &pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "Match 多来源含 pa.x：Move pa 必须 E2018(pa)，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_match_rejects_move_of_second_owner() {
+    // Arrange: same match set {a.x,b.x}; moving caller pb (= b) while r lives also fails.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+match_owner: (flag: Bool, a: &OwnedPoint, b: &OwnedPoint) -> &Int = (flag, a, b) => match flag {
+    true -> &a.x,
+    false -> &b.x
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = match_owner(false, &pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "Match 多来源含 pb.x：Move pb 必须 E2018(pb)，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_static_true_if_excludes_dead_else_origin() {
+    // Arrange: condition true makes else unreachable; only p.x (actual pb) may be returned.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+static_if: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => if true { &p.x } else { &q.x }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = static_if(&pb, &pa)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "if true 的 else q.x 为静态死分支，摘要只含 p.x并拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_static_match_excludes_dead_literal_arm_origin() {
+    // Arrange: match scrutinee true selects literal true arm p.x; wildcard q.x arm is dead.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+static_match: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => match true {
+    true -> &p.x,
+    _ -> &q.x
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = static_match(&pb, &pa)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "match true 的 q.x 字面量死 arm 不得贡献来源，摘要只含 p.x，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_forwarding_maps_swapped_owner_paths() {
+    // Arrange: get_pair_choice returns p.x or q.y; relay swaps actual q,p so caller gets p.y or q.x.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+get_pair_choice: (b: Bool, p: &Pair, q: &Pair) -> &Int = (b, p, q) => {
+    if b { return &p.x } else { return &q.y }
+}
+relay_pair: (b: Bool, p: &Pair, q: &Pair) -> &Int = (b, p, q) => get_pair_choice(b, q, p)
+main: () -> Void = {
+    mut pa: Pair = Pair(1, 2)
+    mut pb: Pair = Pair(3, 4)
+    r: &Int = relay_pair(true, &pa, &pb)
+    pa.y = 20
+    value: Bool = r == 2
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pa.y = 20");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "多来源转发映射后包含 caller p.y；写 pa.y 应 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_forwarding_allows_unrelated_mapped_sibling() {
+    // Arrange: relay_pair set after mapping is {caller p.y, caller q.x}; p.x is disjoint.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+get_pair_choice: (b: Bool, p: &Pair, q: &Pair) -> &Int = (b, p, q) => {
+    if b { return &p.x } else { return &q.y }
+}
+relay_pair: (b: Bool, p: &Pair, q: &Pair) -> &Int = (b, p, q) => get_pair_choice(b, q, p)
+main: () -> Void = {
+    mut pa: Pair = Pair(1, 2)
+    mut pb: Pair = Pair(3, 4)
+    r: &Int = relay_pair(false, &pa, &pb)
+    pa.x = 10
+    value: Bool = r == 4
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "正确映射后 pa 只借 .y，写无关 pa.x 应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_multi_origin_rejects_move_of_first_owner() {
+    // Arrange: imported get_multi exports both q.x and p.x origins; pa is a possible live owner.
+    let source = r#"use lib.{OwnedPoint, get_multi}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get_multi(true, &pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块多来源 get_multi 导出/导入后 Move pa 必须 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_multi_origin_rejects_move_of_second_owner() {
+    // Arrange: same imported set; pb is also a possible live owner until r last use.
+    let source = r#"use lib.{OwnedPoint, get_multi}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get_multi(false, &pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块多来源 get_multi 导出/导入后 Move pb 必须 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_multi_origin_allows_unrelated_owner_move() {
+    // Arrange: imported get_multi only borrows pa/pb; third owner pc is unrelated.
+    let source = r#"use lib.{OwnedPoint, get_multi}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    pc: OwnedPoint = OwnedPoint(5, [3])
+    r: &Int = get_multi(true, &pa, &pb)
+    moved: OwnedPoint = pc
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块多来源仅含 pa/pb，无关 pc 的 Move 应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_wildcard_guard_keeps_earlier_arm_and_tail_sources() {
+    // Arrange: leading true arm can complete the match normally; later wildcard guard returns q.x,
+    // while match completion reaches tail return p.x. Both possible owners must stay live.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+match_after_complete: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    match b {
+        true -> { &p.x },
+        _ if { return &q.x; true } -> { return &p.x },
+        _ -> { &p.x }
+    };
+    return &p.x
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = match_after_complete(true, &pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "前arm可完成时wildcard恒退guard不得把尾返p.x当死；集合含p.x/q.x，Move pa应E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_copied_alias_keeps_first_owner_live() {
+    // Arrange: view copies r's full token set; moving pa before view's last read conflicts.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    if b { return &q.x } else { return &p.x }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(true, &pa, &pb)
+    view: &Int = r
+    moved: OwnedPoint = pa
+    value: Bool = view == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "复制别名 view 的后续读取使多来源令牌保持活跃，Move pa 应 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_copied_alias_keeps_second_owner_live() {
+    // Arrange: same copied alias also carries pb's possible origin; Move pb while view lives fails.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    if b { return &q.x } else { return &p.x }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(true, &pa, &pb)
+    view: &Int = r
+    moved: OwnedPoint = pb
+    value: Bool = view == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "复制别名 view 的后续读取使多来源令牌保持活跃，Move pb 应 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_multi_origin_copied_alias_nll_expires_all_sources() {
+    // Arrange: last use moves to copied alias view; after that all possible owners may move.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    if b { return &q.x } else { return &p.x }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(false, &pa, &pb)
+    view: &Int = r
+    value: Bool = view == 3
+    moved_a: OwnedPoint = pa
+    moved_b: OwnedPoint = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "复制别名 view 最后使用后全部多来源令牌应过期，Move pa/pb 均允许，实际: {diagnostics:?}"
     );
 }

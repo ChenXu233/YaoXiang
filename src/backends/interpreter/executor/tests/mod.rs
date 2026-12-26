@@ -10,6 +10,7 @@ mod ffi_compile_time_constant;
 mod float_compare;
 mod logical_not;
 mod shift_semantics;
+mod spawn_error_vm;
 mod stack_frames;
 mod stack_guard;
 mod task_error_fidelity;
