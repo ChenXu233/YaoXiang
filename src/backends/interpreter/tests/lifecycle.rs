@@ -5261,3 +5261,132 @@ main = () => {
         "cross-module explicit-Drop aggregate consume must not leak or double drop: {execution:?}"
     );
 }
+
+#[test]
+fn test_yx_record_local_field_linear_handle_drops_once() {
+    // Arrange：无显式 Drop 的简单 record 含一个 LinearHandle 字段，具名局部离开作用域须递归释放字段。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        BoxLocal: Type = { handle: LinearHandle }
+        main: () -> Void = { box = BoxLocal(LinearHandle(1)); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "record holder must execute its field Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "record holder must run its LinearHandle field Drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "record holder must release its LinearHandle field at scope exit"
+    );
+}
+
+#[test]
+fn test_yx_record_temporary_field_linear_handle_drops_once() {
+    // Arrange：临时构造的 record 值同样须递归释放字段（临时 Drop R4 路径）。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        BoxLocal: Type = { handle: LinearHandle }
+        main: () -> Void = { anchor = LinearHandle(2); BoxLocal(LinearHandle(1)); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "temporary record argument must execute its field Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "temporary record and anchor must each drop their LinearHandle field exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "temporary record must not leak its LinearHandle field"
+    );
+}
+
+#[test]
+fn test_yx_generic_record_holder_t_move_linear_handle_releases_once() {
+    // Arrange：直接持有泛型记录 Box(T) 的具名局部，T=LinearHandle 为 Move+Drop；holder 聚合 Drop 须递归字段。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Box: (T: Type) -> Type = { value: T }
+        main: () -> Void = { holder = Box(LinearHandle(1)); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic record holder must execute its field Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "generic record holder must run its LinearHandle field Drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "generic record holder must release its LinearHandle field"
+    );
+}
+
+#[test]
+fn test_yx_generic_record_wrap_t_move_linear_handle_releases_once() {
+    // Arrange：泛型 wrap 通过构造器 Box(T)(x) 返回记录；T=LinearHandle，holder 应承接一次字段 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Box: (T: Type) -> Type = { value: T }
+        wrap: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)
+        main: () -> Void = { resource = LinearHandle(1); holder = wrap(resource); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic record wrapper must execute its field Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "generic record wrapper must run its LinearHandle field Drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "generic record wrapper must release its LinearHandle field"
+    );
+}

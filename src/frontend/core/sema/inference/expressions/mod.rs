@@ -303,6 +303,10 @@ pub struct ExpressionInferrer<'a> {
     /// 同生命周期：在 `infer_field_access` 入口清零，在 `infer_call_expr` 紧接
     /// `infer_expr(func)` 后立即 `take`，用于校验零参元数并记录 `builtin_len_calls`）。
     last_builtin_len_kind: Option<crate::frontend::core::sema::types::BuiltinLenKind>,
+    /// 当前正在推断的 Call 是否位于外层调用的被调方位置。显式类型实参
+    /// 语法形如 `f(Int)(x)`：只有作为外层调用目标的 Call 才按显式类型应用
+    /// 解释，普通实参位置的 `Type` 值（`holder.log(Int)`）仍走常规调用记录。
+    call_callee_depth: usize,
     /// RFC-011a §6 存在类型强制点（具体→存在包装点，ir_gen 按 span 查表注入包装）
     pub existential_coercions: Vec<super::existential::ExistentialCoercion>,
     /// RFC-011b: 运算符派发点（显式接口实现命中处，ir_gen 按 span 注入方法调用）
@@ -395,6 +399,7 @@ impl<'a> ExpressionInferrer<'a> {
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
+            call_callee_depth: 0,
             existential_coercions: Vec::new(),
             interface_impl_registry: &EMPTY_INTERFACE_IMPL_REGISTRY,
             sum_types: &EMPTY_SUM_TYPES,
@@ -456,6 +461,7 @@ impl<'a> ExpressionInferrer<'a> {
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
+            call_callee_depth: 0,
             existential_coercions: Vec::new(),
             interface_impl_registry: &EMPTY_INTERFACE_IMPL_REGISTRY,
             sum_types: &EMPTY_SUM_TYPES,
@@ -518,6 +524,7 @@ impl<'a> ExpressionInferrer<'a> {
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
+            call_callee_depth: 0,
             existential_coercions: Vec::new(),
             interface_impl_registry: &EMPTY_INTERFACE_IMPL_REGISTRY,
             sum_types: &EMPTY_SUM_TYPES,
@@ -582,6 +589,7 @@ impl<'a> ExpressionInferrer<'a> {
             last_type_args: Vec::new(),
             last_method_binding_key: None,
             last_builtin_len_kind: None,
+            call_callee_depth: 0,
             existential_coercions: Vec::new(),
             interface_impl_registry: &EMPTY_INTERFACE_IMPL_REGISTRY,
             sum_types: &EMPTY_SUM_TYPES,

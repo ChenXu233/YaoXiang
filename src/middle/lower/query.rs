@@ -474,10 +474,10 @@ impl AstToIrGenerator {
     /// **只取已有可信来源，不新造推断**：变量取类型检查结果 / 绑定表的真实类型；
     /// 构造器调用取类型名；普通函数调用取绑定函数类型的返回类型；其余返回
     /// `None`（调用方落显式未知 `TypeRef("?")`，不静默猜类型）。
-    /// 当前帧声明与 sema 按名合并类型是否分别为两个不同的普通已注册名义类型
-    /// （结构体或和类型，非泛型应用）。仅此形态能确定是跨函数同名形参串型：
-    /// 泛型参数/泛型应用、细化基础、借用 Ref、含类型变量的复合或未注册写名
-    /// 都不算，继续以 sema 的解析结果为准。
+    /// 当前帧声明与 sema 按名合并类型是否分别为两个不同的已注册名义类型
+    /// （结构体、和类型或其已确定实参的 Generic 应用，如 Pair(Int)）。仅此形态
+    /// 能确定是跨函数同名形参串型：裸泛型参数、未注册/含 TypeVar/Ref/细化实参
+    /// 的应用都不算，继续以 sema 的解析结果为准。
     fn frame_nominal_conflicts_with_sema(
         &self,
         frame_ty: &MonoType,
@@ -507,10 +507,41 @@ impl AstToIrGenerator {
             MonoType::TypeRef(name) => self.nominal_for_written(name.bare())?,
             MonoType::Struct(st) => st.identity.clone(),
             MonoType::Enum(e) => e.name.clone(),
-            // 泛型应用/Other 复合的名义归属依赖语义推断，不在此覆盖 sema。
+            MonoType::Generic { name, args }
+                if self.is_registered_nominal(name)
+                    && args
+                        .iter()
+                        .all(|arg| self.is_determinate_nominal_argument(arg)) =>
+            {
+                name.clone()
+            }
+            // 其余复合的名义归属依赖语义推断，不在此覆盖 sema。
             _ => return None,
         };
         self.is_registered_nominal(&nominal).then_some(nominal)
+    }
+
+    /// 泛型应用的实参必须已是确定值类型：标量/Void/Never、String、已注册名义类型
+    /// 或其递归确定实参的 Generic 应用；TypeVar/Ref/未注册 TypeRef/细化形参排除。
+    fn is_determinate_nominal_argument(
+        &self,
+        ty: &MonoType,
+    ) -> bool {
+        if matches!(ty, MonoType::Ref { .. } | MonoType::TypeVar(_))
+            || crate::frontend::core::types::substitute::contains_type_vars(ty)
+        {
+            return false;
+        }
+        match ty {
+            MonoType::Int(_)
+            | MonoType::Float(_)
+            | MonoType::Bool
+            | MonoType::Char
+            | MonoType::Void
+            | MonoType::Never => true,
+            MonoType::Generic { name, args } if name.bare() == "String" && args.is_empty() => true,
+            _ => self.registered_nominal_of_type(ty).is_some(),
+        }
     }
 
     fn is_registered_nominal(

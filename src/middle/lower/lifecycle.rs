@@ -603,21 +603,23 @@ impl AstToIrGenerator {
         statement: crate::util::plan_id::PlanId,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), Diagnostic> {
-        let Some(drops) = self
+        let return_drops = self
             .release_plan
             .consume_return_drops(statement)
             .map_err(|_| {
                 ErrorCodeDefinition::ir_internal_error("return Drop 计划被二次消费")
                     .at(self.cur_span)
                     .build()
-            })?
-        else {
-            return Ok(());
-        };
-        let drops = drops.to_vec();
-        for drop in drops {
-            self.emit_owned_drop(&drop, self.cur_span, instructions)?;
+            })?;
+        if let Some(drops) = return_drops {
+            let drops = drops.to_vec();
+            for drop in drops {
+                self.emit_owned_drop(&drop, self.cur_span, instructions)?;
+            }
         }
+        // 即使 ownership 未登记 return_drops（例如泛型记录字段的 lower-only 聚合
+        // helper），仍须在 Ret 前消费该语句的通用释放列表；否则 scope-exit 的
+        // typed Drop 会落在 Ret 之后成为死代码。
         self.emit_generic_release_drops(statement, instructions)?;
         Ok(())
     }
@@ -875,7 +877,41 @@ impl AstToIrGenerator {
         }
     }
 
-    fn field_needs_drop(
+    /// 泛型记录 Box(T) 的实例字段：模板来自 struct_definitions，按 type_result 的实参替换。
+    fn generic_record_field_types(
+        &self,
+        name: &crate::frontend::core::types::identity::Nominal,
+        args: &[MonoType],
+    ) -> Option<Vec<MonoType>> {
+        let fields = self.struct_fields(name)?;
+        let params = self
+            .struct_type_params
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
+        if !params.is_empty() && params.len() != args.len() {
+            return None;
+        }
+        Some(
+            fields
+                .iter()
+                .map(|field| {
+                    let template = MonoType::from(field.ty.clone());
+                    if params.is_empty() {
+                        template
+                    } else {
+                        crate::frontend::core::sema::environment::TypeEnvironment::replace_type_params(
+                            &template,
+                            &params,
+                            args,
+                        )
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    pub(in crate::middle) fn field_needs_drop(
         &self,
         ty: &MonoType,
         span: Span,
@@ -893,9 +929,20 @@ impl AstToIrGenerator {
                 }
                 Ok(false)
             }
-            MonoType::Generic { name, args } => Ok(self
-                .sum_payload_drop_variants(name, args, span)?
-                .is_some_and(|variants| !variants.is_empty())),
+            MonoType::Generic { name, args } => {
+                if let Some(needed) = self.sum_payload_drop_variants(name, args, span)? {
+                    return Ok(!needed.is_empty());
+                }
+                let Some(fields) = self.generic_record_field_types(name, args) else {
+                    return Ok(false);
+                };
+                for field in fields {
+                    if self.field_needs_drop(&field, span)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
             MonoType::Struct(st) => {
                 for field in st.instantiated_fields() {
                     if self.field_needs_drop(&field.ty, span)? {
@@ -933,6 +980,10 @@ impl AstToIrGenerator {
         match ty {
             MonoType::Generic { name, args } if name == "Tuple" && !args.is_empty() => {
                 Some((args.clone(), None))
+            }
+            MonoType::Generic { name, args } => {
+                let fields = self.generic_record_field_types(name, args)?;
+                Some((fields, Some(name.project())))
             }
             MonoType::Struct(st) => Some((
                 st.instantiated_fields()
@@ -2142,7 +2193,7 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
         };
         if let Some(index) = scalar_returned {
             result.insert(function.name.clone(), index);
-        } else if let Some(index) = generic_aggregate_return_param(function, &flow) {
+        } else if let Some(index) = generic_aggregate_return_param(function, &flow, functions) {
             result.insert(function.name.clone(), index);
         }
     }
@@ -2222,6 +2273,7 @@ fn collect_return_tree_params(
 fn generic_aggregate_return_param(
     function: &FunctionIR,
     flow: &GenericParamOrigins,
+    functions: &[FunctionIR],
 ) -> Option<usize> {
     let FunctionBody::Code { blocks, .. } = &function.body else {
         return None;
@@ -2232,6 +2284,15 @@ fn generic_aggregate_return_param(
         .filter_map(|(index, block)| flow.reachable[index].then_some(block))
         .collect();
     // 单数据字段类型声明被 lower 的构造器调用 foo(x) 直接返回承载字段的记录。
+    let record_constructors: HashSet<String> = functions
+        .iter()
+        .filter_map(|candidate| {
+            let FunctionBody::TypeDecl { body } = &candidate.body else {
+                return None;
+            };
+            (body.fields.len() == 1 && !body.fields[0].is_method).then(|| candidate.name.clone())
+        })
+        .collect();
     let mut value_trees: HashMap<u32, ParamReturnTree> = flow
         .value_origins
         .iter()
@@ -2387,6 +2448,32 @@ fn generic_aggregate_return_param(
                         );
                     }
                 }
+                Instruction::Call {
+                    dst: Some(Operand::Value(id)),
+                    func: Operand::Const(ConstValue::String(target)),
+                    args,
+                    ..
+                } if record_constructors.contains(target) && args.len() == 1 => {
+                    if let Some(child_tree) = return_tree_for_operand(&args[0], flow, &value_trees)
+                    {
+                        let mut slots = BTreeMap::new();
+                        slots.insert(0, child_tree);
+                        let children = match &args[0] {
+                            Operand::Value(value) => vec![value.0],
+                            _ => Vec::new(),
+                        };
+                        changed |= record_return_tree(
+                            id.0,
+                            ParamReturnTree::Aggregate {
+                                kind: AggregateReturnKind::Struct(target.clone()),
+                                slots,
+                            },
+                            children,
+                            &mut value_trees,
+                            &mut tree_children,
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -2499,6 +2586,16 @@ fn generic_aggregate_return_param(
                 dst: Operand::Value(id),
                 ..
             } => {
+                if !allowed_nodes.contains(&id.0) {
+                    return None;
+                }
+            }
+            Instruction::Call {
+                dst: Some(Operand::Value(id)),
+                func: Operand::Const(ConstValue::String(target)),
+                args,
+                ..
+            } if record_constructors.contains(target) && args.len() == 1 => {
                 if !allowed_nodes.contains(&id.0) {
                     return None;
                 }

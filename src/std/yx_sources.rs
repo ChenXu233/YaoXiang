@@ -87,6 +87,18 @@ pub fn embedded_std_module_info(
     // （反推区分不了类型参数与普通类型名，会误伤 `Dict(K,V)` / `File` 等）。
     let fn_type_params = checker.generic_fn_type_params_snapshot();
     let fn_type_bounds = checker.generic_fn_type_bounds_snapshot();
+    let borrow_summaries = crate::frontend::core::sema::layers::ownership::summarize_module_borrows(
+        &parsed.module,
+        |name| {
+            vars.get(name).is_some_and(|poly| {
+                matches!(
+                    &poly.body,
+                    MonoType::Fn { return_type, .. }
+                        if matches!(return_type.as_ref(), MonoType::Ref { .. })
+                )
+            })
+        },
+    );
 
     let mut info = ModuleInfo::new(use_path.to_string(), ModuleSource::Std);
     info.method_bindings = checker.env().method_bindings.clone();
@@ -124,6 +136,7 @@ pub fn embedded_std_module_info(
                         // 类型导出无函数 q=0 事实可言（#539 载荷面只服务函数导出）
                         const_binders: Vec::new(),
                         call_site_params: Vec::new(),
+                        borrow_summary: None,
                     });
                 }
             }
@@ -174,6 +187,7 @@ pub fn embedded_std_module_info(
                             proof_fn_params: None, // Assign 形态的 Fn 已随 mono_type 走（#527）
                             const_binders,
                             call_site_params,
+                            borrow_summary: borrow_summaries.get(name).cloned(),
                         });
                     }
                 }

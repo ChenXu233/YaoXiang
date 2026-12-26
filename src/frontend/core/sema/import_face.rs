@@ -21,8 +21,10 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::{Module, StmtKind};
 use crate::frontend::core::sema::passes::dead_code::DeadCodeAnalyzer;
 use crate::frontend::core::types::identity::{DefPath, Nominal};
+use crate::frontend::core::types::MonoType;
 use crate::frontend::module::registry::ModuleRegistry;
-use crate::frontend::module::ExportKind;
+use crate::frontend::module::{Export, ExportKind, FunctionBorrowSummary};
+use crate::util::span::Span;
 
 /// 一个类型名在导入面上的来源。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +99,52 @@ pub struct ImportFace {
     /// 已导入命名空间模块的普通值导出名（函数/常量）。类型位中带括号的小写
     /// 点式调用若命中这里，仍属于依赖常量表达式，不按错拼类型名处理。
     namespace_values: HashMap<String, HashSet<String>>,
+    /// 本单元可调用的借出函数 → 导出/导入面已核验的返回借用摘要。
+    /// 键为调用点写名：显式项用本地名（含 `as` 别名），命名空间用
+    /// `前缀.导出名`。多个声明争同一写名时降为 Unproven，绝不静默择一。
+    borrow_summaries: HashMap<String, FunctionBorrowSummary>,
+}
+
+/// 导出声明直接返回 `&T` 但未携带可判定摘要时，仍需登记为借出调用并保守拒绝。
+fn export_returns_shared_ref(export: &Export) -> bool {
+    matches!(
+        export.mono_type.as_ref(),
+        Some(MonoType::Fn { return_type, .. })
+            if matches!(return_type.as_ref(), MonoType::Ref { .. })
+    )
+}
+
+fn register_imported_borrow_summary(
+    summaries: &mut HashMap<String, FunctionBorrowSummary>,
+    written_name: String,
+    export: &Export,
+) {
+    let summary = if let Some(summary) = &export.borrow_summary {
+        summary.clone()
+    } else if export_returns_shared_ref(export) {
+        FunctionBorrowSummary::Unproven {
+            reason: format!(
+                "imported callee `{written_name}` declares a shared borrow return but exports no return provenance summary"
+            ),
+            span: export.definition_span.unwrap_or_else(Span::dummy),
+        }
+    } else {
+        return;
+    };
+    if summaries.contains_key(&written_name) {
+        // 同一写名被多个导入声明提供：不猜哪个是目标，连同名异模块候选保守拒绝。
+        summaries.insert(
+            written_name.clone(),
+            FunctionBorrowSummary::Unproven {
+                reason: format!(
+                    "multiple imported callee declarations bind `{written_name}` ambiguously"
+                ),
+                span: export.definition_span.unwrap_or_else(Span::dummy),
+            },
+        );
+    } else {
+        summaries.insert(written_name, summary);
+    }
 }
 
 impl ImportFace {
@@ -162,6 +210,16 @@ impl ImportFace {
                 };
             register(local, &mut face, &origin);
         }
+        // ②b 显式函数导入（含 `as` 别名）：只登记导出方已携带或明确声明
+        // 为借用返回的契约，不从调用名或签名形态猜参数来源。
+        for (local, target, use_path) in &names.imported {
+            if let Some(export) = registry
+                .get_exports(use_path)
+                .and_then(|items| items.get(target))
+            {
+                register_imported_borrow_summary(&mut face.borrow_summaries, local.clone(), export);
+            }
+        }
         // ③ 整体导入：只有命名空间前缀（`lib.Temp` 的 `lib`），同时登记该模块的类型导出名集合
         for (local, module_path) in &names.namespaces {
             face.namespaces.insert(local.clone(), module_path.clone());
@@ -199,6 +257,14 @@ impl ImportFace {
                     .collect();
                 face.namespace_values
                     .insert(module_path.clone(), value_names);
+                // 命名空间别名与模块契约分离：调用写名是 `前缀.导出名`。
+                for (name, export) in exports.iter() {
+                    register_imported_borrow_summary(
+                        &mut face.borrow_summaries,
+                        format!("{local}.{name}"),
+                        export,
+                    );
+                }
             }
         }
         // ④ std 类型基线：std 的类型名在每个单元都可见（与 `TypeChecker::new`
@@ -218,6 +284,14 @@ impl ImportFace {
             );
         }
         face
+    }
+
+    /// 调用点写名 → 该调用可用的返回借用摘要（仅借出函数有条目）。
+    pub fn imported_borrow_summary(
+        &self,
+        written_name: &str,
+    ) -> Option<&FunctionBorrowSummary> {
+        self.borrow_summaries.get(written_name)
     }
 
     /// 本地名 → 来源（歧义/未知名 → None）

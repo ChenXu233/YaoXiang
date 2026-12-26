@@ -174,6 +174,12 @@ impl<'a> ExpressionInferrer<'a> {
                 field,
                 span: field_span,
             } => self.infer_field_access_expr(obj, field, field_span, true)?,
+            crate::ast::Expr::Call { .. } => {
+                self.call_callee_depth += 1;
+                let inferred = self.infer_expr(func);
+                self.call_callee_depth = self.call_callee_depth.saturating_sub(1);
+                inferred?
+            }
             _ => self.infer_expr(func)?,
         };
         // 方法绑定键的「解析-消费」窗口收缩到本次调用的被调方（E1113 方法面，

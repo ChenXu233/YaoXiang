@@ -39,8 +39,8 @@ module
     value v3: Int(64) @block1
     value v4: Int(64) @block1
     value v5: Int(64) @block1
-    value v6: Int(64) @block3
-    value v7: Int(64) @block3
+    value v6: Int(64) @block2
+    value v7: Int(64) @block2
     Load %0 <- arg%0
     Load %1 <- arg%1
     Load v1 <- %1
@@ -51,8 +51,8 @@ module
     Load v4 <- %1
     Call %2 <- string("divide") [v3, v4] (def=d0)
     Load v5 <- %2
-    Ret v5
     Drop %2
+    Ret v5
     Load v7 <- int(1)
     Neg v6 <- v7
     Ret v6

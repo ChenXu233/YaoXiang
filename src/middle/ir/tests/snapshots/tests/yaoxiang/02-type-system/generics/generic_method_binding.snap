@@ -70,9 +70,8 @@ module
     Load v2 <- %0
     Call v1 <- string("Box.get") [v2] (def=d1)
     Drop v2
-    Ret v1
     Drop %0
-    Ret
+    Ret v1
   fn build_list() -> Int(64)
     slot[0] l : Generic { name: "MyList", args: [Int(64)] } @depth1
     locals_total=4
@@ -167,9 +166,8 @@ module
     Load v37 <- %0
     LoadField v36 <- v37.1
     Drop v37
-    Ret v36
     Drop %0
-    Ret
+    Ret v36
   fn main() -> Void
     locals_total=3
     values_total=10

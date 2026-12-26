@@ -12,9 +12,9 @@
 
 use super::super::proof::context::ProofContext;
 use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
+pub use super::borrow_provenance::summarize_module_borrows;
 use super::borrow_provenance::{
-    borrowed_owner_projection, select_borrow_actual_argument, summarize_shared_return, AccessPath,
-    FunctionBorrowSummary,
+    borrowed_owner_projection, select_borrow_actual_argument, AccessPath, FunctionBorrowSummary,
 };
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::DefPath;
@@ -24,14 +24,6 @@ use crate::util::consumption::ConsumptionLedger;
 use crate::util::plan_id::PlanId;
 use crate::util::span::Span;
 use std::collections::{HashMap, HashSet};
-
-/// 顶层返回借用摘要的候选：函数名、可选参数/体、定义位置与摘要失败原因。
-type BorrowSummaryCandidate<'a> = (
-    &'a str,
-    Option<(&'a [crate::ast::Param], &'a crate::ast::Block)>,
-    Span,
-    &'static str,
-);
 
 use crate::frontend::core::sema::proof::smt::ast::SMTResult;
 use crate::frontend::core::sema::proof::smt::backend::{with_shared_solver, SolverConsumer};
@@ -1982,9 +1974,40 @@ impl OwnershipChecker {
         call_span: Span,
     ) -> Option<ProofResult> {
         let name = callee?;
-        let summary = self.fn_borrow_summaries.get(name)?.clone();
-        let FunctionBorrowSummary::SharedParam(origin) = summary else {
+        let local_summary = self.fn_borrow_summaries.get(name).cloned();
+        let imported = local_summary.is_none();
+        let summary = if let Some(summary) = local_summary {
+            Some(summary)
+        } else {
+            let env = self.env.map(|ptr| unsafe { &*ptr })?;
+            env.import_face.imported_borrow_summary(name).cloned()
+        };
+        let Some(summary) = summary else {
+            if self.callee_declares_shared_borrow_return(name) {
+                return Some(unproven_provenance(
+                    "callee declares a shared borrow return but no proven summary is available",
+                    call_span,
+                ));
+            }
             return None;
+        };
+        let origin = match summary {
+            FunctionBorrowSummary::SharedParam(origin) => origin,
+            // 本地面摘要失败已由声明处诊断，调用处不重复。
+            FunctionBorrowSummary::Unproven { .. } | FunctionBorrowSummary::LocalEscape { .. }
+                if !imported =>
+            {
+                return None;
+            }
+            FunctionBorrowSummary::Unproven { reason, .. } => {
+                return Some(unproven_provenance(&reason, call_span));
+            }
+            FunctionBorrowSummary::LocalEscape { .. } => {
+                return Some(unproven_provenance(
+                    "imported callee returns a borrow tied to a local owner",
+                    call_span,
+                ));
+            }
         };
         let arg = match select_borrow_actual_argument(args, named_args, &origin) {
             Ok(arg) => arg,
@@ -2007,6 +2030,45 @@ impl OwnershipChecker {
             .create_returned_read_token(owner, path, self.current_node);
         self.last_returned_borrow_token = Some(token);
         None
+    }
+
+    /// 缺失摘要时保守识别借出调用：显式导入名从值环境签名取返回类型；
+    /// 命名空间限定名经 ImportFace 还原模块别名后查导出签名。
+    fn callee_declares_shared_borrow_return(
+        &self,
+        name: &str,
+    ) -> bool {
+        let Some(env_ptr) = self.env else {
+            return false;
+        };
+        let env = unsafe { &*env_ptr };
+        if let Some(poly) = env.get_var(name) {
+            if matches!(
+                &poly.body,
+                MonoType::Fn { return_type, .. }
+                    if matches!(return_type.as_ref(), MonoType::Ref { .. })
+            ) {
+                return true;
+            }
+        }
+        let Some((prefix, item)) = name.rsplit_once('.') else {
+            return false;
+        };
+        let Some(module_key) = env.import_face.namespace_module(prefix) else {
+            return false;
+        };
+        let Some(export) = env
+            .module_registry
+            .get_exports(module_key)
+            .and_then(|exports| exports.get(item))
+        else {
+            return false;
+        };
+        matches!(
+            export.mono_type.as_ref(),
+            Some(MonoType::Fn { return_type, .. })
+                if matches!(return_type.as_ref(), MonoType::Ref { .. })
+        )
     }
 
     /// 实际参数先还原为本帧的持久借用令牌，再取其底层所有者与已借用路径；
@@ -4972,96 +5034,24 @@ impl OwnershipChecker {
         self.global_var_types = global_var_types.clone();
         self.call_ownership = call_ownership.clone();
         let mut results = validate_lifecycle_contracts(module, _env);
-        self.fn_borrow_summaries.clear();
-        // 先收集直接返回 `&T` 的顶层自由函数，再用上一轮快照反复组合已知被调摘要。
-        // 固定点只随调用链深度增长：逆序定义/多级转发下一轮可见；递归/互递归
-        // 始终拿不到 SharedParam，保守保持 Unproven。最终摘要才用于诊断与调用绑定。
-        let mut candidates: Vec<BorrowSummaryCandidate<'_>> = Vec::new();
-        for stmt in &module.items {
-            let StmtKind::Assign {
-                target,
-                type_annotation,
-                value,
-                ..
-            } = &stmt.kind
-            else {
-                continue;
-            };
-            let crate::ast::Expr::Var(name, _) = target.as_ref() else {
-                continue;
-            };
-            let direct_shared_return = _env.get_var(name).is_some_and(|poly| {
+        // 摘要固定点与导出提取共用同一分析实现；这里只消费结果并报本地面诊断。
+        self.fn_borrow_summaries = summarize_module_borrows(module, |name| {
+            _env.get_var(name).is_some_and(|poly| {
                 matches!(
                     &poly.body,
                     MonoType::Fn { return_type, .. }
                         if matches!(return_type.as_ref(), MonoType::Ref { .. })
                 )
-            });
-            if !direct_shared_return {
+            })
+        });
+        for stmt in &module.items {
+            let StmtKind::Assign { target, .. } = &stmt.kind else {
                 continue;
-            }
-            let annotated_params = match type_annotation {
-                Some(crate::ast::Type::Fn { params, .. }) => Some(params.as_slice()),
-                _ => None,
             };
-            let (body, missing_reason) = match value.as_deref() {
-                Some(crate::ast::Expr::Lambda { params, body, .. }) => {
-                    (Some((params.as_slice(), body.as_ref())), "")
-                }
-                Some(crate::ast::Expr::Block(body)) => match annotated_params {
-                    Some(params) => (Some((params, body)), ""),
-                    None => (
-                        None,
-                        "block-bodied free function has no visible formal parameter names",
-                    ),
-                },
-                _ => (
-                    None,
-                    "first slice requires a direct function body with visible parameters",
-                ),
+            let crate::ast::Expr::Var(name, _) = target.as_ref() else {
+                continue;
             };
-            candidates.push((name.as_str(), body, stmt.span, missing_reason));
-        }
-        let mut name_counts: HashMap<String, usize> = HashMap::new();
-        for (name, _, _, _) in &candidates {
-            *name_counts.entry((*name).to_string()).or_default() += 1;
-        }
-        let duplicate_names: HashSet<String> = name_counts
-            .into_iter()
-            .filter(|(_, count)| *count > 1)
-            .map(|(name, _)| name)
-            .collect();
-        let mut computed: HashMap<String, FunctionBorrowSummary> = HashMap::new();
-        for _round in 0..=candidates.len() {
-            let previous = computed.clone();
-            let mut next = HashMap::with_capacity(candidates.len());
-            for (name, body, span, missing_reason) in &candidates {
-                let summary = if duplicate_names.contains(*name) {
-                    FunctionBorrowSummary::Unproven {
-                        reason:
-                            "multiple same-module candidate definitions make return provenance ambiguous"
-                                .to_string(),
-                        span: *span,
-                    }
-                } else if let Some((params, body)) = *body {
-                    summarize_shared_return(params, body, &previous)
-                } else {
-                    FunctionBorrowSummary::Unproven {
-                        reason: (*missing_reason).to_string(),
-                        span: *span,
-                    }
-                };
-                next.insert((*name).to_string(), summary);
-            }
-            let stable = next == previous;
-            computed = next;
-            if stable {
-                break;
-            }
-        }
-        self.fn_borrow_summaries = computed;
-        for (name, _, _, _) in &candidates {
-            let Some(summary) = self.fn_borrow_summaries.get(*name) else {
+            let Some(summary) = self.fn_borrow_summaries.get(name) else {
                 continue;
             };
             match summary {

@@ -419,18 +419,25 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   CreateStruct/CreateVariant 追踪 Param 与 Tuple/Struct/Variant 子槽；所有可达 Ret 须同树且恰有一个
   Param 出现，条件不同来源/同源多槽/参数多次出现拒绝，只消费最终 Ret 可达构造节点，其它字段与调用拒绝，
   调用点仍仅取消对应实参临时值 typed-drop。tuple wrap(T)->(T,Int) 的 LocalShared 修前 double-release
-  红转绿，enum WrapEnum(T).only(x) 绿；tuple LinearHandle 与 record Box(T)(x) constructor
-  Call 是绿控制
-  （后者本就靠 caller 参数 drop 平衡，不按聚合来源取消）。test_yx_generic_24、crossmodule4、lifecycle
-  144 通过。新增两模块 tuple wrap LocalShared 与 LinearHandle 回归（test_yx_crossmodule 6、lifecycle
-  146）：
+  红转绿，enum WrapEnum(T).only(x) 绿；tuple LinearHandle 是绿控制。record constructor Call 初版仅
+  绿控制，后续已修其真实字段释放并纳入来源树（见下）。新增两模块 tuple wrap LocalShared 与
+  LinearHandle 回归（test_yx_crossmodule 6、lifecycle146）：
   临时禁用 linked 的 reconcile_generic_return_aliases 时 Shared 例报 handle 2 unknown/double-release
   红证，恢复后绿，说明既有 linked 返回 pass 自动复用聚合 fallback，无需第二套 hook。残余：跨模块消费
   只处理能找到显式 Drop trait
-  target 的具体类型，需聚合 helper/无显式 Drop 的仍保守保留占位；返回来源
-  树不覆盖 constructor
-  Call 建 record/多输出/字段投影/条件不同来源，跨模块不可追踪间接值、条件不同来源
-  及保守拒绝的泛型形参内存泄漏仍未覆盖；Option 仍为 Move
+  target 的具体类型，需聚合 helper/无显式 Drop 的初版仍保守；后续 linked 已复用 generator 接入
+  aggregate helper（见跨后端段）。record 字段释放及 constructor Call 返回来源已补：lower
+  generic_record_field_types 用 struct_definitions+struct_type_params+replace_type_params 展开 Generic
+  record字段，field_needs_drop/aggregate_fields递归；emit_release_drops_filtered对ownership未给typed
+  drop的局部按lower字段事实调typed_drop生成helper；emit_early_release_drops无consume_return_drops
+  时也在Ret前消费generic release。generic wrap<T>(x)->Box(T)=Box(T)(x) 的LinearHandle调用修前DROP=0
+  （holder Generic Box(LinearHandle)无ownership typed plan且drop落Ret后），修后DROP=1；BoxLocal具名
+  局部原绿、临时表达式+live anchor绿、generic record holder绿。ParamReturnTree新增单字段TypeDecl
+  constructor Call来源Struct树及allowed_nodes校验，holder可递归释放后才取消caller临时drop。新增
+  generic_record 6条；test_yx_generic24→26、crossmodule10、lifecycle152→156、driver143/1ignored。
+  11个既有快照因generic early release在Ret前执行而重排Drop/Ret/死块并移除不可达Ret，人工逐条审阅后
+  同步，canonical_surface另有1行类型纠正见下。残余：多输出/字段投影/条件不同来源、跨模块不可追踪
+  间接值与保守拒绝的泛型形参泄漏仍未覆盖；Option仍为Move
   （不做 aggregate Dup），非泛型
   `MonoType::Enum`、Struct 字段内别名 Drop 与限定模块别名的 lower 展开
   仍留后续；
@@ -479,7 +486,13 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   type_param_bounds自身声明槽0..len遍历，有显式实参则绑定、缺失补fresh unresolved；只有真正record
   chosen Some候选才返回handled，chosen None不再压制正常fallback。覆盖(A:Type,B:TaskSafe)中A未出现
   的显式(Int,SharedAlias)方法与关联调用均E4001、Safe(Int,Int)零诊断、缺B位/仅给未约束A而B缺位E4023；
-  连同原26用例，task_safe_method_bounds 26→33、evidence24/task_safe39/boundary27/cross15绿。
+  连同原26用例，task_safe_method_bounds 26→33、evidence24/task_safe39/boundary27/cross15绿。复审后
+  再修幽灵泛型与普通Type值实参歧义：Holder.log<T:TaskSafe>(self, ty: Type) 的 h.log(Int) 是给
+  ty传运行时Type值而非显式泛型应用，旧识别误绑T=Int并压制正常记录漏报。现在仅当调用处于curried外层
+  被调方的位置（f(Int)(...)的inner Call）才允许显式记录；普通方法调用返回false。另method.rs新增
+  unresolved_value_method_key，instantiation对值接收者命中方法组、首参非receiver的幽灵形状在单候选
+  arity匹配时按空type_args复用同一RecordedTaskSafeCall校验，Holder.log(Int)现报E4023；
+  task_safe_method_bounds 33→34绿，显式Temp.id(Int)(7)/m.keep(Int,SharedAlias)(shared)保持绿。
   泛型函数值重赋值经目标声明的 α 等价判定只把两侧声明参数 TypeVar 换共同 fresh 变量，普通类型不匹配
   仍 E1002，因此 mut g=any_id; g=id 可用且随后保留 TaskSafe bounds。Export 新增与 type_params 对齐的
   type_param_bounds（普通/
@@ -553,10 +566,13 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   从env.trait_table实现枚举Drop/Dup methods.target匹配当前函数名，钩子参数不进入drops消费列表（typed
   元数据不删），普通take仍释放一次；最终nested/ticket AOT9绿30.07s无hang。同名非标量形参跨函数
   串型也已修：query标量继续#609 symbol声明优先，非标量不再一律覆盖sema，仅当当前帧声明与sema类型
-  都可解析为已注册的普通struct/和类型身份（TypeRef/Struct/Enum且不同）时用当前帧纠正；泛型应用、
-  泛型参数、refinement、Ref、含TypeVar复合或未注册名仍以sema为准，sema缺失/未收敛保留#600 frame
-  回退。两个Drop钩子都用合法参数名self的Outer/Inner夹具修前O0报ValueId type Outer disagrees with
-  Inner，修后VM/O0/O2输出与RC正确；未更基线且IR snapshot stable 247/247零漂移，最终AOT定向10绿
+  都可解析为不同的已注册普通struct/和类型身份（TypeRef/Struct/Enum）时用当前帧纠正。之后扩展到
+  已注册Generic应用且全部实参为确定值类型（标量/Void/Never/String/已注册名义/递归确定Generic）；
+  裸泛型参数/TypeVar/Ref/refinement/未注册或未知实参仍以sema为准，sema缺失/未收敛保留#600回退。
+  canonical_surface旧快照sum_x参数p:Point的v1确被main同名局部p:Pair(Int)串成Generic Pair；扩展后
+  实测仅1/247漂移，人工审阅更新该1行v1 Pair→TypeRef("Point")，其余246零diff，最终snapshot stable
+  247/247绿。两个Drop钩子都用合法参数名self的Outer/Inner夹具修前O0报ValueId type Outer disagrees
+  with Inner，修后VM/O0/O2输出与RC正确；最终AOT定向11绿（ordinary direct Call+10条用户Drop，50.14s）
   （35.17s，nested same/different name+Tick Temp/Drop8）、VM lifecycle152串行13.46s。跨模块泛型消费
   聚合helper也接通：linked replacement对每条候选调用临时AstToIrGenerator.typed_drop，复用per-unit
   显式Drop/aggregate helper降级，优先聚合helper，将生成nested_functions按签名名去重并入merged，
@@ -564,7 +580,7 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   crossmodule generic consume/discard修前漏counter/字段释放现精确一次，显式Drop聚合钩子+字段控制
   hook1/field1；幂等且只替换原Drop占位，test_yx_crossmodule6→10、test_yx_generic24、lifecycle152、
   driver143/1ignored、ownership69绿。共享句柄/任务支持集仍待裁决，拒绝负例不等于完整支持正例；
-  同名泛型应用/refinement/借用形参仍以sema结果为准，未纳入普通名义跨函数纠正范围；
+  含TypeVar/未注册/refinement/借用或未知实参的泛型形参仍以sema结果为准，未纳入跨函数纠正范围；
 - 来源/访问路径证明首片已扩面：layers/borrow_provenance.rs 共享 ReturnFlow 处理 Expr::If/StmtKind::If、
   Return与裸尾表达式，对同模块顶层 lambda 自由函数、直接Ref声明返回且全部返回路径同一
   (Param,AccessPath)的单一共享参数投影 &param[.field...] 提取相对来源（非BrandId）；同源同路径多个
@@ -585,18 +601,31 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   转绿，旧HEAD 55中42绿13红。复审再修Match死守卫：静态false guard整臂（guard条件流与body）跳过，
   guard流may_continue=false时body不可达只保留其提前返回，无guard通配在恒真guard/恒退出后截断后续死臂；
   动态guard仍保守并入，非wildcard可反驳guard保留fallback。修复通配if false死local误E2018、死q误
-  E4023及恒return guard后死臂误E4023 3红，provenance55→59全绿。While/For/ListComp/Try/Unsafe/Spawn或
-  Break/Continue条件未建模时仍保守unknown。同模块已知自由函数转发可闭合：summarize_shared_return接收上一轮摘要快照，projection_of_return_expr识别直接Call并
-  按被调param_name/index经共享select_borrow_actual_argument映射实参，将实参投影与返回Path拼接；
-  所有权check_module固定点最多候选数+1轮，支持逆序定义/多级链/交换与具名转发，已证明SharedParam函数
-  转发已知被调时跳过本帧具体owner防符号误E4023；递归/互递归/动态高阶callee/非直接Var/多候选/被调
-  Unproven保守Unproven。旧HEAD新转发8红转绿，provenance单测22→37；本轮短路修复与Match后37→55，
-  layers同层回归与fast全绿。跨模块摘要本轮仅调研并撤回未接线草稿，仍未实现。残余：跨模块Export摘要、
-  方法/泛型接收者、闭包函数值callee、循环调用链、复杂条件内未建模控制流/绑定模式与guard别名、聚合/
-  多来源/不同路径并集/&mut/非直接来源未析取或保守E4023，整体来源证明仍远未完整；
+  E4023及恒return guard后死臂误E4023 3红。复审再修非wildcard恒退出guard：该arm仍可能pattern不匹配
+  而走后续，仅跳过自身body，不再将全局may_continue置false；只有覆盖全部剩余值的wildcard恒退出才截断。
+  b=true guard提前返q.x而b=false走通配/尾返p.x的混合来源，现保守E4023（此前只摘q.x导致漏/误E2018；
+  非路径敏感摘要不能按运行常量精确细分）。While/For/ListComp/Try/Unsafe/Spawn或Break/Continue条件未
+  建模时仍保守unknown。同模块已知自由函数转发可闭合：summarize_shared_return接收上一轮摘要快照，
+  projection_of_return_expr识别直接Call并按被调param_name/index经共享select_borrow_actual_argument
+  映射实参，将实参投影与返回Path拼接；所有权check_module固定点最多候选数+1轮，支持逆序定义/多级链/
+  交换与具名转发，已证明SharedParam函数转发已知被调时跳过本帧具体owner防符号误E4023；递归/互递归/
+  动态高阶callee/非直接Var/多候选/被调Unproven保守Unproven。本轮跨模块摘要正式接通：新增中性
+  module::borrow_summary携带唯一AccessPath/BorrowOrigin/FunctionBorrowSummary，borrow_provenance
+  re-export供ownership复用（避免L2→L3）；Export新增borrow_summary Option，orchestrator/std生成/
+  registry/既有构造点同步。抽出summarize_module_borrows固定点供extract_module_info嵌入库与ownership
+  共用；无法闭合候选作为Some(Unproven)导出，非借出函数None。ImportFace按显式短名/inline别名/模块
+  别名/限定prefix.export登记摘要，重复同写名登记Unproven不last-wins；缺失但导出签名直接返Ref也保守。
+  ownership调用绑定先本地后导入，导入SharedParam沿实际位置/具名乱序/入口引用别名解析到真实owner+path，
+  Unproven/LocalEscape在调用span报E4023，本地面声明不重复。真实两文件extract→registry→TypeChecker
+  17条跨模块回归：get(&pb)后Move pb E2018/无关pa过/末次使用后过、写pb.x定位E2018/兄弟pb.y过、inline
+  alias与plain/qualified lib.get、named乱序、入口ref alias、库内forward链、递归Unproven E4023均绿。
+  provenance单测59→77、layers189、module86/import_face4/qualified_call_evidence13定向绿，旧同模块59
+  和fast既有回归保持。残余：路径敏感多来源/常量分支只保守E4023，方法/泛型接收者、闭包函数值callee、
+  循环调用链、绑定模式与guard别名、聚合/不同路径并集/&mut/非直接来源未析取；函数体内局部use/重复
+  导入冲突/缺摘要外部Ref callee有实现fallback但未黑盒专门覆盖；整体来源证明仍远未完整；
 - 完整来源/访问路径证明、D1 生产 TaskSafe 隔离/同步与用户库实现、参数传递/解构/返回值与多候选歧义
-  泛型方法 bounds、正式 SpawnError 语言面、共享句柄/任务与更广用户 Drop 形态的 AOT 支持集及同名
-  泛型应用/refinement/借用的跨函数类型边界仍是 C1 完成前未收口项；泛型消费补偿仅覆盖可安全证明的
+  泛型方法 bounds、正式 SpawnError 语言面、共享句柄/任务与更广用户 Drop 形态的 AOT 支持集及含
+  TypeVar/refinement/借用形参的同名跨函数类型边界仍是 C1 完成前未收口项；泛型消费补偿仅覆盖可安全证明的
   安全形态，返回补偿非完整泛型体所有权重跑；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live

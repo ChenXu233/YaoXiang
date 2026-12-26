@@ -79,7 +79,7 @@ impl AstToIrGenerator {
     /// 推断变量与非标量声明都不写进绑定——「不知道」在 IR 里只有一种形态。
     /// 非标量的确定形参/upvalue 声明由 `note_slot_type` / `note_upvalue_type`
     /// 落当前帧类型表；Var 查询仅在它与 sema 解析成不同已注册名义类型时用它
-    /// 纠正跨函数同名污染，泛型/细化/借用等仍以 sema 解析结果为准。
+    /// 纠正跨函数同名污染，裸泛型参数/未确定泛型应用/细化/借用仍以 sema 为准。
     pub(in crate::middle) fn register_local_with_type(
         &mut self,
         name: &str,
@@ -454,7 +454,8 @@ impl AstToIrGenerator {
     /// 只认随绑定登记的标量事实；作用域链遮蔽隔离，不受 sema 按名局部类型表
     /// 的跨函数合并影响。当前帧非标量的确定形参/upvalue 事实由
     /// `frame_binding_declared_type` 提供，在 `expr_value_type(Var)` 仅当其与
-    /// sema 分属不同已注册名义类型时覆盖，避免粗声明压过泛型/细化/借用解析。
+    /// sema 分属不同已注册名义类型时覆盖（已确定实参的 Generic 应用可判），
+    /// 避免粗声明压过裸泛型参数/未确定应用/细化/借用解析。
     pub(in crate::middle) fn symbol_declared_type(
         &self,
         name: &str,
@@ -470,8 +471,9 @@ impl AstToIrGenerator {
     ///
     /// 按绑定位置（槽号 / upvalue 序号）回查，同名遮蔽不串型；只含非未知、无未收敛
     /// 变量的具体类型。它是当前帧参数事实：sema 缺失/未收敛时回退采用；sema 已有
-    /// 解析时仅当前帧声明解析为已注册名义类型且与 sema 是不同注册名义类型才覆盖
-    /// （#609 跨函数同名污染）。不是形参/捕获的具名局部不在此列，仍以 sema 为准。
+    /// 解析时仅当前帧声明解析为已注册名义类型（含实参确定的 Generic 应用）且与
+    /// sema 是不同注册名义类型才覆盖（#609 跨函数同名污染）。不是形参/捕获的
+    /// 具名局部不在此列，仍以 sema 为准。
     pub(in crate::middle) fn frame_binding_declared_type(
         &self,
         name: &str,
@@ -646,7 +648,8 @@ pub(super) fn is_concrete_value_type(ty: &MonoType) -> bool {
 /// 标量参数的类型就是注解本身，无泛型实参 / 可变性 / 细化等推断空间（#609）。
 /// 非标量的确定形参/upvalue 不重复塞进符号条目，而由 `note_slot_type` /
 /// `note_upvalue_type` 的当前帧具体类型表保存；Var 查询对标量直接优先，对非标量
-/// 仅在已注册名义冲突时纠偏，泛型/细化/借用的 coarser 声明不压过 sema 解析。
+/// 仅在已注册名义冲突时纠偏（实参确定的 Generic 应用可判），未确定泛型/细化/借用
+/// 的 coarser 声明不压过 sema 解析。
 fn is_declared_type_fact(ty: &MonoType) -> bool {
     !is_unknown_value_type(ty)
         && !crate::frontend::core::types::substitute::contains_type_vars(ty)

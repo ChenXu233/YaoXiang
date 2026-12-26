@@ -955,3 +955,31 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_method_type_value_argument_does_not_supply_phantom_type_param() {
+    // Arrange: T: TaskSafe is phantom; ty: Type is a value parameter receiving Int.
+    let source = r#"
+Holder: Type = { v: Int }
+Holder.log: (T: TaskSafe) -> ((self: &Holder, ty: Type) -> Int) = (self, ty) => 1
+main: () -> Void = {
+    h = Holder(1)
+    y = h.log(Int)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe")),
+        "runtime Type value argument must not prove phantom T: TaskSafe: {:?}",
+        result.diagnostics
+    );
+}

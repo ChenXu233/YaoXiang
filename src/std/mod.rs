@@ -355,6 +355,7 @@ pub trait StdModule {
                 proof_fn_params: None, // 同上（#527 载荷面）
                 const_binders: Vec::new(), // native 导出无 yx 登记面（#539 载荷面）
                 call_site_params: Vec::new(),
+                borrow_summary: None,
             });
         }
 
@@ -375,6 +376,7 @@ pub trait StdModule {
                 proof_fn_params: None, // 同上（#527 载荷面）
                 const_binders: Vec::new(), // native 导出无 yx 登记面（#539 载荷面）
                 call_site_params: Vec::new(),
+                borrow_summary: None,
             });
         }
 

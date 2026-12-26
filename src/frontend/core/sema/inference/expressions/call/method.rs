@@ -137,6 +137,32 @@ impl<'a> ExpressionInferrer<'a> {
         has_receiver.then_some(key)
     }
 
+    /// 值接收者调用在方法绑定表命中、但绑定签名首参不是该接收者时的方法键。
+    /// 这类签名来自含 `Type` 值形参的内层 Fn 被声明收集器误并入泛型参数，
+    /// 绑定形状因此缺少接收者占位；调用侧仍按该候补保留幻型 TaskSafe 参数
+    /// 未证明的诊断，不把 `Type` 值实参误当成显式类型实参。
+    pub(super) fn unresolved_value_method_key(
+        &self,
+        func: &crate::ast::Expr,
+    ) -> Option<DefPath> {
+        let crate::ast::Expr::FieldAccess { expr: obj, .. } = func else {
+            return None;
+        };
+        let crate::ast::Expr::Var(obj_name, _) = &**obj else {
+            return None;
+        };
+        let type_space = self.type_defs.contains_written(obj_name)
+            || self
+                .generic_type_defs
+                .keys()
+                .any(|name| name.bare() == obj_name.as_str());
+        if type_space {
+            return None;
+        }
+        let (key, has_receiver) = self.resolve_method_binding_for_call(func)?;
+        (!has_receiver).then_some(key)
+    }
+
     /// 调用接收者的**静态类型**（无副作用）：只覆盖变量接收者。
     ///
     /// 5A 的方法接收者判定只需要「接收者是不是 witness-bearing 记录」；为此

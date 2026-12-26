@@ -4,9 +4,10 @@
 //! 必须报带位置的 E2018；无关所有者与最后使用之后的 Move 保持通过。
 
 use crate::frontend::core::lexer::tokenize;
-use crate::frontend::core::parser::parse;
+use crate::frontend::core::parser::{parse, parse_with_probe};
 use crate::frontend::core::sema::checker::TypeChecker;
-use crate::frontend::core::sema::probe::TypeLevelNamespace;
+use crate::frontend::core::sema::probe::{SemanticProbe, TypeLevelNamespace};
+use crate::frontend::module::orchestrator;
 use crate::util::diagnostic::Diagnostic;
 
 const OWNED_POINT: &str = "OwnedPoint: Type = { x: Int, keep: Vec(Int) }\n";
@@ -23,6 +24,46 @@ fn check_diagnostics(source: &str) -> Vec<Diagnostic> {
     let result = checker.check_module(
         &parsed.module,
         &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    result.diagnostics
+}
+
+/// 两文件真实路径：库文件走 `extract_module_info` 导出→注册表→入口 use/import。
+const CROSS_MODULE_LIB: &str = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+Pair: Type = { x: Int, y: Int }
+get: (p: &OwnedPoint) -> &Int = (p) => &p.x
+get_pair: (p: &Pair) -> &Int = (p) => &p.x
+get_second: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+forward: (p: &OwnedPoint) -> &Int = (p) => get(p)
+make_owned: (x: Int) -> OwnedPoint = (x) => OwnedPoint(x, [x])
+recursive_ref: (p: &OwnedPoint) -> &Int = (p) => recursive_ref(p)
+"#;
+
+fn check_cross_module_diagnostics(entry_source: &str) -> Vec<Diagnostic> {
+    let lib_tokens = tokenize(CROSS_MODULE_LIB).expect("跨模块库探针必须可词法分析");
+    let lib_parsed = parse_with_probe(&lib_tokens, &SemanticProbe);
+    assert!(
+        !lib_parsed.has_errors,
+        "跨模块库探针必须可解析: {:?}",
+        lib_parsed.errors
+    );
+    let lib_info = orchestrator::extract_module_info(
+        "lib",
+        &lib_parsed.module,
+        &TypeLevelNamespace::scan_one(&lib_parsed.module),
+    );
+    let entry_tokens = tokenize(entry_source).expect("跨模块入口探针必须可词法分析");
+    let entry_parsed = parse_with_probe(&entry_tokens, &SemanticProbe);
+    assert!(
+        !entry_parsed.has_errors,
+        "跨模块入口探针必须可解析: {:?}",
+        entry_parsed.errors
+    );
+    let mut checker = TypeChecker::new("entry");
+    checker.env().module_registry.register(lib_info);
+    let result = checker.check_module(
+        &entry_parsed.module,
+        &TypeLevelNamespace::scan_one(&entry_parsed.module),
     );
     result.diagnostics
 }
@@ -53,6 +94,448 @@ fn test_returned_borrow_rejects_move_of_source_owner() {
             .iter()
             .any(|diagnostic| diagnostic.code == "E2018" && diagnostic.message.contains("pb")),
         "Move 返回借用来源 pb 时必须报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_direct_import_rejects_owner_move() {
+    // Arrange: lib exports get's summary; entry imports only the function and type.
+    let source = r#"use lib.{OwnedPoint, get}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(&pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "导入 get 后返回借用必须触发源所有者 Move 的 E2018(pb)，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_direct_import_allows_unrelated_owner_move() {
+    // Arrange: imported get derives only from pb; pa is not part of the call.
+    let source = r#"use lib.{OwnedPoint, get}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(&pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块 get 只绑定 pb，无关 pa 的 Move 应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_direct_import_allows_nll_move_after_use() {
+    // Arrange: imported result's last use precedes moving the actual owner pb.
+    let source = r#"use lib.{OwnedPoint, get}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(&pb)
+    value: Bool = r == 3
+    moved: OwnedPoint = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块结果最后使用后 Move pb 应按 NLL 零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_path_write_invalidates() {
+    // Arrange: exported Pair/get_pair summary preserves the .x access path across files.
+    let source = r#"use lib.{Pair, get_pair}
+main: () -> Void = {
+    mut pb: Pair = Pair(3, 4)
+    r: &Int = get_pair(&pb)
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E4023"),
+        "跨模块 get_pair 的返回路径 pb.x 写入应在 `{write_line}` 行报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_sibling_path_write_allowed() {
+    // Arrange: pb.y is disjoint from imported get_pair's .x provenance path.
+    let source = r#"use lib.{Pair, get_pair}
+main: () -> Void = {
+    mut pb: Pair = Pair(3, 4)
+    r: &Int = get_pair(&pb)
+    pb.y = 40
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "跨模块返回路径为 .x 时，兄弟 .y 写应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_inline_alias_rejects_owner_move() {
+    // Arrange: import get under inline alias fetch; summary follows binding name, not spelling.
+    let source = r#"use lib.{OwnedPoint, get as fetch}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = fetch(&pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "导入别名 fetch 调用必须继承 get 的来源摘要并报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_qualified_alias_rejects_owner_move() {
+    // Arrange: module alias l qualifier resolves l.get/l.make_owned; constructors avoid type import.
+    let source = r#"use lib as l
+main: () -> Void = {
+    pb = l.make_owned(3)
+    r: &Int = l.get(&pb)
+    moved = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "限定别名 l.get 必须继承导出摘要并拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_named_argument_rejects_owner_move() {
+    // Arrange: imported get is called with formal p named; summary still maps to pb.
+    let source = r#"use lib.{OwnedPoint, get}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(p = &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "导入函数具名实参 p=&pb 必须映射真所有者并报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_reordered_named_arguments_select_bound_source() {
+    // Arrange: get_second's formal b is supplied first by name from caller pb.
+    let source = r#"use lib.{OwnedPoint, get_second}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get_second(b = &pb, a = &pa)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "跨模块具名乱序 get_second(b=&pb,a=&pa) 必须归实参 pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_reordered_named_allows_unrelated_move() {
+    // Arrange: only pb (formal b) is the returned source, so moving pa is unrelated.
+    let source = r#"use lib.{OwnedPoint, get_second}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get_second(b = &pb, a = &pa)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "具名乱序绑定 b=&pb 后 return 来源不含 pa，Move pa 应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_call_alias_resolves_true_owner() {
+    // Arrange: xp is an entry-frame reference alias to pb passed to imported get.
+    let source = r#"use lib.{OwnedPoint, get}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    xp: &OwnedPoint = &pb
+    r: &Int = get(xp)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "入口别名 xp 传给导入 get 后必须归底层 pb 并报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_library_forwarding_chain_exported() {
+    // Arrange: library forward(p)=>get(p) must be closed by library fixed point before export.
+    let source = r#"use lib.{OwnedPoint, forward}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = forward(&pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "库内 forward→get 固定点摘要应随 forward 导出并跨文件拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_unproven_import_reports_e4023() {
+    // Arrange: library recursive_ref has no finite summary and must not degrade to silent allow.
+    let source = r#"use lib.{OwnedPoint, recursive_ref}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = recursive_ref(&pb)
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E4023" && diagnostic.span.is_some() })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "导入递归/Unproven 返回借用 callee 必须在调用点报 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_unaliased_qualified_rejects_owner_move() {
+    // Arrange: `use lib` exposes namespace prefix lib; call is written lib.get(&pb).
+    let source = r#"use lib
+main: () -> Void = {
+    pb = lib.make_owned(3)
+    r: &Int = lib.get(&pb)
+    moved = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "无限定别名 lib.get 必须继承导出摘要并拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_inline_alias_allows_unrelated_owner_move() {
+    // Arrange: fetch is bound to lib.get(p); the returned borrow only covers pb, not pa.
+    let source = r#"use lib.{OwnedPoint, get as fetch}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = fetch(&pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "导入别名 fetch 只由 pb 派生，无关 pa 的 Move 应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_cross_module_qualified_alias_allows_unrelated_owner_move() {
+    // Arrange: l.get(&pb) binds pb; pa is an independently constructed unrelated owner.
+    let source = r#"use lib as l
+main: () -> Void = {
+    pa = l.make_owned(1)
+    pb = l.make_owned(3)
+    r: &Int = l.get(&pb)
+    moved = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_cross_module_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "限定别名 l.get 只由 pb 派生，无关 pa 的 Move 应零诊断，实际: {diagnostics:?}"
     );
 }
 
@@ -1746,6 +2229,78 @@ main()
             .iter()
             .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
         "false or 的活 RHS 返回必须并入并报异源 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_refutable_guard_exit_keeps_fallthrough_live_for_false_call() {
+    // Arrange: true arm guard returns q.x only when pattern b=true matches; false falls through to p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    match b {
+        true if { return &q.x; true } -> { return &p.x },
+        _ -> { &p.x }
+    };
+    return &p.x
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(false, &pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "可反驳 b=true 的 guard 恒退出不得截断 b=false 的 p.x 出口；混合 q.x/p.x 应保守 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_refutable_guard_exit_keeps_fallthrough_live_for_true_call() {
+    // Arrange: true call returns q.x from guard; the function still has live p.x fallthrough for false.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (b: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (b, p, q) => {
+    match b {
+        true if { return &q.x; true } -> { return &p.x },
+        _ -> { &p.x }
+    };
+    return &p.x
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = get(true, &pa, &pb)
+    value: Bool = r == 3
+    moved: OwnedPoint = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "守卫分支 q.x 与可继续到 p.x 的 fallthrough 异源，不得只摘 q.x 而误报 Move pb E2018，实际: {diagnostics:?}"
     );
 }
 

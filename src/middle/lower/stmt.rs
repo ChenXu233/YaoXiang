@@ -971,10 +971,22 @@ impl AstToIrGenerator {
                     self.emit_owned_drop(&drop, self.cur_span, instructions)?;
                 }
             } else if let Some(local_idx) = self.lookup_local(&var) {
-                instructions.push(Instruction::Drop {
-                    src: Operand::Local(local_idx),
+                let src = Operand::Local(local_idx);
+                let local_ty = self.local_value_type(local_idx);
+                let needs_drop = match &local_ty {
+                    Some(ty) => self.field_needs_drop(ty, self.cur_span)?,
+                    None => false,
+                };
+                let typed_field_drop = match local_ty {
+                    Some(ty) if needs_drop => {
+                        Some(self.typed_drop(src.clone(), ty, self.cur_span)?)
+                    }
+                    _ => None,
+                };
+                instructions.push(typed_field_drop.unwrap_or(Instruction::Drop {
+                    src,
                     span: self.cur_span,
-                });
+                }));
             }
         }
         Ok(())

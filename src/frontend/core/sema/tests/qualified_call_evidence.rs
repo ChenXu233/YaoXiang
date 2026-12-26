@@ -106,6 +106,7 @@ fn lib_with_sub_module() -> ModuleInfo {
         proof_fn_params: None,
         const_binders: Vec::new(),
         call_site_params: Vec::new(),
+        borrow_summary: None,
     });
     lib
 }

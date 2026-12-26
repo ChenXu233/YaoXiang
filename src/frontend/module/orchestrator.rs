@@ -1120,6 +1120,18 @@ pub(crate) fn extract_module_info(
     // （反推区分不了类型参数与普通类型名，会误伤 `Dict(K,V)` / `File` 等）。
     let fn_type_params = checker.generic_fn_type_params_snapshot();
     let fn_type_bounds = checker.generic_fn_type_bounds_snapshot();
+    // 返回借用来源随导出携带：先对库自身做固定点，转发链随被调摘要闭合；
+    // 无法闭合的候选保留 Unproven，导入方不会将其当作普通函数放行。
+    let borrow_summaries =
+        crate::frontend::core::sema::layers::ownership::summarize_module_borrows(ast, |name| {
+            checker.env().get_var(name).is_some_and(|poly| {
+                matches!(
+                    &poly.body,
+                    MonoType::Fn { return_type, .. }
+                        if matches!(return_type.as_ref(), MonoType::Ref { .. })
+                )
+            })
+        });
 
     // 谓词 def 随导出携带（#524 甲案）：按名附到对应导出上随 Registry 面
     // 携带——导入方 `register_use_export` 按 use 门控并入 `env.predicate_defs`；
@@ -1233,6 +1245,7 @@ pub(crate) fn extract_module_info(
                             .call_site_slot(name)
                             .map(|s| s.names)
                             .unwrap_or_default();
+                        export.borrow_summary = borrow_summaries.get(name).cloned();
                         info.add_export(export);
                     } else if let Some(type_ann) = type_annotation {
                         // 普通常量（如 `value: Int = 7`）不会被当作签名收集，
@@ -1306,6 +1319,7 @@ fn make_export(
         //（非函数导出 / 无 q=0 位）。
         const_binders: Vec::new(),
         call_site_params: Vec::new(),
+        borrow_summary: None,
     }
 }
 

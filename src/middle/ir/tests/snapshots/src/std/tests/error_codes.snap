@@ -17,9 +17,8 @@ module
     Load v4 <- %1
     Call v3 <- string("std.range.iter") [v4] (def=d0)
     Drop v4
-    Ret v3
     Drop %1
-    Ret
+    Ret v3
   fn step0(Int(64)) -> Generic { name: "Result", args: [TypeRef("Any"), TypeRef("Error")] }
     slot[0] n : Int(64) @depth1
     slot[1] r : Generic { name: "Range", args: [Int(64)] } @depth1
@@ -63,10 +62,9 @@ module
     Drop v11
     CreateVariant v9 <- Result::0 v10
     Drop v10
-    Ret v9
     Drop %2
     Drop %1
-    Ret
+    Ret v9
   fn main() -> Void
     slot[0] r : Generic { name: "Result", args: [Generic { name: "Iterator", args: [TypeRef("Any")] }, TypeRef("Error")] } @depth1
     slot[1] e : TypeRef("Error") @depth1

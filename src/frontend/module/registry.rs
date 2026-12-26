@@ -578,6 +578,7 @@ impl ModuleRegistry {
                 proof_fn_params: None, // 同上（#527 载荷面）
                 const_binders: Vec::new(), // native 导出无 yx 登记面（#539 载荷面）
                 call_site_params: Vec::new(),
+                borrow_summary: None,
             });
 
             // 注册模块信息
@@ -657,6 +658,7 @@ impl ModuleRegistry {
                         proof_fn_params: None, // 同上（#527 载荷面）
                         const_binders: Vec::new(), // native 导出无 yx 登记面（#539 载荷面）
                         call_site_params: Vec::new(),
+                        borrow_summary: None,
                     });
                     self.register(info);
                 }
@@ -731,6 +733,7 @@ mod tests {
             proof_fn_params: None,
             const_binders: Vec::new(), // 测试桩导出无登记面（#539 载荷面）
             call_site_params: Vec::new(),
+            borrow_summary: None,
         }
     }
 

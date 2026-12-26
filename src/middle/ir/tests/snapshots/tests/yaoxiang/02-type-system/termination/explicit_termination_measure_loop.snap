@@ -26,9 +26,8 @@ module
     Move %2 <- v3
     Jmp -> instr(3)
     Load v6 <- %2
-    Ret v6
     Drop %1
-    Ret
+    Ret v6
   fn countdown(Int(64)) -> Int(64)
     slot[0] n : Int(64) @depth1
     slot[1] i : Int(64) @depth1
@@ -60,9 +59,8 @@ module
     Move %2 <- v3
     Jmp -> instr(3)
     Load v8 <- %2
-    Ret v8
     Drop %1
-    Ret
+    Ret v8
   fn main() -> Void
     locals_total=3
     values_total=18

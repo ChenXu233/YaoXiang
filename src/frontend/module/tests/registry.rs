@@ -70,6 +70,7 @@ fn registry_with_user_module() -> ModuleRegistry {
             proof_fn_params: None,
             const_binders: Vec::new(),
             call_site_params: Vec::new(),
+            borrow_summary: None,
         });
     }
     lib.method_bindings

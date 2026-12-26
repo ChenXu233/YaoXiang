@@ -753,8 +753,29 @@ impl<'a> ExpressionInferrer<'a> {
         named_args: &[(String, crate::ast::Expr)],
         span: crate::util::span::Span,
     ) {
-        let Some(key) = self.associated_function_call_key(func) else {
-            return;
+        let key = match self.associated_function_call_key(func) {
+            Some(key) => key,
+            None => {
+                let Some(key) = self.unresolved_value_method_key(func) else {
+                    return;
+                };
+                let Some(group) = self.method_overloads.and_then(|m| m.get(&key)) else {
+                    return;
+                };
+                if group.candidates.len() != 1 {
+                    return;
+                }
+                let arity_matches = matches!(
+                    group.candidates.first(),
+                    Some(MonoType::Fn { params, .. })
+                        if params.len() == arg_types.len() + named_args.len()
+                );
+                if !arity_matches {
+                    return;
+                }
+                self.record_task_safe_method_call(&key, 0, &[], span);
+                return;
+            }
         };
         let Some(group) = self.method_overloads.and_then(|m| m.get(&key)) else {
             return;
@@ -928,6 +949,9 @@ impl<'a> ExpressionInferrer<'a> {
         named_args: &[(String, crate::ast::Expr)],
         span: crate::util::span::Span,
     ) -> bool {
+        if self.call_callee_depth == 0 {
+            return false;
+        }
         if !named_args.is_empty() {
             return false;
         }

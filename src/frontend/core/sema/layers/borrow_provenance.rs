@@ -6,74 +6,105 @@
 //! 才合并；不同来源、不同路径、无法闭合的表达式以及尚未建模的控制流一律
 //! `Unproven`，不猜来源。
 
-use crate::ast::{Block, Expr, MatchArm, Param, Pattern, Stmt, StmtKind};
+use crate::ast::{Block, Expr, MatchArm, Module, Param, Pattern, Stmt, StmtKind};
 use crate::util::span::Span;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-/// 从根所有者到被借用位置的字段路径。本切片只认具名字段。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccessPath(Vec<String>);
+pub use crate::frontend::module::{AccessPath, BorrowOrigin, FunctionBorrowSummary};
 
-impl AccessPath {
-    pub fn root() -> Self {
-        Self(Vec::new())
-    }
+/// 顶层返回借用摘要候选：函数名、可选形参/体、定义位置与缺失原因。
+type BorrowSummaryCandidate<'a> = (&'a str, Option<(&'a [Param], &'a Block)>, Span, &'a str);
 
-    pub fn from_segments(segments: Vec<String>) -> Self {
-        Self(segments)
-    }
-
-    pub fn append(
-        &self,
-        other: &Self,
-    ) -> Self {
-        let mut path = self.0.clone();
-        path.extend(other.0.iter().cloned());
-        Self(path)
-    }
-
-    pub fn push_field(
-        &mut self,
-        field: String,
-    ) {
-        self.0.push(field);
-    }
-
-    /// 两路径是否在根前缀处相交：根覆盖全部后代，兄弟字段互不重叠。
-    pub fn overlaps(
-        &self,
-        other: &Self,
-    ) -> bool {
-        self.is_prefix_of(other) || other.is_prefix_of(self)
-    }
-
-    fn is_prefix_of(
-        &self,
-        other: &Self,
-    ) -> bool {
-        self.0.len() <= other.0.len() && self.0.iter().zip(other.0.iter()).all(|(a, b)| a == b)
-    }
-}
-
-/// 返回值借用的相对来源：第 `param_index` 个形参（名为 `param_name`）的 `path` 投影。
+/// 为一个模块的顶层自由函数计算返回借用摘要固定点（库单文件提取与所有权层共用）。
 ///
-/// 保存形参名是为了在调用点同时支持按位置与具名实参，不能按调用实参顺序猜。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BorrowOrigin {
-    pub param_index: usize,
-    pub param_name: String,
-    pub path: AccessPath,
-}
-
-/// 单个直接 `&T` 返回的自由函数摘要。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FunctionBorrowSummary {
-    /// 所有已建模返回路径闭合到同一参数与字段路径。
-    SharedParam(BorrowOrigin),
-    /// 返回借用来自局部所有者，离开函数即失效。
-    LocalEscape { owner: String, span: Span },
-    /// 首切片不能闭合该返回来源，必须按 Unproven 拒绝。
-    Unproven { reason: String, span: Span },
+/// `returns_shared_ref(name)` 只筛选声明直接返回共享 `&T` 的已声明自由函数；
+/// 候选的逆序定义/多级转发在 ≤ 候选数轮内收敛，递归、重复候选或缺失可见
+/// 形参的候选不会取得 `SharedParam`。无法闭合的结果仍保留为 `Unproven` 条目，
+/// 以便导出方随契约携带并在导入调用点响亮拒绝。
+pub fn summarize_module_borrows<F>(
+    module: &Module,
+    mut returns_shared_ref: F,
+) -> HashMap<String, FunctionBorrowSummary>
+where
+    F: FnMut(&str) -> bool,
+{
+    let mut candidates: Vec<BorrowSummaryCandidate<'_>> = Vec::new();
+    for stmt in &module.items {
+        let StmtKind::Assign {
+            target,
+            type_annotation,
+            value,
+            ..
+        } = &stmt.kind
+        else {
+            continue;
+        };
+        let Expr::Var(name, _) = target.as_ref() else {
+            continue;
+        };
+        if !returns_shared_ref(name) {
+            continue;
+        }
+        let annotated_params = match type_annotation {
+            Some(crate::ast::Type::Fn { params, .. }) => Some(params.as_slice()),
+            _ => None,
+        };
+        let (body, missing_reason) = match value.as_deref() {
+            Some(Expr::Lambda { params, body, .. }) => {
+                (Some((params.as_slice(), body.as_ref())), "")
+            }
+            Some(Expr::Block(body)) => match annotated_params {
+                Some(params) => (Some((params, body)), ""),
+                None => (
+                    None,
+                    "block-bodied free function has no visible formal parameter names",
+                ),
+            },
+            _ => (
+                None,
+                "first slice requires a direct function body with visible parameters",
+            ),
+        };
+        candidates.push((name.as_str(), body, stmt.span, missing_reason));
+    }
+    let mut name_counts: HashMap<String, usize> = HashMap::new();
+    for (name, _, _, _) in &candidates {
+        *name_counts.entry((*name).to_string()).or_default() += 1;
+    }
+    let duplicate_names: HashSet<String> = name_counts
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|(name, _)| name)
+        .collect();
+    let mut computed: HashMap<String, FunctionBorrowSummary> = HashMap::new();
+    for _round in 0..=candidates.len() {
+        let previous = computed.clone();
+        let mut next = HashMap::with_capacity(candidates.len());
+        for (name, body, span, missing_reason) in &candidates {
+            let summary = if duplicate_names.contains(*name) {
+                FunctionBorrowSummary::Unproven {
+                    reason:
+                        "multiple same-module candidate definitions make return provenance ambiguous"
+                            .to_string(),
+                    span: *span,
+                }
+            } else if let Some((params, body)) = *body {
+                summarize_shared_return(params, body, &previous)
+            } else {
+                FunctionBorrowSummary::Unproven {
+                    reason: (*missing_reason).to_string(),
+                    span: *span,
+                }
+            };
+            next.insert((*name).to_string(), summary);
+        }
+        let stable = next == previous;
+        computed = next;
+        if stable {
+            break;
+        }
+    }
+    computed
 }
 
 #[derive(Debug, Clone)]
@@ -534,7 +565,6 @@ fn analyze_match(
                     if !flow.may_continue {
                         guard_always_exits = true;
                     }
-                    conditions_may_continue &= flow.may_continue;
                     union_flow(&mut exits, &mut unknown, flow);
                 }
             }
@@ -546,7 +576,10 @@ fn analyze_match(
         let covers_all_remaining = pattern_is_wildcard_under_guards(&arm.pattern);
         if guard_always_exits {
             // 进入该 arm 的 guard 时必然已从外层函数返回；body 不可达。
+            // 只有覆盖全部剩余值的 wildcard 才让整个 match 无法正常完成；
+            // 可反驳模式的 guard 未执行（pattern 不匹配）仍会落入后续 arm/语句。
             if covers_all_remaining {
+                conditions_may_continue = false;
                 break;
             }
             continue;

@@ -32,9 +32,8 @@ module
     Load v9 <- int(2)
     Mul v7 <- v8, v9
     CreateVariant v6 <- Result::0 v7
-    Ret v6
     Drop %1
-    Ret
+    Ret v6
   fn parse_chain(Ref { mutable: false, inner: Generic { name: "String", args: [] } }) -> Generic { name: "Result", args: [Int(64), TypeRef("Error")] }
     slot[0] s : Int(64) @depth1
     slot[1] d : Int(64) @depth1
@@ -68,9 +67,8 @@ module
     Load v9 <- int(1)
     Add v7 <- v8, v9
     CreateVariant v6 <- Result::0 v7
-    Ret v6
     Drop %1
-    Ret
+    Ret v6
   fn main() -> Void
     slot[0] ok : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1
     slot[1] err : Generic { name: "Result", args: [Int(64), TypeRef("Error")] } @depth1

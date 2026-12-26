@@ -16,6 +16,7 @@
 //! 2. 支持模块搜索路径和缓存
 //! 3. 支持循环依赖检测
 
+pub mod borrow_summary;
 pub mod consistency;
 pub mod orchestrator;
 pub mod registry;
@@ -25,6 +26,8 @@ pub mod symbol;
 
 #[cfg(test)]
 mod tests;
+
+pub use borrow_summary::{AccessPath, BorrowOrigin, FunctionBorrowSummary};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -180,6 +183,11 @@ pub struct Export {
     /// 同款：`const_params` 留空，q=0 名以 [`Export::const_binders`] 为登记口），
     /// 判定函数零改动。
     pub call_site_params: Vec<String>,
+    /// 该导出函数的返回借用来源摘要（变量借用签名）。只对顶层自由函数中
+    /// 声明直接返回共享 `&T` 的候选为 `Some`（无法闭合时为 `Unproven`，仍随
+    /// 导出携带以便调用点响亮拒绝）；普通函数、类型、常量与 native 导出为
+    /// `None`。导入方据此登记符号调用事实，不读取定义方 AST 或实现体。
+    pub borrow_summary: Option<FunctionBorrowSummary>,
 }
 
 /// 恢复导出值中定义模块自己的名义类型；只有定义模块实际导出的
