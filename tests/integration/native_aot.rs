@@ -10817,6 +10817,47 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_user_drop_discarded_owned_string_temp_releases_once() {
+        // Arrange：被丢弃的临时 Ticket 含 owned String 字段；用户 Drop 打印后仍须释放该字段句柄。
+        let source = concat!(
+            "use std.io\n",
+            "Ticket: Type = {\n",
+            "    label: String,\n",
+            "    Drop(Ticket),\n",
+            "    drop = drop_ticket,\n",
+            "}\n",
+            "drop_ticket: (self: Ticket) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.label)\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    Ticket(\"tmp\")\n",
+            "    io.println(\"after\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "user_drop_discarded_owned_string_temp",
+            "drop:\ntmp\nafter\n",
+        );
+        let traces = native_owned_rc_traces(source, "user_drop_discarded_owned_string_temp_rc");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "discarded user Drop temporary must match VM output at O0/O2: {failures:?}"
+        );
+        assert_eq!(
+            traces,
+            [(1, 1, 0), (1, 1, 0)],
+            "discarded Ticket must release its owned String once per backend at O0/O2 (alloc,free,live): {traces:?}"
+        );
+    }
+
+    #[test]
     fn test_native_std_ownership_local_shared_is_rejected_with_location() {
         // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
         let source = concat!(

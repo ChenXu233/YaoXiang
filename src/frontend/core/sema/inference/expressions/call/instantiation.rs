@@ -743,6 +743,113 @@ impl<'a> ExpressionInferrer<'a> {
         });
     }
 
+    /// 无接收者关联函数 `Type.id(x)` 的 TaskSafe 调用点：只有类型空间接收者、
+    /// 绑定首参非 self 占位时进入；按值实参匹配候选并 freshen 推导类型实参。
+    pub(super) fn record_associated_task_safe_call(
+        &mut self,
+        func: &crate::ast::Expr,
+        arg_types: &[MonoType],
+        named_types: &[&MonoType],
+        named_args: &[(String, crate::ast::Expr)],
+        span: crate::util::span::Span,
+    ) {
+        let Some(key) = self.associated_function_call_key(func) else {
+            return;
+        };
+        let Some(group) = self.method_overloads.and_then(|m| m.get(&key)) else {
+            return;
+        };
+        if !group.type_param_bounds.iter().any(|bounds| {
+            bounds
+                .iter()
+                .any(|param_bounds| param_bounds.iter().any(is_task_safe_bound))
+        }) {
+            return;
+        }
+        let mut chosen: Option<(usize, Vec<MonoType>)> = None;
+        for (index, candidate) in group.candidates.iter().enumerate() {
+            let MonoType::Fn { params, .. } = candidate else {
+                continue;
+            };
+            if params.len() != arg_types.len() + named_args.len() {
+                continue;
+            }
+            let names = group
+                .param_names
+                .get(index)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if !Self::names_support_named_args(names, named_args) {
+                continue;
+            }
+            let mut idxs = std::collections::HashSet::new();
+            Self::collect_type_var_indices(candidate, &mut idxs);
+            let mut ordered: Vec<usize> = idxs.into_iter().collect();
+            ordered.sort_unstable();
+            let mut sandbox = self.solver.clone();
+            let mut subst = HashMap::new();
+            let mut fresh_vars = Vec::with_capacity(ordered.len());
+            for idx in ordered {
+                let fresh = sandbox.new_var();
+                subst.insert(idx, fresh.clone());
+                fresh_vars.push(fresh);
+            }
+            let freshened = Self::substitute_type_vars(&candidate.clone(), &subst);
+            let MonoType::Fn { params: shaped, .. } = &freshened else {
+                continue;
+            };
+            let mut slots: Vec<Option<MonoType>> = vec![None; shaped.len()];
+            for (k, arg) in arg_types.iter().enumerate() {
+                if let Some(slot) = slots.get_mut(k) {
+                    *slot = Some(arg.clone());
+                }
+            }
+            let mut names_ok = true;
+            for (ni, (name, _)) in named_args.iter().enumerate() {
+                let Some(pos) = names.iter().position(|param| param == name) else {
+                    names_ok = false;
+                    break;
+                };
+                let Some(slot) = slots.get_mut(pos) else {
+                    names_ok = false;
+                    break;
+                };
+                *slot = named_types.get(ni).map(|ty| (**ty).clone());
+            }
+            if !names_ok {
+                continue;
+            }
+            let mut matched = true;
+            for (param, arg) in shaped.iter().zip(slots.iter()) {
+                let Some(arg) = arg else {
+                    continue;
+                };
+                let resolved_param = sandbox.resolve_type(param);
+                let resolved_arg = sandbox.resolve_type(arg);
+                let borrow_ok = matches!(&resolved_param, MonoType::Ref { .. })
+                    && !matches!(&resolved_arg, MonoType::Ref { .. });
+                if !borrow_ok && sandbox.unify(&resolved_arg, &resolved_param).is_err() {
+                    matched = false;
+                    break;
+                }
+            }
+            if !matched {
+                continue;
+            }
+            if chosen.is_some() {
+                return;
+            }
+            let type_args = fresh_vars
+                .iter()
+                .map(|fresh| sandbox.resolve_type(fresh))
+                .collect();
+            chosen = Some((index, type_args));
+        }
+        if let Some((index, type_args)) = chosen {
+            self.record_task_safe_method_call(&key, index, &type_args, span);
+        }
+    }
+
     /// 记录选中方法候选的泛型调用点：候选 bounds 由声明期方法签名携带，
     /// 实参类型沿用调用点已解析的候选变量绑定，最终由 TypeChecker 的三态
     /// 校验入口统一判定 Unsafe/Unproven/Safe。

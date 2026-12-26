@@ -112,11 +112,10 @@ fn test_returned_borrow_allows_owner_move_after_last_use() {
 
 #[test]
 fn test_returned_borrow_unknown_return_origin_reports_unproven() {
-    // Arrange: forwarding the borrow through another call cannot be closed by the first slice.
+    // Arrange: pick is a higher-order parameter, so its body is not a statically known free-function summary.
     let source = r#"
 Point: Type = { x: Int, y: Int }
-identity_borrow: (x: &Int) -> &Int = (x) => x
-forward: (a: &Point, b: &Point) -> &Int = (a, b) => identity_borrow(&b.x)
+forward: (a: &Point, b: &Point, pick: (x: &Point) -> &Int) -> &Int = (a, b, pick) => pick(b)
 main: () -> Void = { return }
 main()
 "#;
@@ -469,21 +468,15 @@ main()
 
 #[test]
 fn test_returned_borrow_partially_unknown_branch_reports_unproven() {
-    // Arrange: one branch is a direct projection, the other forwards through a call.
+    // Arrange: one branch is a direct projection; the other invokes an unknown function-valued parameter.
     let source = r#"Point: Type = { x: Int, y: Int }
-fallback: (p: &Point) -> &Int = (p) => &p.x
-partial: (c: Bool, p: &Point) -> &Int = (c, p) => {
+partial: (c: Bool, p: &Point, pick: (x: &Point) -> &Int) -> &Int = (c, p, pick) => {
     if c {
         return &p.x
     }
-    return fallback(p)
+    return pick(p)
 }
-main: () -> Void = {
-    p: Point = Point(1, 2)
-    r: &Int = partial(true, &p)
-    value: Bool = r == 3
-    return
-}
+main: () -> Void = { return }
 main()
 "#;
 
@@ -716,5 +709,470 @@ fn test_returned_borrow_reordered_named_arguments_follow_nll() {
     assert!(
         diagnostics.is_empty(),
         "乱序具名实参绑定 b=&pb 后，r 最后使用后应允许 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_forwarded_call_rejects_move_of_bound_source() {
+    // Arrange: forward returns get's borrowing of its second parameter b.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+forward: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => get(a, b)
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = forward(&pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "forward(a,b) 必须把 get 的返回来源替换为 forward 的 Param(b)/.x，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_forwarded_call_allows_move_of_unrelated_owner() {
+    // Arrange: composition maps the result only to b, so moving a is unrelated.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+forward: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => get(a, b)
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = forward(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "组合后的返回来源只属于形参 b，无关 pa 的 Move 必须允许，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_forwarded_call_keeps_path_write_check() {
+    // Arrange: forward preserves the .x access path appended by get.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+get: (a: &Pair, b: &Pair) -> &Int = (a, b) => &b.x
+forward: (a: &Pair, b: &Pair) -> &Int = (a, b) => get(a, b)
+main: () -> Void = {
+    pa: Pair = Pair(1, 2)
+    mut pb: Pair = Pair(3, 4)
+    r: &Int = forward(&pa, &pb)
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E4023"),
+        "转发返回借用的路径写仍须在 `{write_line}` 行报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_forwarded_call_allows_owner_move_after_last_use() {
+    // Arrange: the result's last use precedes moving the underlying owner b.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+forward: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => get(a, b)
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = forward(&pa, &pb)
+    value: Bool = r == 3
+    moved: OwnedPoint = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "组合来源 r 最后使用后，Move 真所有者 pb 必须按 NLL 允许，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_forwarded_call_maps_swapped_arguments_by_position() {
+    // Arrange: get(b, a) returns from get's formal b, which receives caller argument a.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+swap_forward: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => get(b, a)
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = swap_forward(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "swap_forward 的结果应归实参交换后的 Param(a)/.x，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_forwarded_call_swapped_ignores_unrelated_owner() {
+    // Arrange: swap_forward derives only from caller argument a, not b.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+swap_forward: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => get(b, a)
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = swap_forward(&pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "实参交换后来源只属于 pa，无关 pb 的 Move 必须允许，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_forwarded_named_call_maps_reordered_arguments() {
+    // Arrange: get's formal b is fed by caller a under named-argument spelling.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+named_forward: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => get(b = a, a = b)
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = named_forward(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "具名转发 get(b=a, a=b) 的返回必须归调用者 a，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_forwarding_chain_resolves_before_definition() {
+    // Arrange: reverse definition order requires fixed-point composition across two forwarding calls.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+outer: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => middle(a, b)
+middle: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => get(a, b)
+get: (a: &OwnedPoint, b: &OwnedPoint) -> &Int = (a, b) => &b.x
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = outer(&pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "E4023"),
+        "逆序定义的两级转发必须组合到最终 Param(b)/.x 并拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_recursive_forwarding_reports_unproven() {
+    // Arrange: a self-call has no finite acyclic summary to substitute.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+recursive_forward: (a: &Pair, b: &Pair) -> &Int = (a, b) => recursive_forward(a, b)
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E4023" && diagnostic.span.is_some() })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "E2018"),
+        "递归转发的返回来源必须保守报 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_statement_if_condition_different_source_reports_unproven() {
+    // Arrange: the condition can return q.x before the branches return p.x; both origins must join.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+stmt_choose: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
+    if { return &q.x; true } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = stmt_choose(&pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics.iter().all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "语句 if 条件返回 q.x 与分支 p.x 异源必须 E4023，不得误判为 p 或漏报，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_expression_if_condition_different_source_reports_unproven() {
+    // Arrange: expression-position if lives under arrow return and its condition may also return q.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+expr_choose: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => if { return &q.x; true } { &p.x } else { &p.x }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = expr_choose(&pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "表达式 if 条件返回 q.x 与分支 p.x 异源必须 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_statement_if_condition_same_source_invalidates_owner() {
+    // Arrange: condition and both branches all return p.x, so composition is uniquely Param(p)/.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+stmt_same: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
+    if { return &p.x; true } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = stmt_same(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "语句 if 条件与分支同源 p.x 必须拒绝 Move pa 且保留 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_expression_if_condition_same_source_invalidates_owner() {
+    // Arrange: expression if condition and both branch values all derive from p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+expr_same: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => if { return &p.x; true } { &p.x } else { &p.x }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = expr_same(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "表达式 if 条件与分支同源 p.x 必须保留 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_normal_condition_expression_preserves_nll() {
+    // Arrange: an ordinary Bool condition has no early exits and expression-if branches share p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+normal_expr: (pick: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (pick, p, q) => if pick { &p.x } else { &p.x }
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = normal_expr(false, &pa, &pb)
+    value: Bool = r == 3
+    moved: OwnedPoint = pa
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "普通 Bool 条件不得误拒；同源表达式分支在 r 最后使用后应允许 Move pa，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_else_if_condition_return_joins_origins() {
+    // Arrange: the second condition may return q.x while every branch value returns p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+elif_choose: (flag: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (flag, p, q) => {
+    if flag {
+        return &p.x
+    } else if { return &q.x; true } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = elif_choose(false, &pa, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "else-if 条件返回 q.x 与分支 p.x 异源必须 E4023，实际: {diagnostics:?}"
     );
 }

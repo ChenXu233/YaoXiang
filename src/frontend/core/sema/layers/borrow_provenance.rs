@@ -1,11 +1,13 @@
 //! 函数返回借用的最小来源摘要 — RFC-009 §2.2 / RFC-009a §所有者、返回来源与字段访问路径。
 //!
-//! 摘要只解释自由函数直接返回参数投影的形态：`&param` 或 `&param.field...`。
+//! 摘要解释自由函数返回参数投影或转发同模块已知自由函数借用的形态：
+//! `&param`、`&param.field...`、`callee(actual...)` 的相对来源替换。
 //! 多个显式返回与 `if` 分支只有在投影到同一参数和同一路径时才合并；不同来源、
 //! 不同路径、无法闭合的表达式以及尚未建模的控制流一律 `Unproven`，不猜来源。
 
 use crate::ast::{Block, Expr, Param, Stmt, StmtKind};
 use crate::util::span::Span;
+use std::collections::HashMap;
 
 /// 从根所有者到被借用位置的字段路径。本切片只认具名字段。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +65,7 @@ pub struct BorrowOrigin {
 }
 
 /// 单个直接 `&T` 返回的自由函数摘要。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FunctionBorrowSummary {
     /// 所有已建模返回路径闭合到同一参数与字段路径。
     SharedParam(BorrowOrigin),
@@ -100,6 +102,14 @@ struct ReturnFlow {
 }
 
 impl ReturnFlow {
+    fn completes_normally() -> Self {
+        Self {
+            exits: Vec::new(),
+            may_continue: true,
+            unknown: None,
+        }
+    }
+
     fn from_exit(exit: Projection) -> Self {
         Self {
             exits: vec![exit],
@@ -124,8 +134,9 @@ impl ReturnFlow {
 pub fn summarize_shared_return(
     params: &[Param],
     body: &Block,
+    summaries: &HashMap<String, FunctionBorrowSummary>,
 ) -> FunctionBorrowSummary {
-    let flow = analyze_statements(&body.stmts, params, true);
+    let flow = analyze_statements(&body.stmts, params, true, summaries);
     // 任一确定返回局部所有者的路径都足以判定逃逸；即便其他路径仍未知，
     // 报具体 E2018 比泛化的“不能证明”更能指出真实缺陷。
     if let Some(Projection::Local { owner, span }) = flow
@@ -192,6 +203,7 @@ fn analyze_statements(
     stmts: &[Stmt],
     params: &[Param],
     tail_value: bool,
+    summaries: &HashMap<String, FunctionBorrowSummary>,
 ) -> ReturnFlow {
     let mut exits = Vec::new();
     let mut unknown = None;
@@ -201,7 +213,7 @@ fn analyze_statements(
             break;
         }
         let is_tail = tail_value && index + 1 == stmts.len();
-        let flow = analyze_statement(stmt, params, is_tail);
+        let flow = analyze_statement(stmt, params, is_tail, summaries);
         exits.extend(flow.exits);
         if unknown.is_none() {
             unknown = flow.unknown;
@@ -219,15 +231,16 @@ fn analyze_statement(
     stmt: &Stmt,
     params: &[Param],
     is_tail: bool,
+    summaries: &HashMap<String, FunctionBorrowSummary>,
 ) -> ReturnFlow {
     match &stmt.kind {
-        StmtKind::Return(Some(expr)) => analyze_value_expr(expr, params),
+        StmtKind::Return(Some(expr)) => analyze_value_expr(expr, params, summaries),
         StmtKind::Return(None) => ReturnFlow::from_exit(Projection::Unsupported {
             reason: "bare return does not produce a borrow value".to_string(),
             span: stmt.span,
         }),
         StmtKind::Expr(expr) => match expr.as_ref() {
-            Expr::Return(Some(inner), _) => analyze_value_expr(inner, params),
+            Expr::Return(Some(inner), _) => analyze_value_expr(inner, params, summaries),
             Expr::Return(None, _) => ReturnFlow::from_exit(Projection::Unsupported {
                 reason: "bare return does not produce a borrow value".to_string(),
                 span: stmt.span,
@@ -235,36 +248,38 @@ fn analyze_statement(
             // `if` 无论作为语句还是尾值都走同一个分支汇合器；尾值位置才把
             // 分支块最后的裸表达式解释为结果。
             Expr::If {
+                condition,
                 then_branch,
                 else_if_branches,
                 else_branch,
                 ..
             } => analyze_if(
+                condition,
                 then_branch,
                 else_if_branches,
                 else_branch.as_deref(),
                 params,
                 is_tail,
+                summaries,
             ),
-            other if is_tail => analyze_value_expr(other, params),
-            // 非尾的普通语句不提供返回值；但赋值可能改变参数绑定、其他表达式
-            // 可能隐藏控制流，首切片不据此宣称所有返回路径已覆盖。
-            _ => ReturnFlow::opaque_continue(
-                "non-tail statement may alter or bypass return flow; not modeled by this slice",
-                stmt.span,
-            ),
+            other if is_tail => analyze_value_expr(other, params, summaries),
+            // 非尾表达式不提供函数返回值，但求值条件/实参里仍可能提前返回。
+            other => condition_expr_flow(other, params, summaries),
         },
         StmtKind::If {
+            condition,
             then_branch,
             else_if_branches,
             else_branch,
             ..
         } => analyze_if(
+            condition,
             then_branch,
             else_if_branches,
             else_branch.as_deref(),
             params,
             is_tail,
+            summaries,
         ),
         _ => ReturnFlow::opaque_continue(
             "local declarations/assignments are not modeled for parameter return flow",
@@ -276,8 +291,10 @@ fn analyze_statement(
 fn analyze_value_expr(
     expr: &Expr,
     params: &[Param],
+    summaries: &HashMap<String, FunctionBorrowSummary>,
 ) -> ReturnFlow {
     if let Expr::If {
+        condition,
         then_branch,
         else_if_branches,
         else_branch,
@@ -285,51 +302,194 @@ fn analyze_value_expr(
     } = expr
     {
         return analyze_if(
+            condition,
             then_branch,
             else_if_branches,
             else_branch.as_deref(),
             params,
             true,
+            summaries,
         );
     }
-    ReturnFlow::from_exit(projection_of_return_expr(expr, params))
+    ReturnFlow::from_exit(projection_of_return_expr(expr, params, summaries))
 }
 
 fn analyze_if(
+    condition: &Expr,
     then_branch: &Block,
     else_if_branches: &[(Box<Expr>, Box<Block>)],
     else_branch: Option<&Block>,
     params: &[Param],
     tail_value: bool,
+    summaries: &HashMap<String, FunctionBorrowSummary>,
 ) -> ReturnFlow {
-    let mut exits = Vec::new();
-    let mut unknown = None;
-    let mut may_continue = false;
-    let mut absorb = |branch: ReturnFlow| {
-        exits.extend(branch.exits);
-        if unknown.is_none() {
-            unknown = branch.unknown;
-        }
-        may_continue |= branch.may_continue;
-    };
-    absorb(analyze_statements(&then_branch.stmts, params, tail_value));
-    for (_condition, branch) in else_if_branches {
-        absorb(analyze_statements(&branch.stmts, params, tail_value));
+    // 每个条件（外层与各 else-if）都可能提前返回或绕过 Bool 值；它们的
+    // 出口与所有分支结果同属函数的可能返回来源，必须一起合并。
+    let condition_flow = condition_expr_flow(condition, params, summaries);
+    let mut conditions_may_continue = condition_flow.may_continue;
+    let mut exits = condition_flow.exits;
+    let mut unknown = condition_flow.unknown;
+    let mut branches_may_continue = false;
+    let then_flow = analyze_statements(&then_branch.stmts, params, tail_value, summaries);
+    branches_may_continue |= then_flow.may_continue;
+    union_flow(&mut exits, &mut unknown, then_flow);
+    for (elif_condition, branch) in else_if_branches {
+        let elif_flow = condition_expr_flow(elif_condition, params, summaries);
+        conditions_may_continue &= elif_flow.may_continue;
+        union_flow(&mut exits, &mut unknown, elif_flow);
+        let branch_flow = analyze_statements(&branch.stmts, params, tail_value, summaries);
+        branches_may_continue |= branch_flow.may_continue;
+        union_flow(&mut exits, &mut unknown, branch_flow);
     }
     match else_branch {
-        Some(branch) => absorb(analyze_statements(&branch.stmts, params, tail_value)),
-        None => may_continue = true,
+        Some(branch) => {
+            let else_flow = analyze_statements(&branch.stmts, params, tail_value, summaries);
+            branches_may_continue |= else_flow.may_continue;
+            union_flow(&mut exits, &mut unknown, else_flow);
+        }
+        None => branches_may_continue = true,
     }
     ReturnFlow {
         exits,
-        may_continue,
+        may_continue: conditions_may_continue && branches_may_continue,
         unknown,
     }
+}
+
+/// 合并不相交路径（条件分支/提前退出）的出口集合；任一未知都保留。
+fn union_flow(
+    exits: &mut Vec<Projection>,
+    unknown: &mut Option<(String, Span)>,
+    flow: ReturnFlow,
+) {
+    exits.extend(flow.exits);
+    if unknown.is_none() {
+        *unknown = flow.unknown;
+    }
+}
+
+/// 对一个条件/实参表达式求值，只收集可能提前退出外层函数的路径；普通值完成
+/// 返回 `may_continue = true`。未建模的循环/匹配等控制结构保守置 unknown。
+fn condition_expr_flow(
+    expr: &Expr,
+    params: &[Param],
+    summaries: &HashMap<String, FunctionBorrowSummary>,
+) -> ReturnFlow {
+    match expr {
+        Expr::Lit(..) | Expr::Var(..) | Expr::Lambda { .. } => ReturnFlow::completes_normally(),
+        Expr::Return(Some(inner), _) => analyze_value_expr(inner, params, summaries),
+        Expr::Return(None, _) => ReturnFlow::from_exit(Projection::Unsupported {
+            reason: "bare return in evaluated expression has no borrow origin".to_string(),
+            span: expr.span(),
+        }),
+        Expr::BinOp { left, right, .. } => {
+            sequence_flows([condition_expr_flow(left, params, summaries), condition_expr_flow(right, params, summaries)])
+        }
+        Expr::In { elem, container, .. } => sequence_flows([
+            condition_expr_flow(elem, params, summaries),
+            condition_expr_flow(container, params, summaries),
+        ]),
+        Expr::UnOp { expr: inner, .. }
+        | Expr::Cast { expr: inner, .. }
+        | Expr::FieldAccess { expr: inner, .. }
+        | Expr::Ref { expr: inner, .. }
+        | Expr::Borrow { expr: inner, .. } => condition_expr_flow(inner, params, summaries),
+        Expr::Index { expr: base, index, .. } => sequence_flows([
+            condition_expr_flow(base, params, summaries),
+            condition_expr_flow(index, params, summaries),
+        ]),
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } => {
+            let mut flows = vec![condition_expr_flow(func, params, summaries)];
+            flows.extend(args.iter().map(|arg| condition_expr_flow(arg, params, summaries)));
+            flows.extend(
+                named_args
+                    .iter()
+                    .map(|(_, arg)| condition_expr_flow(arg, params, summaries)),
+            );
+            sequence_flows(flows)
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => analyze_if(
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch.as_deref(),
+            params,
+            false,
+            summaries,
+        ),
+        Expr::Block(block) => analyze_statements(&block.stmts, params, false, summaries),
+        Expr::Tuple(elements, _) | Expr::List(elements, _) => {
+            sequence_flows(elements.iter().map(|element| condition_expr_flow(element, params, summaries)))
+        }
+        Expr::Dict(entries, _) => {
+            let mut flows = Vec::new();
+            for (key, value) in entries {
+                flows.push(condition_expr_flow(key, params, summaries));
+                flows.push(condition_expr_flow(value, params, summaries));
+            }
+            sequence_flows(flows)
+        }
+        Expr::FString { segments, .. } => {
+            let flows = segments.iter().filter_map(|segment| match segment {
+                crate::ast::FStringSegment::Interpolation { expr, .. } => {
+                    Some(condition_expr_flow(expr, params, summaries))
+                }
+                crate::ast::FStringSegment::Text(_) => None,
+            });
+            sequence_flows(flows)
+        }
+        Expr::Match { .. }
+        | Expr::While { .. }
+        | Expr::For { .. }
+        | Expr::SpawnFor { .. }
+        | Expr::ListComp { .. }
+        | Expr::Try { .. }
+        | Expr::Unsafe { .. }
+        | Expr::Spawn { .. }
+        | Expr::Break(_)
+        | Expr::Continue(_)
+        | Expr::Error(_) => ReturnFlow::opaque_continue(
+            "condition/argument contains control flow whose early exits are not modeled by this slice",
+            expr.span(),
+        ),
+    }
+}
+
+/// 顺序求值：前面的子表达式若能提前退出，那些出口并入结果；仅在还能正常完成时
+/// 才继续求后面的子表达式。
+fn sequence_flows<I>(flows: I) -> ReturnFlow
+where
+    I: IntoIterator<Item = ReturnFlow>,
+{
+    let mut out = ReturnFlow::completes_normally();
+    for flow in flows {
+        if !out.may_continue {
+            break;
+        }
+        out.exits.extend(flow.exits);
+        if out.unknown.is_none() {
+            out.unknown = flow.unknown;
+        }
+        out.may_continue = flow.may_continue;
+    }
+    out
 }
 
 fn projection_of_return_expr(
     expr: &Expr,
     params: &[Param],
+    summaries: &HashMap<String, FunctionBorrowSummary>,
 ) -> Projection {
     match expr {
         Expr::Borrow {
@@ -337,6 +497,13 @@ fn projection_of_return_expr(
             expr: inner,
             span,
         } => attach_borrow_span(projection_of_expr(inner, params), *span),
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            span,
+            ..
+        } => projection_of_forwarded_call(func, args, named_args, *span, params, summaries),
         Expr::Borrow {
             mutable: true,
             span,
@@ -349,6 +516,137 @@ fn projection_of_return_expr(
             reason: "return value is not a direct &parameter projection".to_string(),
             span: other.span(),
         },
+    }
+}
+
+/// 把已知被调摘要的相对来源替换为调用者形参：先按形参名/位置选实参，再把
+/// 实参的调用者相对投影与被调返回路径拼起来。未知、递归未闭合、局部或歧义
+/// 来源全部落回 `Unsupported`，随后由函数级汇合保守报 Unproven。
+fn projection_of_forwarded_call(
+    func: &Expr,
+    args: &[Expr],
+    named_args: &[(String, Expr)],
+    call_span: Span,
+    params: &[Param],
+    summaries: &HashMap<String, FunctionBorrowSummary>,
+) -> Projection {
+    let Expr::Var(callee, _) = func else {
+        return Projection::Unsupported {
+            reason: "only a direct same-module free-function call can forward a returned borrow"
+                .to_string(),
+            span: call_span,
+        };
+    };
+    let Some(summary) = summaries.get(callee) else {
+        return Projection::Unsupported {
+            reason: "callee return provenance is unavailable, recursive, or not a known same-module free function"
+                .to_string(),
+            span: call_span,
+        };
+    };
+    let FunctionBorrowSummary::SharedParam(origin) = summary else {
+        return Projection::Unsupported {
+            reason: "callee return provenance is unproven or returns a local owner".to_string(),
+            span: call_span,
+        };
+    };
+    let actual = match select_borrow_actual_argument(args, named_args, origin) {
+        Ok(actual) => actual,
+        Err(reason) => {
+            return Projection::Unsupported {
+                reason: reason.to_string(),
+                span: call_span,
+            };
+        }
+    };
+    match projection_of_call_argument(actual, params) {
+        Projection::Param { index, path, .. } => Projection::Param {
+            index,
+            path: path.append(&origin.path),
+            span: call_span,
+        },
+        Projection::Local { owner, .. } => Projection::Local {
+            owner,
+            span: call_span,
+        },
+        Projection::Unsupported { reason, .. } => Projection::Unsupported {
+            reason: format!("forwarded borrow actual argument: {reason}"),
+            span: call_span,
+        },
+    }
+}
+
+/// 被调借用的实参投影到调用者。显式 `&owner.field` 或已为引用值的
+/// `param`/`param.field` 都可闭合；裸局部引用别名暂不解析，避免误当局部值逃逸。
+fn projection_of_call_argument(
+    expr: &Expr,
+    params: &[Param],
+) -> Projection {
+    let (target, explicit_borrow) = match expr {
+        Expr::Borrow {
+            mutable: false,
+            expr: inner,
+            ..
+        } => (inner.as_ref(), true),
+        Expr::Borrow { mutable: true, .. } => {
+            return Projection::Unsupported {
+                reason: "forwarding a &mut borrow is outside this slice".to_string(),
+                span: expr.span(),
+            };
+        }
+        Expr::Var(..) | Expr::FieldAccess { .. } => (expr, false),
+        other => {
+            return Projection::Unsupported {
+                reason: "actual argument is not a direct binding or field projection".to_string(),
+                span: other.span(),
+            };
+        }
+    };
+    match projection_of_expr(target, params) {
+        Projection::Param { index, path, .. } => Projection::Param {
+            index,
+            path,
+            span: expr.span(),
+        },
+        Projection::Local { owner, .. } if explicit_borrow => Projection::Local {
+            owner,
+            span: expr.span(),
+        },
+        Projection::Local { .. } => Projection::Unsupported {
+            reason:
+                "bare local reference argument cannot be resolved to a caller parameter without alias facts"
+                    .to_string(),
+            span: expr.span(),
+        },
+        Projection::Unsupported { reason, .. } => Projection::Unsupported {
+            reason,
+            span: expr.span(),
+        },
+    }
+}
+
+/// 按被调摘要的形参名/序号选择位置或具名实参；同一个形参同时出现两种绑定视为歧义。
+pub fn select_borrow_actual_argument<'a>(
+    args: &'a [Expr],
+    named_args: &'a [(String, Expr)],
+    origin: &BorrowOrigin,
+) -> Result<&'a Expr, &'static str> {
+    let mut named = None;
+    for (name, expr) in named_args {
+        if name == &origin.param_name {
+            if named.is_some() {
+                return Err("returned-borrow formal parameter is supplied by name more than once");
+            }
+            named = Some(expr);
+        }
+    }
+    let positional = args.get(origin.param_index);
+    match (positional, named) {
+        (Some(_), Some(_)) => {
+            Err("returned-borrow formal parameter is supplied both positionally and by name")
+        }
+        (Some(expr), None) | (None, Some(expr)) => Ok(expr),
+        (None, None) => Err("callee borrow origin has no matching actual argument"),
     }
 }
 

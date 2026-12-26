@@ -13,7 +13,7 @@
 use super::super::proof::context::ProofContext;
 use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
 use super::borrow_provenance::{
-    borrowed_owner_projection, summarize_shared_return, AccessPath, BorrowOrigin,
+    borrowed_owner_projection, select_borrow_actual_argument, summarize_shared_return, AccessPath,
     FunctionBorrowSummary,
 };
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
@@ -24,6 +24,14 @@ use crate::util::consumption::ConsumptionLedger;
 use crate::util::plan_id::PlanId;
 use crate::util::span::Span;
 use std::collections::{HashMap, HashSet};
+
+/// 顶层返回借用摘要的候选：函数名、可选参数/体、定义位置与摘要失败原因。
+type BorrowSummaryCandidate<'a> = (
+    &'a str,
+    Option<(&'a [crate::ast::Param], &'a crate::ast::Block)>,
+    Span,
+    &'static str,
+);
 
 use crate::frontend::core::sema::proof::smt::ast::SMTResult;
 use crate::frontend::core::sema::proof::smt::backend::{with_shared_solver, SolverConsumer};
@@ -1581,6 +1589,9 @@ pub struct OwnershipChecker {
     last_returned_borrow_token: Option<BrandId>,
     /// 本模块自由函数相对返回来源摘要；只在 ownership 层消费，不进类型。
     fn_borrow_summaries: HashMap<String, FunctionBorrowSummary>,
+    /// 当前函数已有闭合的符号返回来源；其体内把引用形参转发给已知被调时，
+    /// 调用点只需登记符号组合结果，不能把调用者所有者当作本帧世界具体变量。
+    inside_shared_summary_function: bool,
     /// 已因显式 Move/覆盖写失效的绑定，避免作用域出口重复报同一冲突。
     owner_invalidated: HashSet<String>,
     /// 是否允许回边 SMT 逻辑切断（L0 免 Z3 模式为 false）
@@ -1610,6 +1621,7 @@ impl OwnershipChecker {
             last_created_token: None,
             last_returned_borrow_token: None,
             fn_borrow_summaries: HashMap::new(),
+            inside_shared_summary_function: false,
             owner_invalidated: HashSet::new(),
             scope_vars: Vec::new(),
             scope_drops: Vec::new(),
@@ -1686,6 +1698,7 @@ impl OwnershipChecker {
         self.last_created_token = None;
         self.last_returned_borrow_token = None;
         self.owner_invalidated.clear();
+        self.inside_shared_summary_function = false;
         self.current_node = self.cfg.add_node(None); // 入口节点
         self.current_span = Span::dummy();
         self.current_plan_id = PlanId::UNPLANNED;
@@ -1973,11 +1986,16 @@ impl OwnershipChecker {
         let FunctionBorrowSummary::SharedParam(origin) = summary else {
             return None;
         };
-        let arg = match Self::select_borrow_actual_argument(args, named_args, &origin) {
+        let arg = match select_borrow_actual_argument(args, named_args, &origin) {
             Ok(arg) => arg,
             Err(reason) => return Some(unproven_provenance(reason, call_span)),
         };
         let Some((owner, actual_path)) = self.resolve_actual_borrow_projection(arg) else {
+            if self.inside_shared_summary_function {
+                // 符号摘要已把“调用结果 → 本函数形参”的关系闭合；这里仅检查
+                // 函数体本帧的实际绑定，引用形参没有具体所有者不是证据缺口。
+                return None;
+            }
             return Some(unproven_provenance(
                 "actual argument of returned borrow has no known owner binding",
                 call_span,
@@ -1989,34 +2007,6 @@ impl OwnershipChecker {
             .create_returned_read_token(owner, path, self.current_node);
         self.last_returned_borrow_token = Some(token);
         None
-    }
-
-    /// 位置实参与具名实参都绑定到摘要中的同一形参：先按形参名取具名项，
-    /// 再按形参序号取位置前缀；两者同时出现视为重复歧义，不任选其一。
-    fn select_borrow_actual_argument<'a>(
-        args: &'a [Expr],
-        named_args: &'a [(String, Expr)],
-        origin: &BorrowOrigin,
-    ) -> Result<&'a Expr, &'static str> {
-        let mut named = None;
-        for (name, expr) in named_args {
-            if name == &origin.param_name {
-                if named.is_some() {
-                    return Err(
-                        "returned-borrow formal parameter is supplied by name more than once",
-                    );
-                }
-                named = Some(expr);
-            }
-        }
-        let positional = args.get(origin.param_index);
-        match (positional, named) {
-            (Some(_), Some(_)) => {
-                Err("returned-borrow formal parameter is supplied both positionally and by name")
-            }
-            (Some(expr), None) | (None, Some(expr)) => Ok(expr),
-            (None, None) => Err("callee borrow origin has no matching actual argument"),
-        }
     }
 
     /// 实际参数先还原为本帧的持久借用令牌，再取其底层所有者与已借用路径；
@@ -4843,6 +4833,10 @@ impl OwnershipChecker {
         stmt_key: usize,
     ) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
         self.reset();
+        self.inside_shared_summary_function = matches!(
+            self.fn_borrow_summaries.get(_name),
+            Some(FunctionBorrowSummary::SharedParam(_))
+        );
 
         // 设置类型环境引用（供 walk_expr 使用）
         self.env = Some(env as *const _);
@@ -4942,6 +4936,10 @@ impl OwnershipChecker {
         self.call_ownership = call_ownership.clone();
         let mut results = validate_lifecycle_contracts(module, _env);
         self.fn_borrow_summaries.clear();
+        // 先收集直接返回 `&T` 的顶层自由函数，再用上一轮快照反复组合已知被调摘要。
+        // 固定点只随调用链深度增长：逆序定义/多级转发下一轮可见；递归/互递归
+        // 始终拿不到 SharedParam，保守保持 Unproven。最终摘要才用于诊断与调用绑定。
+        let mut candidates: Vec<BorrowSummaryCandidate<'_>> = Vec::new();
         for stmt in &module.items {
             let StmtKind::Assign {
                 target,
@@ -4969,25 +4967,67 @@ impl OwnershipChecker {
                 Some(crate::ast::Type::Fn { params, .. }) => Some(params.as_slice()),
                 _ => None,
             };
-            let summary = match value.as_deref() {
+            let (body, missing_reason) = match value.as_deref() {
                 Some(crate::ast::Expr::Lambda { params, body, .. }) => {
-                    summarize_shared_return(params, body)
+                    (Some((params.as_slice(), body.as_ref())), "")
                 }
                 Some(crate::ast::Expr::Block(body)) => match annotated_params {
-                    Some(params) => summarize_shared_return(params, body),
-                    None => FunctionBorrowSummary::Unproven {
-                        reason: "block-bodied free function has no visible formal parameter names"
-                            .to_string(),
-                        span: stmt.span,
-                    },
+                    Some(params) => (Some((params, body)), ""),
+                    None => (
+                        None,
+                        "block-bodied free function has no visible formal parameter names",
+                    ),
                 },
-                _ => FunctionBorrowSummary::Unproven {
-                    reason: "first slice requires a direct function body with visible parameters"
-                        .to_string(),
-                    span: stmt.span,
-                },
+                _ => (
+                    None,
+                    "first slice requires a direct function body with visible parameters",
+                ),
             };
-            match &summary {
+            candidates.push((name.as_str(), body, stmt.span, missing_reason));
+        }
+        let mut name_counts: HashMap<String, usize> = HashMap::new();
+        for (name, _, _, _) in &candidates {
+            *name_counts.entry((*name).to_string()).or_default() += 1;
+        }
+        let duplicate_names: HashSet<String> = name_counts
+            .into_iter()
+            .filter(|(_, count)| *count > 1)
+            .map(|(name, _)| name)
+            .collect();
+        let mut computed: HashMap<String, FunctionBorrowSummary> = HashMap::new();
+        for _round in 0..=candidates.len() {
+            let previous = computed.clone();
+            let mut next = HashMap::with_capacity(candidates.len());
+            for (name, body, span, missing_reason) in &candidates {
+                let summary = if duplicate_names.contains(*name) {
+                    FunctionBorrowSummary::Unproven {
+                        reason:
+                            "multiple same-module candidate definitions make return provenance ambiguous"
+                                .to_string(),
+                        span: *span,
+                    }
+                } else if let Some((params, body)) = *body {
+                    summarize_shared_return(params, body, &previous)
+                } else {
+                    FunctionBorrowSummary::Unproven {
+                        reason: (*missing_reason).to_string(),
+                        span: *span,
+                    }
+                };
+                next.insert((*name).to_string(), summary);
+            }
+            let stable = next == previous;
+            computed = next;
+            if stable {
+                break;
+            }
+        }
+        self.fn_borrow_summaries = computed;
+        for (name, _, _, _) in &candidates {
+            let Some(summary) = self.fn_borrow_summaries.get(*name) else {
+                continue;
+            };
+            match summary {
                 FunctionBorrowSummary::LocalEscape { owner, span } => {
                     results.push(local_return_borrow_disproof(owner, *span));
                 }
@@ -4996,7 +5036,6 @@ impl OwnershipChecker {
                 }
                 FunctionBorrowSummary::SharedParam(_) => {}
             }
-            self.fn_borrow_summaries.insert(name.clone(), summary);
         }
         let mut merged_drops: HashMap<PlanId, Vec<String>> = HashMap::new();
         let mut merged_dups: HashMap<Span, MonoType> = HashMap::new();

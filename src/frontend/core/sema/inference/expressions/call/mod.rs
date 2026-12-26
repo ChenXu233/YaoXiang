@@ -279,6 +279,7 @@ impl<'a> ExpressionInferrer<'a> {
             .map(|(_, arg)| self.infer_expr(arg))
             .collect::<Result<Vec<_>, _>>()?;
         let named_types: Vec<&MonoType> = named_types.iter().collect();
+        self.record_associated_task_safe_call(func, &arg_types, &named_types, named_args, span);
 
         let mut explicit_type_args: Vec<MonoType> = Vec::new();
         let mut value_arg_types: Vec<MonoType> = arg_types.clone();

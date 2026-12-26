@@ -42,6 +42,66 @@ fn aggregate_dup_name(ty: &MonoType) -> String {
 /// 变体载荷模板里的类型别名展开深度上限（与 sema 的别名链深度一致）。
 const DROP_ALIAS_DEPTH: usize = 32;
 
+/// `typed_drop` 降级得到的目标身份：显式用户 Drop 只跑自定义钩子，owned 复合
+/// 存储的通用 R4 释放仍需调用方补；聚合 helper 已完整递归结算，不能再补。
+#[derive(Clone, Copy)]
+enum TypedDropKind {
+    ExplicitUser,
+    AggregateHelper,
+    Generic,
+}
+
+/// 基本块内指令增删后按旧→新展平下标重编绝对跳转目标；块级 label/CFG 不变。
+fn remap_block_jump_targets(
+    blocks: &mut [BasicBlock],
+    old_to_new: &[usize],
+) {
+    for instruction in blocks
+        .iter_mut()
+        .flat_map(|block| block.instructions.iter_mut())
+    {
+        match instruction {
+            Instruction::Jmp { target, .. }
+            | Instruction::JmpIf { target, .. }
+            | Instruction::JmpIfNot { target, .. } => {
+                if let Some(mapped) = old_to_new.get(*target) {
+                    *target = *mapped;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 删除指定块内非终结指令并重编绝对跳转目标（保持块布局与块级 CFG）。
+fn remove_block_instructions(
+    blocks: &mut [BasicBlock],
+    removals: &[(usize, usize)],
+) {
+    if removals.is_empty() {
+        return;
+    }
+    let removals: HashSet<(usize, usize)> = removals.iter().copied().collect();
+    let mut old_to_new: Vec<usize> = Vec::new();
+    let mut new_len = 0usize;
+    for (block_index, block) in blocks.iter_mut().enumerate() {
+        let mut kept = Vec::with_capacity(block.instructions.len());
+        for (instruction_index, instruction) in std::mem::take(&mut block.instructions)
+            .into_iter()
+            .enumerate()
+        {
+            old_to_new.push(new_len);
+            if removals.contains(&(block_index, instruction_index)) {
+                continue;
+            }
+            kept.push(instruction);
+            new_len += 1;
+        }
+        block.instructions = kept;
+    }
+    remap_block_jump_targets(blocks, &old_to_new);
+}
+
 /// 和类型声明序的载荷类型与类型形参名，供 Drop 计划按真实变体标签结算。
 type SumPayloadShape = (Vec<(String, Vec<MonoType>)>, Vec<String>);
 
@@ -1275,27 +1335,49 @@ impl AstToIrGenerator {
         ty: MonoType,
         span: Span,
     ) -> Result<Instruction, Diagnostic> {
+        Ok(self.typed_drop_with_kind(source, ty, span)?.0)
+    }
+
+    /// 与 `typed_drop` 同一降级，附带降级类别：显式用户 Drop 只执行自定义
+    /// 副作用钩子，owned 复合存储的 R4 释放仍要由调用方在 SSA 临时值上补通用
+    /// `Drop(Value)`；聚合 helper 已递归结算其字段/持有者，不能再套一层通用
+    /// Drop，否则同一所有权会被二次释放。
+    fn typed_drop_with_kind(
+        &mut self,
+        source: Operand,
+        ty: MonoType,
+        span: Span,
+    ) -> Result<(Instruction, TypedDropKind), Diagnostic> {
         let Some(method) = self.lifecycle_method("Drop", &ty, "drop", span)? else {
             if let Some(helper) = self.aggregate_drop_helper(&ty, span)? {
-                return Ok(Instruction::Call {
-                    dst: Some(source.clone()),
-                    func: Operand::Const(ConstValue::String(helper)),
-                    args: vec![source],
-                    span,
-                    def: None,
-                });
+                return Ok((
+                    Instruction::Call {
+                        dst: Some(source.clone()),
+                        func: Operand::Const(ConstValue::String(helper)),
+                        args: vec![source],
+                        span,
+                        def: None,
+                    },
+                    TypedDropKind::AggregateHelper,
+                ));
             }
-            return Ok(Instruction::Drop { src: source, span });
+            return Ok((
+                Instruction::Drop { src: source, span },
+                TypedDropKind::Generic,
+            ));
         };
-        Ok(Instruction::Call {
-            dst: Some(source.clone()),
-            func: Operand::Const(ConstValue::String(
-                method.target.expect("lifecycle_method checked target"),
-            )),
-            args: vec![source],
-            span,
-            def: None,
-        })
+        Ok((
+            Instruction::Call {
+                dst: Some(source.clone()),
+                func: Operand::Const(ConstValue::String(
+                    method.target.expect("lifecycle_method checked target"),
+                )),
+                args: vec![source],
+                span,
+                def: None,
+            },
+            TypedDropKind::ExplicitUser,
+        ))
     }
 
     fn is_struct_constructor_target(
@@ -1492,29 +1574,56 @@ impl AstToIrGenerator {
             owned_values.remove(id);
         }
 
-        for block in blocks {
-            for instruction in &mut block.instructions {
+        // Drop 展开会改变块内指令数，而 Jmp/JmpIf/JmpIfNot 的 target 仍是
+        // 展平后的绝对指令下标；按旧→新下标映射整体重编，避免控制流跳到错位
+        // 指令（错位可表现为漏 Drop 或死循环）。
+        let mut old_to_new: Vec<usize> = Vec::new();
+        let mut new_flat_len = 0usize;
+        for block in blocks.iter_mut() {
+            let mut expanded = Vec::with_capacity(block.instructions.len());
+            for instruction in std::mem::take(&mut block.instructions) {
+                old_to_new.push(new_flat_len);
                 let Instruction::Drop { src, span } = instruction else {
+                    expanded.push(instruction);
+                    new_flat_len += 1;
                     continue;
                 };
-                let Operand::Value(id) = src else {
+                let ty = match &src {
+                    Operand::Value(id) => owned_values.get(&id.0).cloned(),
+                    _ => None,
+                };
+                let Some(ty) = ty else {
+                    expanded.push(Instruction::Drop { src, span });
+                    new_flat_len += 1;
                     continue;
                 };
-                let ty = owned_values.get(&id.0).cloned();
-                if let Some(ty) = ty {
-                    *instruction = self.typed_drop(src.clone(), ty, *span)?;
-                    // 无 dst 的字节码调用写回槽 0。给 Void 结果独立的 SSA 定义，
-                    // 既不覆盖活跃局部，也不重复定义被消费的值。
-                    if let Instruction::Call { dst, .. } = instruction {
-                        *dst = Some(Operand::Value(ValueId(values.len() as u32)));
-                        values.push(ValueInfo {
-                            ty: MonoType::Void,
-                            debug_name: None,
-                            defining_block: block.label,
-                        });
-                    }
+                let (mut lowered, kind) = self.typed_drop_with_kind(src.clone(), ty, span)?;
+                let releases_handle = matches!(kind, TypedDropKind::ExplicitUser);
+                // 无 dst 的字节码调用写回槽 0。给 Void 结果独立的 SSA 定义，
+                // 既不覆盖活跃局部，也不重复定义被消费的值。
+                if let Instruction::Call { dst, .. } = &mut lowered {
+                    *dst = Some(Operand::Value(ValueId(values.len() as u32)));
+                    values.push(ValueInfo {
+                        ty: MonoType::Void,
+                        debug_name: None,
+                        defining_block: block.label,
+                    });
+                }
+                expanded.push(lowered);
+                new_flat_len += 1;
+                if releases_handle {
+                    // 仅显式用户 Drop 是自定义钩子，不负责释放 owned 复合存储；
+                    // SSA 临时值没有局部槽出口兜底，故紧随补通用 Drop(Value) 结算
+                    // R4（调用方借用，callee 不接管句柄）。聚合 helper 已完整递归
+                    // 结算字段与持有者，不得再追加，否则同一所有权会被二次释放。
+                    expanded.push(Instruction::Drop { src, span });
+                    new_flat_len += 1;
                 }
             }
+            block.instructions = expanded;
+        }
+        if new_flat_len != old_to_new.len() {
+            remap_block_jump_targets(blocks, &old_to_new);
         }
         Ok(())
     }
@@ -1579,9 +1688,11 @@ pub(crate) fn reconcile_generic_return_aliases(functions: &mut [FunctionIR]) {
                 }
             }
         }
+        let mut removals: Vec<(usize, usize)> = Vec::new();
         for (block_idx, block) in blocks.iter_mut().enumerate() {
-            for (instr_idx, instr) in block.instructions.iter_mut().enumerate() {
-                let drop_dst = match instr {
+            let mut instr_idx = 0usize;
+            while instr_idx < block.instructions.len() {
+                let typed_drop = match &block.instructions[instr_idx] {
                     Instruction::Call {
                         dst: Some(dst @ Operand::Value(_)),
                         func: Operand::Const(ConstValue::String(target)),
@@ -1589,26 +1700,47 @@ pub(crate) fn reconcile_generic_return_aliases(functions: &mut [FunctionIR]) {
                         span,
                         ..
                     } if args.len() == 1 && !returns.contains_key(target) => match &args[0] {
-                        Operand::Value(id)
-                            if returned_args.get(&id.0) == Some(span)
-                                && last_use.get(&id.0) == Some(&(block_idx, instr_idx)) =>
-                        {
-                            Some(dst.clone())
+                        Operand::Value(id) if returned_args.get(&id.0) == Some(span) => {
+                            Some((dst.clone(), id.0, *span))
                         }
                         _ => None,
                     },
                     _ => None,
                 };
-                if let Some(dst) = drop_dst {
-                    let span = instr.span();
-                    *instr = Instruction::Load {
+                let Some((dst, id, span)) = typed_drop else {
+                    instr_idx += 1;
+                    continue;
+                };
+                let call_is_last_use = last_use.get(&id) == Some(&(block_idx, instr_idx));
+                // 显式用户 Drop 的 SSA 展开为「typed Call + 紧随通用 Drop(Value)」
+                // 两步；两者共同占用该值的最后使用，必须成对中和，不能只替换
+                // Call 留下通用 Drop，也不能漏判 last_use 而让重复用户 Drop 逃逸。
+                let paired_release_is_last_use = last_use.get(&id)
+                    == Some(&(block_idx, instr_idx + 1))
+                    && matches!(
+                        block.instructions.get(instr_idx + 1),
+                        Some(Instruction::Drop {
+                            src: Operand::Value(drop_id),
+                            ..
+                        }) if drop_id.0 == id
+                    );
+                if call_is_last_use || paired_release_is_last_use {
+                    block.instructions[instr_idx] = Instruction::Load {
                         dst,
                         src: Operand::Const(ConstValue::Void),
                         span,
                     };
+                    if paired_release_is_last_use {
+                        removals.push((block_idx, instr_idx + 1));
+                        instr_idx += 1;
+                    }
                 }
+                instr_idx += 1;
             }
         }
+        // 已分配 value_slots，不再新增 SSA 定义；成对的通用释放直接删除，
+        // 同时按旧→新绝对下标重编所有跳转（删点非终结符，块布局不变）。
+        remove_block_instructions(blocks, &removals);
     }
 }
 
@@ -2539,6 +2671,34 @@ fn generic_consumed_move_drop_replacements(
                 } = instr
                 {
                     if consumed_argument_spans.get(&id.0) != Some(span) {
+                        continue;
+                    }
+                    // 显式用户 Drop 的 SSA 展开已在同一实参/span 上发出 typed Call +
+                    // 通用 Drop(Value)；后者是 R4 释放占位，不得再被本补偿重复降级。
+                    // 上一条若仍是原泛型消费调用（目标在 safe 集），则保留原占位补偿。
+                    let already_typed_user_drop = instr_index > 0
+                        && match &block.instructions[instr_index - 1] {
+                            Instruction::Call {
+                                args,
+                                span: call_span,
+                                ..
+                            } if args.len() == 1
+                                && matches!(
+                                    &args[0],
+                                    Operand::Value(prev_id) if prev_id.0 == id.0
+                                )
+                                && call_span == span =>
+                            {
+                                resolved_call_target(
+                                    &block.instructions[instr_index - 1],
+                                    &value_fn_targets,
+                                    &local_fn_targets,
+                                )
+                                .is_some_and(|target| !safe.contains_key(&target))
+                            }
+                            _ => false,
+                        };
+                    if already_typed_user_drop {
                         continue;
                     }
                     if let Some(info) = values.get(id.0 as usize) {

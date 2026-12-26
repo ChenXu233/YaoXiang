@@ -16,10 +16,10 @@ impl<'a> ExpressionInferrer<'a> {
     /// 判定链与字段访问推断臂同序：native 命名空间形态（assert.assert 等，
     /// receiver-less）与结构体同名函数字段（记录形态，d.draw）均返回 None；
     /// 动态分发/链式访问（obj 非局部变量）不在本检查范围，返回 None。
-    pub(super) fn method_binding_call_key(
+    fn resolve_method_binding_for_call(
         &self,
         func: &crate::ast::Expr,
-    ) -> Option<DefPath> {
+    ) -> Option<(DefPath, bool)> {
         let crate::ast::Expr::FieldAccess {
             expr: obj, field, ..
         } = func
@@ -98,12 +98,43 @@ impl<'a> ExpressionInferrer<'a> {
             MonoType::Struct(s) => s.identity.clone(),
             MonoType::TypeRef(n) => n.clone(),
             MonoType::Generic { name, .. } => name.clone(),
-            _ => return None,
+            _ => return Some((key, false)),
         };
-        if recv_name != type_name && recv_name != "Self" {
+        let has_receiver = recv_name == type_name || recv_name.bare() == "Self";
+        Some((key, has_receiver))
+    }
+
+    /// 类型空间限定调用的无接收者关联函数键：`Type.id(x)` 的绑定首参不是
+    /// `self` 占位时，按值实参而非 `params[1..]` 匹配。值变量/本地遮蔽与记录
+    /// 字段同名函数不进入此形态。
+    pub(super) fn associated_function_call_key(
+        &self,
+        func: &crate::ast::Expr,
+    ) -> Option<DefPath> {
+        let crate::ast::Expr::FieldAccess { expr: obj, .. } = func else {
+            return None;
+        };
+        let crate::ast::Expr::Var(obj_name, _) = &**obj else {
+            return None;
+        };
+        let type_space = self.type_defs.contains_written(obj_name)
+            || self
+                .generic_type_defs
+                .keys()
+                .any(|name| name.bare() == obj_name.as_str());
+        if !type_space || self.scope.var_in_local_scopes(obj_name) {
             return None;
         }
-        Some(key)
+        let (key, has_receiver) = self.resolve_method_binding_for_call(func)?;
+        (!has_receiver).then_some(key)
+    }
+
+    pub(super) fn method_binding_call_key(
+        &self,
+        func: &crate::ast::Expr,
+    ) -> Option<DefPath> {
+        let (key, has_receiver) = self.resolve_method_binding_for_call(func)?;
+        has_receiver.then_some(key)
     }
 
     /// 调用接收者的**静态类型**（无副作用）：只覆盖变量接收者。
