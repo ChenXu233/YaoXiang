@@ -962,14 +962,17 @@ impl AstToIrGenerator {
     }
 
     /// 为按字段递归派生的聚合类型生成普通 Drop 调用目标（RFC-009 §1.3/§3.2）。
+    /// 若类型还声明了显式用户 Drop，先执行该钩子（字段此时仍存活），再逐字段
+    /// 递归 Drop；钩子结果写入独立 Void 局部槽，保留下方字段读取的接收者值。
     fn aggregate_drop_helper(
         &mut self,
         ty: &MonoType,
+        explicit_drop: Option<String>,
         span: Span,
     ) -> Result<Option<String>, Diagnostic> {
         if let MonoType::Generic { name, args } = ty {
             if let Some(needed) = self.sum_payload_drop_variants(name, args, span)? {
-                if needed.is_empty() {
+                if needed.is_empty() || explicit_drop.is_some() {
                     return Ok(None);
                 }
                 return self.sum_drop_helper(ty, &needed, span).map(Some);
@@ -1001,6 +1004,17 @@ impl AstToIrGenerator {
             span,
         }];
         let mut locals = vec![LocalSlot::temp_in(ty.clone(), self.cur_frame)];
+        if let Some(target) = explicit_drop {
+            let result_slot = locals.len();
+            locals.push(LocalSlot::temp_in(MonoType::Void, self.cur_frame));
+            instructions.push(Instruction::Call {
+                dst: Some(Operand::Local(result_slot)),
+                func: Operand::Const(ConstValue::String(target)),
+                args: vec![Operand::Local(0)],
+                span,
+                def: None,
+            });
+        }
         for (index, field_ty) in needed {
             let slot = locals.len();
             locals.push(LocalSlot::temp_in(field_ty.clone(), self.cur_frame));
@@ -1348,8 +1362,9 @@ impl AstToIrGenerator {
         ty: MonoType,
         span: Span,
     ) -> Result<(Instruction, TypedDropKind), Diagnostic> {
-        let Some(method) = self.lifecycle_method("Drop", &ty, "drop", span)? else {
-            if let Some(helper) = self.aggregate_drop_helper(&ty, span)? {
+        if let Some(method) = self.lifecycle_method("Drop", &ty, "drop", span)? {
+            let target = method.target.expect("lifecycle_method checked target");
+            if let Some(helper) = self.aggregate_drop_helper(&ty, Some(target.clone()), span)? {
                 return Ok((
                     Instruction::Call {
                         dst: Some(source.clone()),
@@ -1358,25 +1373,37 @@ impl AstToIrGenerator {
                         span,
                         def: None,
                     },
-                    TypedDropKind::AggregateHelper,
+                    // 仍含显式用户 Drop 钩子：SSA 临时值的复合存储句柄由调用方
+                    // 紧随补通用 Drop(Value) 释放；helper 内先钩子后字段递归。
+                    TypedDropKind::ExplicitUser,
                 ));
             }
             return Ok((
-                Instruction::Drop { src: source, span },
-                TypedDropKind::Generic,
+                Instruction::Call {
+                    dst: Some(source.clone()),
+                    func: Operand::Const(ConstValue::String(target)),
+                    args: vec![source],
+                    span,
+                    def: None,
+                },
+                TypedDropKind::ExplicitUser,
             ));
-        };
+        }
+        if let Some(helper) = self.aggregate_drop_helper(&ty, None, span)? {
+            return Ok((
+                Instruction::Call {
+                    dst: Some(source.clone()),
+                    func: Operand::Const(ConstValue::String(helper)),
+                    args: vec![source],
+                    span,
+                    def: None,
+                },
+                TypedDropKind::AggregateHelper,
+            ));
+        }
         Ok((
-            Instruction::Call {
-                dst: Some(source.clone()),
-                func: Operand::Const(ConstValue::String(
-                    method.target.expect("lifecycle_method checked target"),
-                )),
-                args: vec![source],
-                span,
-                def: None,
-            },
-            TypedDropKind::ExplicitUser,
+            Instruction::Drop { src: source, span },
+            TypedDropKind::Generic,
         ))
     }
 

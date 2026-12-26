@@ -10858,6 +10858,57 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_user_drop_nested_custom_field_matches_vm() {
+        // Arrange：Outer 显式 Drop 打印 String 后，嵌套 Inner 的用户 Drop 仍须递归执行一次。
+        let source = concat!(
+            "use std.io\n",
+            "Inner: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(Inner),\n",
+            "    drop = drop_inner,\n",
+            "}\n",
+            "Outer: Type = {\n",
+            "    inner: Inner,\n",
+            "    label: String,\n",
+            "    Drop(Outer),\n",
+            "    drop = drop_outer,\n",
+            "}\n",
+            "drop_inner: (inner_self: Inner) -> Void = (inner_self) => {\n",
+            "    io.println(\"inner-drop:\")\n",
+            "    io.println(inner_self.value)\n",
+            "}\n",
+            "drop_outer: (outer_self: Outer) -> Void = (outer_self) => {\n",
+            "    io.println(\"outer-drop:\")\n",
+            "    io.println(outer_self.label)\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    o = Outer(Inner(9), \"tag\")\n",
+            "    io.println(\"main\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "user_drop_nested_custom_field",
+            "main\nouter-drop:\ntag\ninner-drop:\n9\n",
+        );
+        let traces = native_owned_rc_traces(source, "user_drop_nested_custom_field_rc");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "explicit user Drop must run before recursively dropping its owned Inner field at O0/O2: {failures:?}"
+        );
+        assert_eq!(
+            traces,
+            [(1, 1, 0), (1, 1, 0)],
+            "nested resource-field user Drop must release the owned String once per backend (alloc,free,live): {traces:?}"
+        );
+    }
+
+    #[test]
     fn test_native_std_ownership_local_shared_is_rejected_with_location() {
         // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
         let source = concat!(

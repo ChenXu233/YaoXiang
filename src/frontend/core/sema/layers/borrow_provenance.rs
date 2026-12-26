@@ -2,10 +2,11 @@
 //!
 //! 摘要解释自由函数返回参数投影或转发同模块已知自由函数借用的形态：
 //! `&param`、`&param.field...`、`callee(actual...)` 的相对来源替换。
-//! 多个显式返回与 `if` 分支只有在投影到同一参数和同一路径时才合并；不同来源、
-//! 不同路径、无法闭合的表达式以及尚未建模的控制流一律 `Unproven`，不猜来源。
+//! 多个显式返回、`if` 分支与可枚举 `match` arm 只有在投影到同一参数和同一路径时
+//! 才合并；不同来源、不同路径、无法闭合的表达式以及尚未建模的控制流一律
+//! `Unproven`，不猜来源。
 
-use crate::ast::{Block, Expr, Param, Stmt, StmtKind};
+use crate::ast::{Block, Expr, MatchArm, Param, Pattern, Stmt, StmtKind};
 use crate::util::span::Span;
 use std::collections::HashMap;
 
@@ -311,6 +312,14 @@ fn analyze_value_expr(
             summaries,
         );
     }
+    if let Expr::Match {
+        expr: scrutinee,
+        arms,
+        ..
+    } = expr
+    {
+        return analyze_match(scrutinee, arms, params, true, summaries);
+    }
     ReturnFlow::from_exit(projection_of_return_expr(expr, params, summaries))
 }
 
@@ -356,6 +365,166 @@ fn analyze_if(
     }
 }
 
+/// 仅识别由 Bool 字面量、`!`、静态短路 `and`/`or` 构成的纯静态布尔值；
+/// 其他表达式一律未知，避免把运行期条件误当常量。
+fn static_bool(expr: &Expr) -> Option<bool> {
+    match expr {
+        Expr::Lit(crate::ast::Literal::Bool(value), _) => Some(*value),
+        Expr::UnOp {
+            op: crate::ast::UnOp::Not,
+            expr: inner,
+            ..
+        } => static_bool(inner).map(|value| !value),
+        Expr::BinOp {
+            op: crate::ast::BinOp::And,
+            left,
+            right,
+            ..
+        } => match static_bool(left) {
+            Some(false) => Some(false),
+            Some(true) => static_bool(right),
+            None => None,
+        },
+        Expr::BinOp {
+            op: crate::ast::BinOp::Or,
+            left,
+            right,
+            ..
+        } => match static_bool(left) {
+            Some(true) => Some(true),
+            Some(false) => static_bool(right),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// 逻辑运算只在语义保证右侧求值时才并入 RHS 的提前退出：`false and RHS`、
+/// `true or RHS` 跳过死 RHS；非静态 LHS 仍可能落入 RHS，必须保守求值并并入。
+fn condition_logical_flow(
+    left: &Expr,
+    right: &Expr,
+    is_or: bool,
+    params: &[Param],
+    summaries: &HashMap<String, FunctionBorrowSummary>,
+) -> ReturnFlow {
+    let left_flow = condition_expr_flow(left, params, summaries);
+    let rhs_is_dead = if is_or {
+        static_bool(left) == Some(true)
+    } else {
+        static_bool(left) == Some(false)
+    };
+    if rhs_is_dead || !left_flow.may_continue {
+        return left_flow;
+    }
+    let right_flow = condition_expr_flow(right, params, summaries);
+    sequence_flows([left_flow, right_flow])
+}
+
+fn pattern_binds_value(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Identifier(_) => true,
+        Pattern::Guard { pattern: inner, .. } => pattern_binds_value(inner),
+        Pattern::Tuple(patterns) => patterns.iter().any(pattern_binds_value),
+        Pattern::Struct { fields, .. } => fields
+            .iter()
+            .any(|(_, _, field_pattern)| pattern_binds_value(field_pattern)),
+        Pattern::Union {
+            pattern: Some(inner),
+            ..
+        } => pattern_binds_value(inner),
+        Pattern::Or(alternatives) => alternatives.iter().any(pattern_binds_value),
+        Pattern::Union { pattern: None, .. }
+        | Pattern::Wildcard
+        | Pattern::Literal(_)
+        | Pattern::Range { .. } => false,
+    }
+}
+
+fn collect_pattern_guard_flows(
+    pattern: &Pattern,
+    params: &[Param],
+    summaries: &HashMap<String, FunctionBorrowSummary>,
+    out: &mut Vec<ReturnFlow>,
+) {
+    match pattern {
+        Pattern::Guard {
+            pattern: inner,
+            condition,
+        } => {
+            out.push(condition_expr_flow(condition, params, summaries));
+            collect_pattern_guard_flows(inner, params, summaries, out);
+        }
+        Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+            for item in patterns {
+                collect_pattern_guard_flows(item, params, summaries, out);
+            }
+        }
+        Pattern::Struct { fields, .. } => {
+            for (_, _, field_pattern) in fields {
+                collect_pattern_guard_flows(field_pattern, params, summaries, out);
+            }
+        }
+        Pattern::Union {
+            pattern: Some(inner),
+            ..
+        } => collect_pattern_guard_flows(inner, params, summaries, out),
+        Pattern::Wildcard
+        | Pattern::Identifier(_)
+        | Pattern::Literal(_)
+        | Pattern::Union { pattern: None, .. }
+        | Pattern::Range { .. } => {}
+    }
+}
+
+/// 将全部 arm 的结果与 scrutinee/guard 求值时的提前退出并入同一 ReturnFlow。
+/// 类型检查已保证合法 match 穷举（guard 不计入覆盖）；这里不再复制覆盖算法。
+/// 带绑定模式会遮蔽外层形参，首切片不跟踪其绑定，保守标 unknown 而非误认来源。
+fn analyze_match(
+    scrutinee: &Expr,
+    arms: &[MatchArm],
+    params: &[Param],
+    tail_value: bool,
+    summaries: &HashMap<String, FunctionBorrowSummary>,
+) -> ReturnFlow {
+    let scrutinee_flow = condition_expr_flow(scrutinee, params, summaries);
+    let mut conditions_may_continue = scrutinee_flow.may_continue;
+    let mut exits = scrutinee_flow.exits;
+    let mut unknown = scrutinee_flow.unknown;
+    let mut arms_may_continue = false;
+    if arms.is_empty() && unknown.is_none() {
+        unknown = Some((
+            "match has no arms to yield a return value".to_string(),
+            scrutinee.span(),
+        ));
+    }
+    for arm in arms {
+        if pattern_binds_value(&arm.pattern) {
+            if unknown.is_none() {
+                unknown = Some((
+                    "match arm pattern bindings are not modeled for return provenance".to_string(),
+                    arm.span,
+                ));
+            }
+            arms_may_continue = true;
+            continue;
+        }
+        let mut guard_flows = Vec::new();
+        collect_pattern_guard_flows(&arm.pattern, params, summaries, &mut guard_flows);
+        for flow in guard_flows {
+            conditions_may_continue &= flow.may_continue;
+            union_flow(&mut exits, &mut unknown, flow);
+        }
+        let arm_flow = analyze_statements(&arm.body.stmts, params, tail_value, summaries);
+        arms_may_continue |= arm_flow.may_continue;
+        union_flow(&mut exits, &mut unknown, arm_flow);
+    }
+    ReturnFlow {
+        exits,
+        may_continue: conditions_may_continue && arms_may_continue,
+        unknown,
+    }
+}
 /// 合并不相交路径（条件分支/提前退出）的出口集合；任一未知都保留。
 fn union_flow(
     exits: &mut Vec<Projection>,
@@ -382,6 +551,18 @@ fn condition_expr_flow(
             reason: "bare return in evaluated expression has no borrow origin".to_string(),
             span: expr.span(),
         }),
+        Expr::BinOp {
+            op: crate::ast::BinOp::And,
+            left,
+            right,
+            ..
+        } => condition_logical_flow(left, right, false, params, summaries),
+        Expr::BinOp {
+            op: crate::ast::BinOp::Or,
+            left,
+            right,
+            ..
+        } => condition_logical_flow(left, right, true, params, summaries),
         Expr::BinOp { left, right, .. } => {
             sequence_flows([condition_expr_flow(left, params, summaries), condition_expr_flow(right, params, summaries)])
         }
@@ -449,8 +630,10 @@ fn condition_expr_flow(
             });
             sequence_flows(flows)
         }
-        Expr::Match { .. }
-        | Expr::While { .. }
+        Expr::Match { expr, arms, .. } => {
+            analyze_match(expr, arms, params, false, summaries)
+        }
+        Expr::While { .. }
         | Expr::For { .. }
         | Expr::SpawnFor { .. }
         | Expr::ListComp { .. }

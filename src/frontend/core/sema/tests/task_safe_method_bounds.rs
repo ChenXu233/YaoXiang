@@ -343,3 +343,418 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_generic_method_explicit_int_accepts() {
+    // Arrange: explicit type application supplies Int for Holder.id's T.
+    let source = r#"
+Holder: Type = { v: Int }
+Holder.id: (T: TaskSafe) -> ((self: &Holder, x: T) -> T) = (self, x) => x
+main: () -> Void = {
+    h = Holder(1)
+    y = h.id(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "explicit generic method h.id(Int)(7) must pass TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_method_explicit_local_shared_rejects() {
+    // Arrange: explicit type application supplies unsafe SharedAlias for T.
+    let source = r#"
+use std.ownership
+Holder: Type = { v: Int }
+Holder.id: (T: TaskSafe) -> ((self: &Holder, x: T) -> T) = (self, x) => x
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    h = Holder(1)
+    shared = ownership.LocalShared.new(7)
+    y = h.id(SharedAlias)(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "explicit generic method h.id(SharedAlias)(shared) must report E4001: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_associated_explicit_int_accepts() {
+    // Arrange: explicit type application supplies Int for Temp.id's T.
+    let source = r#"
+Temp: Type = { v: Int }
+Temp.id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+main: () -> Void = {
+    y = Temp.id(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "explicit associated Temp.id(Int)(7) must pass TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_associated_explicit_local_shared_rejects() {
+    // Arrange: explicit type application supplies unsafe SharedAlias for T.
+    let source = r#"
+use std.ownership
+Temp: Type = { v: Int }
+Temp.id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    shared = ownership.LocalShared.new(7)
+    y = Temp.id(SharedAlias)(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "explicit associated Temp.id(SharedAlias)(shared) must report E4001: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_method_multi_explicit_unsafe_second_rejects() {
+    // Arrange: two generic params (A unconstrained, B TaskSafe), explicit Int/SharedAlias.
+    let source = r#"
+use std.ownership
+Multi: Type = { v: Int }
+Multi.pick: (A: Type, B: TaskSafe) -> ((self: &Multi, a: A, b: B) -> B) = (self, a, b) => b
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    m = Multi(1)
+    shared = ownership.LocalShared.new(7)
+    y = m.pick(Int, SharedAlias)(7, shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "multi-generic method explicit unsafe second arg must report E4001: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_method_multi_explicit_safe_accepts() {
+    // Arrange: two generic params with explicit Int/Int satisfy TaskSafe.
+    let source = r#"
+Multi: Type = { v: Int }
+Multi.pick: (A: Type, B: TaskSafe) -> ((self: &Multi, a: A, b: B) -> B) = (self, a, b) => b
+main: () -> Void = {
+    m = Multi(1)
+    y = m.pick(Int, Int)(7, 9)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "multi-generic method explicit Int/Int must pass TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_method_multi_explicit_partial_missing_task_safe_reports_e4023() {
+    // Arrange: only first unconstrained A is explicit; TaskSafe B stays missing.
+    let source = r#"
+Multi: Type = { v: Int }
+Multi.pick: (A: Type, B: TaskSafe) -> ((self: &Multi, a: A, b: B) -> B) = (self, a, b) => b
+main: () -> Void = {
+    m = Multi(1)
+    y = m.pick(Int)(7, 7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe")),
+        "partial explicit type args missing TaskSafe B must report E4023: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_method_multi_explicit_order_unsafe_first_rejects() {
+    // Arrange: TaskSafe is the first generic parameter; SharedAlias is bound to it.
+    let source = r#"
+use std.ownership
+Ordered: Type = { v: Int }
+Ordered.pick: (T: TaskSafe, U: Type) -> ((self: &Ordered, t: T, u: U) -> U) = (self, t, u) => u
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    o = Ordered(1)
+    shared = ownership.LocalShared.new(7)
+    y = o.pick(SharedAlias, Int)(shared, 7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "TaskSafe first generic parameter bound to SharedAlias must report E4001: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_method_multi_explicit_order_safe_first_accepts() {
+    // Arrange: TaskSafe first gets Int; unconstrained U gets unsafe SharedAlias.
+    let source = r#"
+use std.ownership
+Ordered: Type = { v: Int }
+Ordered.pick: (T: TaskSafe, U: Type) -> ((self: &Ordered, t: T, u: U) -> U) = (self, t, u) => u
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    o = Ordered(1)
+    shared = ownership.LocalShared.new(7)
+    y = o.pick(Int, SharedAlias)(7, shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "TaskSafe first Int must pass while unconstrained U may be SharedAlias: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_associated_explicit_unproven_type_param_reports_e4023() {
+    // Arrange: explicit T is the caller's unconstrained lexical type parameter U.
+    let source = r#"
+Temp: Type = { v: Int }
+Temp.id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+forward: (U: Type) -> ((x: U) -> U) = (x) => Temp.id(U)(x)
+main: () -> Void = {
+    y = forward(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe")),
+        "explicit associated Temp.id(U) with unconstrained U must report E4023: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_method_explicit_missing_unused_task_safe_param_reports_e4023() {
+    // Arrange: B: TaskSafe is declared but absent from the value signature.
+    let source = r#"
+Multi: Type = { v: Int }
+Multi.keep: (A: Type, B: TaskSafe) -> ((self: &Multi, a: A) -> A) = (self, a) => a
+main: () -> Void = {
+    m = Multi(1)
+    y = m.keep(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe")),
+        "unused TaskSafe B absent from candidate signature must report E4023: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_generic_method_explicit_int_accepts() {
+    // Arrange: imported lib.Holder.id with explicit Int type argument.
+    let source = r#"
+use lib.{Holder}
+main: () -> Void = {
+    h = Holder(1)
+    y = h.id(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_method_lib(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "imported generic method explicit Int must pass: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_generic_method_explicit_local_shared_rejects() {
+    // Arrange: imported lib.Holder.id with explicit unsafe SharedAlias.
+    let source = r#"
+use lib.{Holder}
+use std.ownership
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    h = Holder(1)
+    shared = ownership.LocalShared.new(7)
+    y = h.id(SharedAlias)(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_method_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "imported generic method explicit SharedAlias must report E4001: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_associated_explicit_int_accepts() {
+    // Arrange: imported lib.Temp.id receiverless with explicit Int type argument.
+    let source = r#"
+use lib.{Temp}
+main: () -> Void = {
+    y = Temp.id(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_method_lib(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "imported associated explicit Int must pass: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_associated_explicit_local_shared_rejects() {
+    // Arrange: imported lib.Temp.id receiverless with explicit unsafe SharedAlias.
+    let source = r#"
+use lib.{Temp}
+use std.ownership
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    shared = ownership.LocalShared.new(7)
+    y = Temp.id(SharedAlias)(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_with_method_lib(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "imported associated explicit SharedAlias must report E4001: {:?}",
+        result.diagnostics
+    );
+}

@@ -5011,3 +5011,77 @@ main = () => {
         "cross-module generic tuple wrapper returning Move LinearHandle must execute without double drop or leak: {execution:?}"
     );
 }
+
+#[test]
+fn test_yx_move_param_ticket_drop_at_callee_exit() {
+    // Arrange：Ticket 含 String 字段和用户 Drop 探针；take 按值 Move 接收形参，须在 callee 出口 Drop。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        Ticket: Type = { label: String, Drop(Ticket), drop = probe_drop[0], }
+        take: (t: Ticket) -> Void = (t) => { }
+        main: () -> Void = {
+            other = Ticket("keep")
+            take(Ticket("send"))
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "by-value Move Ticket parameter must execute with callee-exit Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "both the unmoved local Ticket and the by-value Move parameter must run user Drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "by-value Move Ticket parameter must not leak when take returns"
+    );
+}
+
+#[test]
+fn test_yx_block_body_move_param_ticket_drops_before_callee_return() {
+    // Arrange：块体 take 的按值 Move 形参 Ticket 必须在 callee 出口前执行一次用户 Drop；在 caller 离开作用域前观测 YX 计数。
+    let source = r#"
+        use std.assert
+        mut drop_count: Int = 0
+        Ticket: Type = { label: String, Drop(Ticket) }
+        Ticket.drop: (self: Ticket) -> Void = (self) => {
+            drop_count = drop_count + 1
+            return
+        }
+        drop_count_value: () -> Int = () => drop_count
+        take: (t: Ticket) -> Void = { label = t.label }
+        run_case: () -> Void = () => {
+            ticket = Ticket("send")
+            take(ticket)
+            assert.assert(drop_count_value() == 1, "block-bodied take must Drop its by-value Move Ticket before returning")
+            return
+        }
+        main = () => {
+            run_case()
+            assert.assert(drop_count_value() == 1, "caller must not Drop the by-value Move Ticket a second time")
+            return
+        }
+        main()
+    "#;
+
+    // Act
+    let module = native_module(source, &[]);
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "block-bodied take must execute its parameter Drop at callee exit: {execution:?}"
+    );
+}

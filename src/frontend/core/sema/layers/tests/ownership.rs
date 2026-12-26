@@ -2100,3 +2100,122 @@ fn test_smt_cut_guarded_write_proves_loop_exit() {
         "i == 3 蕴含 !(i < 3)，回边应被逻辑切断（RFC-009a while 用例）"
     );
 }
+
+#[test]
+fn test_by_value_move_param_release_plan_registers_ticket_drop() {
+    // Arrange：take 的形参 t 是按值 Move 的 Ticket（String 字段 + 用户 Drop）；返回 Void。
+    let source = r#"
+        Ticket: Type = { label: String, Drop(Ticket) }
+        Ticket.drop: (self: Ticket) -> Void = (self) => { return }
+        take: (t: Ticket) -> Void = { label = t.label }
+        main: () -> Void = { return }
+    "#;
+    let tokens =
+        crate::frontend::core::lexer::tokenize(source).expect("param Drop probe must tokenize");
+    let parsed = crate::frontend::core::parser::parse_with_probe(
+        &tokens,
+        &crate::frontend::core::sema::probe::SemanticProbe,
+    );
+    assert!(
+        !parsed.has_errors,
+        "param Drop probe must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker =
+        crate::frontend::core::sema::checker::TypeChecker::new("move_param_release_plan");
+    let result = checker.check_module(
+        &parsed.module,
+        &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    assert!(
+        result.diagnostics.is_empty(),
+        "by-value Move param probe must typecheck: {:?}",
+        result.diagnostics
+    );
+
+    // Act
+    let param_drops: Vec<_> = result
+        .release_plan
+        .typed_drops
+        .values()
+        .flatten()
+        .filter(|drop| drop.var == "t")
+        .collect();
+
+    // Assert
+    assert_eq!(
+        param_drops.len(),
+        1,
+        "typed_drops must register exactly one callee-exit Drop for Move parameter t: {:?}",
+        result.release_plan.typed_drops
+    );
+    assert_eq!(
+        param_drops[0].ty.type_name(),
+        "Ticket",
+        "parameter t Drop fact must carry the concrete Ticket type: {:?}",
+        param_drops[0].ty
+    );
+    assert!(
+        !param_drops[0].conditional,
+        "by-value Move parameter Drop at normal exit must be unconditional: {:?}",
+        param_drops
+    );
+    assert!(
+        result
+            .release_plan
+            .drops
+            .values()
+            .any(|vars| vars.iter().any(|var| var == "t")),
+        "typed parameter Drop must stay in the drops consumption list that lower iterates: drops={:?}, typed={:?}",
+        result.release_plan.drops,
+        result.release_plan.typed_drops
+    );
+}
+
+#[test]
+fn test_drop_hook_parameter_release_plan_not_dropped() {
+    // Arrange：drop_inner 是 Inner 的已注册 Drop 目标；它的按值 inner_self 是释放接收者，不能再计划 Drop 自身。
+    let source = r#"
+        Inner: Type = { value: Int, Drop(Inner), drop = drop_inner }
+        drop_inner: (inner_self: Inner) -> Void = (inner_self) => { return }
+        main: () -> Void = { return }
+    "#;
+    let tokens =
+        crate::frontend::core::lexer::tokenize(source).expect("Drop hook probe must tokenize");
+    let parsed = crate::frontend::core::parser::parse_with_probe(
+        &tokens,
+        &crate::frontend::core::sema::probe::SemanticProbe,
+    );
+    assert!(
+        !parsed.has_errors,
+        "Drop hook probe must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker =
+        crate::frontend::core::sema::checker::TypeChecker::new("drop_hook_release_plan");
+    let result = checker.check_module(
+        &parsed.module,
+        &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    assert!(
+        result.diagnostics.is_empty(),
+        "registered Drop hook probe must typecheck: {:?}",
+        result.diagnostics
+    );
+
+    // Act
+    let hook_param_consumed = result
+        .release_plan
+        .drops
+        .values()
+        .flatten()
+        .filter(|var| var.as_str() == "inner_self")
+        .count();
+
+    // Assert
+    assert_eq!(
+        hook_param_consumed, 0,
+        "a registered Drop hook receiver must not appear in the lower-consumed drops list: typed={:?}, drops={:?}",
+        result.release_plan.typed_drops, result.release_plan.drops
+    );
+}

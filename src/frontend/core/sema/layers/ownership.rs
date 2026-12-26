@@ -4545,9 +4545,32 @@ impl OwnershipChecker {
     /// 且输入来自 `HashSet` 迭代——组内顺序随进程哈希种子漂移。Drops 真正发射
     /// 之后，这种漂移会直接写进 IR（同一文件两次编译的 Drop 顺序不同），
     /// 快照 / 语料 C1 zero-diff 判据据不住。故此处改为确定性排序。
+    /// 当前函数是否由某个已注册的 Drop/Dup 契约直接指向（用户钩子或生成 helper）。
+    /// 钩子的按值接收者是被释放对象本身；若再为它安排 Drop，exit 会再次解析回
+    /// 同一钩子形成递归。判定只读共享 trait_table 的目标名，不看测试名或后缀。
+    fn is_lifecycle_hook_function(
+        &self,
+        name: &str,
+    ) -> bool {
+        let Some(env_ptr) = self.env else {
+            return false;
+        };
+        let env = unsafe { &*env_ptr };
+        env.trait_table
+            .all_implementations()
+            .any(|(_, implementation)| {
+                matches!(implementation.trait_name.as_str(), "Drop" | "Dup")
+                    && implementation
+                        .methods
+                        .values()
+                        .any(|method| method.target.as_deref() == Some(name))
+            })
+    }
+
     fn build_release_plan(
         &mut self,
         params: &[crate::ast::Param],
+        function_name: &str,
     ) -> ReleasePlan {
         let param_names: HashSet<&str> = params.iter().map(|p| p.name.as_str()).collect();
         let mut plan_groups: HashMap<PlanId, Vec<(usize, &str, bool)>> = HashMap::new();
@@ -4570,9 +4593,6 @@ impl OwnershipChecker {
             // 全序（反深度, 名字）：子令牌（品牌树深）先释放；同名不同节点的
             // 深度取最大值——取值本身也不许依赖 HashMap 迭代顺序
             unique.sort_by_key(|var| (std::cmp::Reverse(self.brand_depth(var)), var.clone()));
-            let mut g = unique.clone();
-            g.retain(|v| !param_names.contains(v.as_str()));
-            drops.insert(plan_id, g);
             if self.env.is_some() {
                 for (scope_depth, var, conditional) in &vars {
                     let Some(ty) = self
@@ -4599,6 +4619,23 @@ impl OwnershipChecker {
                     }
                 }
             }
+            // lower 的 emit_release_drops 只遍历 drops 列表，再按名字查 typed_drop；
+            // 仅已证明 typed Drop 的 Move 形参必须留在消费列表里（借用/只读形参
+            // 没有进入 drop_type_facts/typed_drops，仍按原过滤排除）。否则计划
+            // 本体有 typed 条目却永不可达，callee 正常 fallthrough 出口漏 User Drop。
+            let suppress_parameter_drops = self.is_lifecycle_hook_function(function_name);
+            let mut g = unique;
+            g.retain(|v| {
+                if param_names.contains(v.as_str()) {
+                    !suppress_parameter_drops
+                        && typed_drops
+                            .get(&plan_id)
+                            .is_some_and(|entries| entries.iter().any(|drop| drop.var == *v))
+                } else {
+                    true
+                }
+            });
+            drops.insert(plan_id, g);
         }
 
         ReleasePlan {
@@ -4917,7 +4954,7 @@ impl OwnershipChecker {
             ));
         }
 
-        let release_plan = self.build_release_plan(params);
+        let release_plan = self.build_release_plan(params, _name);
         let escaped = std::mem::take(&mut self.escaped_refs);
         (results, release_plan, escaped)
     }

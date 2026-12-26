@@ -850,7 +850,160 @@ impl<'a> ExpressionInferrer<'a> {
         }
     }
 
-    /// 记录选中方法候选的泛型调用点：候选 bounds 由声明期方法签名携带，
+    /// 判断表达式是否以显式类型实参书写（内建/用户类型名、类型构造器或当前词法类型参数）。
+    fn expr_is_syntactic_type(
+        &self,
+        expr: &crate::ast::Expr,
+    ) -> bool {
+        use crate::ast::Expr;
+        match expr {
+            Expr::Var(name, _) => {
+                !self.scope.var_in_local_scopes(name)
+                    && (MonoType::from_builtin_name(name).is_some()
+                        || name == "Type"
+                        || self.type_defs.contains_written(name)
+                        || self
+                            .generic_type_defs
+                            .keys()
+                            .any(|nominal| nominal.bare() == name.as_str())
+                        || self
+                            .current_task_safe_scope
+                            .iter()
+                            .any(|param| param.name == *name))
+            }
+            Expr::Call {
+                func,
+                args,
+                named_args,
+                ..
+            } if named_args.is_empty() && !args.is_empty() => {
+                let Expr::Var(callee, _) = func.as_ref() else {
+                    return false;
+                };
+                let is_ctor = MonoType::from_builtin_name(callee).is_some()
+                    || self.type_defs.contains_written(callee)
+                    || self
+                        .generic_type_defs
+                        .keys()
+                        .any(|nominal| nominal.bare() == callee.as_str());
+                is_ctor && args.iter().all(|arg| self.expr_is_syntactic_type(arg))
+            }
+            _ => false,
+        }
+    }
+
+    fn explicit_task_safe_type_args(
+        &self,
+        args: &[crate::ast::Expr],
+        arg_types: &[MonoType],
+    ) -> Option<Vec<MonoType>> {
+        if args.is_empty() || args.len() != arg_types.len() {
+            return None;
+        }
+        let mut type_args = Vec::with_capacity(args.len());
+        for (expr, inferred) in args.iter().zip(arg_types.iter()) {
+            if !Self::is_type_value(inferred) && !self.expr_is_syntactic_type(expr) {
+                return None;
+            }
+            // `MetaType` only carries the type universe; recover the actual type from
+            // the AST. Aliases already infer to their expanded concrete type, which
+            // keeps cross-module TaskSafe alias classification on the same type.
+            type_args.push(if Self::is_type_value(inferred) {
+                Self::type_arg_of_expr(expr)
+            } else {
+                inferred.clone()
+            });
+        }
+        Some(type_args)
+    }
+
+    /// 显式类型应用（`f(Int)` / `f(Int, U)`）的 TaskSafe 调用点：按声明序把
+    /// 显式类型绑定到候选类型变量；未显式提供的变量保持未解析，由既有
+    /// TaskSafe 三态校验报 E4023，不把 MetaType 当实际类型实参误判。
+    pub(super) fn record_explicit_method_task_safe_call(
+        &mut self,
+        func: &crate::ast::Expr,
+        args: &[crate::ast::Expr],
+        arg_types: &[MonoType],
+        named_args: &[(String, crate::ast::Expr)],
+        span: crate::util::span::Span,
+    ) -> bool {
+        if !named_args.is_empty() {
+            return false;
+        }
+        let Some(explicit_types) = self.explicit_task_safe_type_args(args, arg_types) else {
+            return false;
+        };
+        let key = self
+            .method_binding_call_key(func)
+            .or_else(|| self.associated_function_call_key(func));
+        let Some(key) = key else {
+            return false;
+        };
+        let Some(group) = self.method_overloads.and_then(|m| m.get(&key)) else {
+            return false;
+        };
+        let max_type_params = group
+            .type_param_bounds
+            .iter()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0);
+        if max_type_params == 0 || explicit_types.len() > max_type_params {
+            return false;
+        }
+        let mut chosen: Option<(usize, Vec<MonoType>)> = None;
+        for (index, candidate) in group.candidates.iter().enumerate() {
+            let Some(bounds) = group.type_param_bounds.get(index) else {
+                continue;
+            };
+            if bounds.is_empty() || explicit_types.len() > bounds.len() {
+                continue;
+            }
+            let MonoType::Fn { .. } = candidate else {
+                continue;
+            };
+            let mut idxs = std::collections::HashSet::new();
+            Self::collect_type_var_indices(candidate, &mut idxs);
+            let mut ordered: Vec<usize> = idxs.into_iter().collect();
+            ordered.sort_unstable();
+            if explicit_types.len() > ordered.len() {
+                continue;
+            }
+            let mut sandbox = self.solver.clone();
+            let mut fresh_vars = Vec::with_capacity(ordered.len());
+            for idx in ordered {
+                let _ = idx;
+                let fresh = sandbox.new_var();
+                fresh_vars.push(fresh);
+            }
+            let mut bind_ok = true;
+            for (fresh, explicit) in fresh_vars.iter().zip(explicit_types.iter()) {
+                if sandbox.unify(fresh, explicit).is_err() {
+                    bind_ok = false;
+                    break;
+                }
+            }
+            if !bind_ok {
+                continue;
+            }
+            let mut resolved: Vec<MonoType> = fresh_vars
+                .iter()
+                .map(|fresh| sandbox.resolve_type(fresh))
+                .collect();
+            while resolved.len() < bounds.len() {
+                resolved.push(sandbox.new_var());
+            }
+            if chosen.is_some() {
+                return false;
+            }
+            chosen = Some((index, resolved));
+        }
+        if let Some((index, type_args)) = chosen {
+            self.record_task_safe_method_call(&key, index, &type_args, span);
+        }
+        true
+    }
     /// 实参类型沿用调用点已解析的候选变量绑定，最终由 TypeChecker 的三态
     /// 校验入口统一判定 Unsafe/Unproven/Safe。
     pub(super) fn record_task_safe_method_call(

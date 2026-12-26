@@ -279,7 +279,11 @@ impl<'a> ExpressionInferrer<'a> {
             .map(|(_, arg)| self.infer_expr(arg))
             .collect::<Result<Vec<_>, _>>()?;
         let named_types: Vec<&MonoType> = named_types.iter().collect();
-        self.record_associated_task_safe_call(func, &arg_types, &named_types, named_args, span);
+        let explicit_task_safe_call =
+            self.record_explicit_method_task_safe_call(func, args, &arg_types, named_args, span);
+        if !explicit_task_safe_call {
+            self.record_associated_task_safe_call(func, &arg_types, &named_types, named_args, span);
+        }
 
         let mut explicit_type_args: Vec<MonoType> = Vec::new();
         let mut value_arg_types: Vec<MonoType> = arg_types.clone();
@@ -426,8 +430,10 @@ impl<'a> ExpressionInferrer<'a> {
             Some((ty, names, index, type_args)) => (Some(ty), Some(names), Some(index), type_args),
             None => (None, None, None, Vec::new()),
         };
-        if let (Some(key), Some(index)) = (&method_key, selected_overload_index) {
-            self.record_task_safe_method_call(key, index, &selected_method_type_args, span);
+        if !explicit_task_safe_call {
+            if let (Some(key), Some(index)) = (&method_key, selected_overload_index) {
+                self.record_task_safe_method_call(key, index, &selected_method_type_args, span);
+            }
         }
         // 选中候选的形参数（空形参名表要靠它结算元数：把空表读成「元数 0」
         // 会把合法的 t.pick(1) 误报成 expected 0 arguments）

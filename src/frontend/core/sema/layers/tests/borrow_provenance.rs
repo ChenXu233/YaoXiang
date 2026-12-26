@@ -1176,3 +1176,575 @@ main()
         "else-if 条件返回 q.x 与分支 p.x 异源必须 E4023，实际: {diagnostics:?}"
     );
 }
+
+#[test]
+fn test_returned_borrow_match_same_origin_rejects_owner_move() {
+    // Arrange: both Bool literal arms return the same parameter path p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+choose_match: (flag: Bool, p: &OwnedPoint) -> &Int = (flag, p) => match flag {
+    true -> &p.x,
+    false -> &p.x
+}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = choose_match(true, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "Bool 两 arm 同源 p.x 必须合并并拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_literal_wildcard_same_origin_invalidates() {
+    // Arrange: Int literal arm plus unguarded wildcard both return p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+choose_level: (level: Int, p: &OwnedPoint) -> &Int = (level, p) => match level {
+    0 -> &p.x,
+    _ -> &p.x
+}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = choose_level(0, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "Int 字面量/通配 arm 同源 p.x 必须拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_same_origin_keeps_path_write_check() {
+    // Arrange: the merged match result still carries the .x access path.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+match_ref: (flag: Bool, p: &Pair) -> &Int = (flag, p) => match flag {
+    true -> &p.x,
+    false -> &p.x
+}
+main: () -> Void = {
+    mut pb: Pair = Pair(3, 4)
+    r: &Int = match_ref(true, &pb)
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E4023"),
+        "match 合并结果的路径写仍须在 `{write_line}` 行报 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_same_origin_allows_owner_move_after_last_use() {
+    // Arrange: the merged result's last use precedes moving p; NLL must be unchanged.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+choose_match: (flag: Bool, p: &OwnedPoint) -> &Int = (flag, p) => match flag {
+    true -> &p.x,
+    false -> &p.x
+}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = choose_match(false, &pb)
+    value: Bool = r == 3
+    moved: OwnedPoint = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "match 合并来源 r 最后使用后应允许 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_arm_explicit_return_same_origin_invalidates() {
+    // Arrange: one arm exits the function explicitly, the other yields the same p.x as tail value.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+returning_match: (flag: Bool, p: &OwnedPoint) -> &Int = (flag, p) => match flag {
+    true -> { return &p.x },
+    false -> &p.x
+}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = returning_match(true, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "arm 内显式 return &p.x 与另一 arm 裸尾 &p.x 同源必须 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_different_arm_owners_report_unproven() {
+    // Arrange: two arms derive from different parameters and cannot select one owner.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+match_owner: (flag: Bool, a: &Pair, b: &Pair) -> &Int = (flag, a, b) => match flag {
+    true -> &a.x,
+    false -> &b.x
+}
+main: () -> Void = {
+    pa: Pair = Pair(1, 2)
+    pb: Pair = Pair(3, 4)
+    r: &Int = match_owner(true, &pa, &pb)
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "match 不同 arm 所有者必须 E4023(disagree)，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_different_arm_paths_report_unproven() {
+    // Arrange: same owner parameter but arms borrow disjoint fields x and y.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+match_path: (flag: Bool, p: &Pair) -> &Int = (flag, p) => match flag {
+    true -> &p.x,
+    false -> &p.y
+}
+main: () -> Void = {
+    mut p: Pair = Pair(1, 2)
+    r: &Int = match_path(true, &p)
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "match 不同 arm 字段路径必须 E4023(disagree)，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_partially_unknown_arm_reports_unproven() {
+    // Arrange: one arm is direct p.x, the other calls an unknown function-valued parameter.
+    let source = r#"Pair: Type = { x: Int, y: Int }
+partial_match: (flag: Bool, p: &Pair, pick: (v: &Int) -> &Int) -> &Int = (flag, p, pick) => match flag {
+    true -> &p.x,
+    false -> pick(&p.x)
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E4023" && diagnostic.span.is_some() })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "部分 arm 来源未知时不得只信已知 arm，必须 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_guard_early_return_different_source_reports_unproven() {
+    // Arrange: evaluating a guard condition may return q.x before the arms return p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+guard_choose: (n: Int, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (n, p, q) => match n {
+    0 if { return &q.x; true } -> &p.x,
+    _ -> &p.x
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E4023" && diagnostic.span.is_some() })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "guard 条件提前返回 q.x 与 arm p.x 异源必须保守 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_normal_guard_same_origin_invalidates() {
+    // Arrange: a pure Bool guard has no early exit; both potential arm results are p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+guard_same: (n: Int, p: &OwnedPoint) -> &Int = (n, p) => match n {
+    0 if n > 0 -> &p.x,
+    _ -> &p.x
+}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = guard_same(0, &pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "正常 Bool guard 无提前退出时同源 p.x 应可证明并拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_scrutinee_early_return_different_source_reports_unproven() {
+    // Arrange: evaluating match scrutinee may return q.x, while both arms return p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+scrutinee_choose: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => match { return &q.x; true } {
+    true -> &p.x,
+    false -> &p.x
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "scrutinee 提前返回 q.x 与 arm p.x 异源必须 E4023(disagree)，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_short_circuit_or_dead_local_exit_ignored() {
+    // Arrange: true or RHS is never evaluated, so its local return cannot escape.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+dead_or_local: (p: &OwnedPoint) -> &Int = (p) => {
+    if true or { local: OwnedPoint = OwnedPoint(1, [1]); return &local.x; false } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = dead_or_local(&pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics.iter().all(|diagnostic| {
+            !diagnostic.message.contains("local")
+                && !matches!(diagnostic.code.as_str(), "E1002" | "E4023")
+        }),
+        "true or 死 RHS 的局部 return 不得污染摘要；真来源 p.x 应拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_short_circuit_or_dead_argument_exit_ignored() {
+    // Arrange: true or RHS could return q.x but is dead; only both arms p.x remain.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+dead_or_other: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
+    if true or { return &q.x; false } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = dead_or_other(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "true or 死 RHS 的 q.x return 不得造成异源；真来源 pa 必须 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_short_circuit_and_dead_local_exit_ignored() {
+    // Arrange: false and RHS is never evaluated, so its local return is unreachable.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+dead_and_local: (p: &OwnedPoint) -> &Int = (p) => {
+    if false and { local: OwnedPoint = OwnedPoint(1, [1]); return &local.x; true } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = dead_and_local(&pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics.iter().all(|diagnostic| {
+            !diagnostic.message.contains("local")
+                && !matches!(diagnostic.code.as_str(), "E1002" | "E4023")
+        }),
+        "false and 死 RHS 的局部 return 不得污染摘要；真来源 p.x 应拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_short_circuit_and_dead_argument_exit_ignored() {
+    // Arrange: false and RHS would return q.x but is dead; p.x is the only live origin.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+dead_and_other: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
+    if false and { return &q.x; true } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = dead_and_other(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pa") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "false and 死 RHS 的 q.x return 不得造成异源；真来源 pa 必须 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_dynamic_lhs_rhs_exit_still_joined() {
+    // Arrange: a runtime Bool LHS may be false, so RHS return q.x is live and must join.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+live_dynamic_or: (flag: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (flag, p, q) => {
+    if flag or { return &q.x; false } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "非静态 LHS 的 RHS 提前返回仍必须并入并报异源 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_true_and_rhs_exit_still_joined() {
+    // Arrange: true and evaluates RHS, so its return q.x differs from arm p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+live_true_and: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
+    if true and { return &q.x; true } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "true and 的活 RHS 返回必须并入并报异源 E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_false_or_rhs_exit_still_joined() {
+    // Arrange: false or evaluates RHS, so its return q.x differs from arm p.x.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+live_false_or: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => {
+    if false or { return &q.x; false } {
+        return &p.x
+    } else {
+        return &p.x
+    }
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "false or 的活 RHS 返回必须并入并报异源 E4023，实际: {diagnostics:?}"
+    );
+}
