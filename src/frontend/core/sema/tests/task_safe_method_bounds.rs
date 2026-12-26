@@ -758,3 +758,200 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_method_unused_leading_generic_explicit_unsafe_second_rejects() {
+    // Arrange: A is unconstrained and absent from the signature; B: TaskSafe is used.
+    let source = r#"
+use std.ownership
+Multi: Type = { v: Int }
+Multi.keep: (A: Type, B: TaskSafe) -> ((self: &Multi, b: B) -> B) = (self, b) => b
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    m = Multi(1)
+    shared = ownership.LocalShared.new(7)
+    y = m.keep(Int, SharedAlias)(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "unused A must not shift explicit B=SharedAlias off the TaskSafe bound: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_method_unused_leading_generic_explicit_safe_accepts() {
+    // Arrange: explicit (Int, Int) supplies Int for B despite unused A.
+    let source = r#"
+Multi: Type = { v: Int }
+Multi.keep: (A: Type, B: TaskSafe) -> ((self: &Multi, b: B) -> B) = (self, b) => b
+main: () -> Void = {
+    m = Multi(1)
+    y = m.keep(Int, Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "unused A with explicit Int for B must satisfy TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_method_unused_leading_partial_missing_task_safe_reports_e4023() {
+    // Arrange: only unconstrained unused A=Int is explicit; B: TaskSafe is missing.
+    let source = r#"
+Multi: Type = { v: Int }
+Multi.keep: (A: Type, B: TaskSafe) -> ((self: &Multi, b: B) -> B) = (self, b) => b
+main: () -> Void = {
+    m = Multi(1)
+    y = m.keep(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe")),
+        "partial explicit with missing TaskSafe B must report E4023: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_method_unused_leading_partial_unconstrained_unsafe_missing_reports_e4023() {
+    // Arrange: explicit SharedAlias targets unconstrained A; TaskSafe B is missing.
+    let source = r#"
+use std.ownership
+Multi: Type = { v: Int }
+Multi.keep: (A: Type, B: TaskSafe) -> ((self: &Multi, b: B) -> B) = (self, b) => b
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    m = Multi(1)
+    shared = ownership.LocalShared.new(7)
+    y = m.keep(SharedAlias)(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe"))
+            && !result.diagnostics.iter().any(|d| d.code == "E4001"),
+        "SharedAlias on unconstrained A must not satisfy missing TaskSafe B: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_associated_unused_leading_generic_explicit_unsafe_rejects() {
+    // Arrange: receiverless association with unused A and explicit B=SharedAlias.
+    let source = r#"
+use std.ownership
+Temp: Type = { v: Int }
+Temp.keep: (A: Type, B: TaskSafe) -> ((b: B) -> B) = (b) => b
+SharedAlias: Type = ownership.LocalShared(Int)
+main: () -> Void = {
+    shared = ownership.LocalShared.new(7)
+    y = Temp.keep(Int, SharedAlias)(shared)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "associated unused A must bind explicit B=SharedAlias to TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_associated_unused_leading_generic_explicit_safe_accepts() {
+    // Arrange: receiverless association explicit (Int, Int) satisfies TaskSafe B.
+    let source = r#"
+Temp: Type = { v: Int }
+Temp.keep: (A: Type, B: TaskSafe) -> ((b: B) -> B) = (b) => b
+main: () -> Void = {
+    y = Temp.keep(Int, Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "associated explicit Int for B must pass TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_associated_unused_leading_partial_missing_reports_e4023() {
+    // Arrange: receiverless association supplies only unused A; B: TaskSafe missing.
+    let source = r#"
+Temp: Type = { v: Int }
+Temp.keep: (A: Type, B: TaskSafe) -> ((b: B) -> B) = (b) => b
+main: () -> Void = {
+    y = Temp.keep(Int)(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.message.contains("TaskSafe")),
+        "associated partial explicit missing TaskSafe B must report E4023: {:?}",
+        result.diagnostics
+    );
+}

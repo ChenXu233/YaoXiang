@@ -76,8 +76,10 @@ impl AstToIrGenerator {
     /// 注册局部变量并随绑定记下**声明类型**（#609：形参 / curry 层参数的唯一登记点）。
     ///
     /// 只收**标量**声明类型（判据见 [`is_declared_type_fact`]）：显式未知、未收敛
-    /// 推断变量与非标量声明都不写进绑定——「不知道」在 IR 里只有一种形态，绑定的
-    /// 类型事实不写半成品，也不接管 sema 的解析结果。
+    /// 推断变量与非标量声明都不写进绑定——「不知道」在 IR 里只有一种形态。
+    /// 非标量的确定形参/upvalue 声明由 `note_slot_type` / `note_upvalue_type`
+    /// 落当前帧类型表；Var 查询仅在它与 sema 解析成不同已注册名义类型时用它
+    /// 纠正跨函数同名污染，泛型/细化/借用等仍以 sema 解析结果为准。
     pub(in crate::middle) fn register_local_with_type(
         &mut self,
         name: &str,
@@ -450,7 +452,9 @@ impl AstToIrGenerator {
     /// 当前词法链上该名字绑定的**标量声明类型**（#609）。
     ///
     /// 只认随绑定登记的标量事实；作用域链遮蔽隔离，不受 sema 按名局部类型表
-    /// 的跨函数合并影响。非标量声明不在此列（仍由 sema 的解析结果决定）。
+    /// 的跨函数合并影响。当前帧非标量的确定形参/upvalue 事实由
+    /// `frame_binding_declared_type` 提供，在 `expr_value_type(Var)` 仅当其与
+    /// sema 分属不同已注册名义类型时覆盖，避免粗声明压过泛型/细化/借用解析。
     pub(in crate::middle) fn symbol_declared_type(
         &self,
         name: &str,
@@ -462,11 +466,12 @@ impl AstToIrGenerator {
             .and_then(|entry| entry.declared_type.clone())
     }
 
-    /// 当前帧里名字绑定的**声明类型**（形参槽 / upvalue；#600）。
+    /// 当前帧里名字绑定的**确定声明类型**（形参槽 / upvalue；#600）。
     ///
-    /// 按绑定位置（槽号 / upvalue 序号）回查，同名遮蔽不串型；不是形参的具名局部
-    /// 不在此列（它们的类型归 sema）。仅当 sema 未给出可写进值表的类型时回退到
-    /// 这份事实——非标量声明以 sema 的解析结果为准（#609）。
+    /// 按绑定位置（槽号 / upvalue 序号）回查，同名遮蔽不串型；只含非未知、无未收敛
+    /// 变量的具体类型。它是当前帧参数事实：sema 缺失/未收敛时回退采用；sema 已有
+    /// 解析时仅当前帧声明解析为已注册名义类型且与 sema 是不同注册名义类型才覆盖
+    /// （#609 跨函数同名污染）。不是形参/捕获的具名局部不在此列，仍以 sema 为准。
     pub(in crate::middle) fn frame_binding_declared_type(
         &self,
         name: &str,
@@ -635,13 +640,13 @@ pub(super) fn is_concrete_value_type(ty: &MonoType) -> bool {
     !is_unknown_value_type(ty) && !crate::frontend::core::types::substitute::contains_type_vars(ty)
 }
 
-/// 能写进**绑定声明类型**的确定类型判据：只收标量（`Int` / `Float` / `Bool` / `Char`）。
+/// 能写进符号绑定 `declared_type` 的确定类型判据：只收标量（`Int` / `Float` /
+/// `Bool` / `Char`）。
 ///
-/// 为什么只收标量：标量参数的类型**就是注解本身**，没有泛型实参 / 可变性 / 细化等
-/// 推断空间；而 sema 的局部类型表按名字键控、跨函数合并，同名标量参数会互相覆盖
-/// （#609 的根因）。非标量声明可能比 sema 解析后的类型更粗——`N` 这类待实例化的
-/// 类型名、`&mut T` 的自动借用、细化类型的基类——那些位仍以 sema 的解析结果为准，
-/// 本条判据不接管。
+/// 标量参数的类型就是注解本身，无泛型实参 / 可变性 / 细化等推断空间（#609）。
+/// 非标量的确定形参/upvalue 不重复塞进符号条目，而由 `note_slot_type` /
+/// `note_upvalue_type` 的当前帧具体类型表保存；Var 查询对标量直接优先，对非标量
+/// 仅在已注册名义冲突时纠偏，泛型/细化/借用的 coarser 声明不压过 sema 解析。
 fn is_declared_type_fact(ty: &MonoType) -> bool {
     !is_unknown_value_type(ty)
         && !crate::frontend::core::types::substitute::contains_type_vars(ty)

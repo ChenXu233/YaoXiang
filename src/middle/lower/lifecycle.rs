@@ -2783,60 +2783,106 @@ impl AstToIrGenerator {
     }
 }
 
-/// linked merged IR 用的显式 Drop target 解析：跨单元类型契约可从任一单元的
-/// trait_table 经共享 registry 取得；无显式 Drop target（需生成聚合 helper）时
-/// 返回 None，保守保留原 Drop 占位，不在此处复制 aggregate helper 生成器状态。
-fn linked_explicit_drop_instruction(
+/// linked merged IR 的 typed Drop 降级：复用现有 generator 的 typed_drop 生成
+/// 显式 Drop Call 或 aggregate_drop_helper，避免复写聚合释放规则。返回的
+/// nested_functions 是本次降级递归需要的 helper 集合（可能含嵌套字段 helper）。
+struct LinkedTypedDropCandidate {
+    instruction: Instruction,
+    nested_functions: Vec<FunctionIR>,
+}
+
+fn linked_typed_drop_candidate(
     replacement: &GenericConsumedDropReplacement,
     type_results: &[&crate::frontend::core::sema::TypeCheckResult],
     registry: &crate::frontend::module::registry::ModuleRegistry,
-) -> Option<Instruction> {
-    let mut target = None;
+    cross_file_types: super::CrossFileModuleTypes<'_>,
+    type_level: &crate::frontend::core::sema::probe::TypeLevelNamespace,
+) -> Option<LinkedTypedDropCandidate> {
+    let mut best: Option<(u8, LinkedTypedDropCandidate)> = None;
     for type_result in type_results {
-        let Some(implementation) =
-            find_trait_implementation(&type_result.trait_table, registry, "Drop", &replacement.ty)
-        else {
+        let mut generator = AstToIrGenerator::new_with_type_result(
+            type_result,
+            registry.clone(),
+            None,
+            type_level.clone(),
+        );
+        generator.seed_cross_file_types(cross_file_types);
+        let Ok(instruction) = generator.typed_drop(
+            replacement.src.clone(),
+            replacement.ty.clone(),
+            replacement.span,
+        ) else {
             continue;
         };
-        let Some(method) = implementation.methods.get("drop") else {
-            continue;
+        let score = match &instruction {
+            Instruction::Drop { .. } => 0,
+            Instruction::Call {
+                func: Operand::Const(ConstValue::String(target)),
+                ..
+            } if target.starts_with("__yx_aggregate_drop_") => 2,
+            Instruction::Call { .. } => 1,
+            _ => 1,
         };
-        if !matches!(method.signature, MonoType::Fn { .. }) {
+        if score == 0 {
             continue;
         }
-        if let Some(name) = method.target.as_deref().filter(|name| !name.is_empty()) {
-            target = Some(name.to_string());
-            break;
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _)| score > *best_score)
+        {
+            best = Some((
+                score,
+                LinkedTypedDropCandidate {
+                    instruction,
+                    nested_functions: generator.nested_functions.clone(),
+                },
+            ));
         }
     }
-    let target = target?;
-    Some(Instruction::Call {
-        dst: Some(replacement.src.clone()),
-        func: Operand::Const(ConstValue::String(target)),
-        args: vec![replacement.src.clone()],
-        span: replacement.span,
-        def: None,
-    })
+    best.map(|(_, candidate)| candidate)
 }
 
 /// 跨模块泛型 consume T=Move 补偿：driver Linking 合并各单元原泛型 IR 后调用。
-/// 与 per-unit 入口完全共享 generic_consumed_params_safely 与 drop 定位；只把
-/// 既有 Instruction::Drop 占位按合并IR里具体类型的显式 Drop 契约转成 typed Call。
+/// 与 per-unit 入口共享 generic_consumed_params_safely 与 drop 定位；每条替换用
+/// 临时 AstToIrGenerator 的 typed_drop 取得与单文件相同的显式 Drop Call 或
+/// aggregate_drop_helper，并把该降级需要的新 helper 去重并入合并函数表。
 /// 对已由 per-unit 补偿/返回别名补偿改写的指令不匹配，重复调用幂等。
 pub(crate) fn reconcile_linked_generic_consumed_move_drops(
-    functions: &mut [FunctionIR],
+    functions: &mut Vec<FunctionIR>,
     type_results: &[&crate::frontend::core::sema::TypeCheckResult],
     registry: &crate::frontend::module::registry::ModuleRegistry,
+    cross_file_types: super::CrossFileModuleTypes<'_>,
+    type_level: &crate::frontend::core::sema::probe::TypeLevelNamespace,
 ) {
     let replacements = generic_consumed_move_drop_replacements(functions);
+    if replacements.is_empty() {
+        return;
+    }
+    let mut known_names: HashSet<String> = functions
+        .iter()
+        .map(|function| function.name.clone())
+        .collect();
+    let mut generated_helpers: Vec<FunctionIR> = Vec::new();
     for replacement in replacements {
-        let Some(dropped) = linked_explicit_drop_instruction(&replacement, type_results, registry)
-        else {
+        let Some(candidate) = linked_typed_drop_candidate(
+            &replacement,
+            type_results,
+            registry,
+            cross_file_types,
+            type_level,
+        ) else {
             continue;
         };
+        for helper in candidate.nested_functions {
+            if known_names.insert(helper.name.clone()) {
+                generated_helpers.push(helper);
+            }
+        }
         let FunctionBody::Code { blocks, .. } = &mut functions[replacement.func_index].body else {
             continue;
         };
-        blocks[replacement.block_index].instructions[replacement.instr_index] = dropped;
+        blocks[replacement.block_index].instructions[replacement.instr_index] =
+            candidate.instruction;
     }
+    functions.extend(generated_helpers);
 }

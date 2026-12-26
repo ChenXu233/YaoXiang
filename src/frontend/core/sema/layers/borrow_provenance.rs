@@ -441,34 +441,32 @@ fn pattern_binds_value(pattern: &Pattern) -> bool {
     }
 }
 
-fn collect_pattern_guard_flows(
-    pattern: &Pattern,
-    params: &[Param],
-    summaries: &HashMap<String, FunctionBorrowSummary>,
-    out: &mut Vec<ReturnFlow>,
+fn collect_pattern_guard_conditions<'a>(
+    pattern: &'a Pattern,
+    out: &mut Vec<&'a Expr>,
 ) {
     match pattern {
         Pattern::Guard {
             pattern: inner,
             condition,
         } => {
-            out.push(condition_expr_flow(condition, params, summaries));
-            collect_pattern_guard_flows(inner, params, summaries, out);
+            out.push(condition);
+            collect_pattern_guard_conditions(inner, out);
         }
         Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
             for item in patterns {
-                collect_pattern_guard_flows(item, params, summaries, out);
+                collect_pattern_guard_conditions(item, out);
             }
         }
         Pattern::Struct { fields, .. } => {
             for (_, _, field_pattern) in fields {
-                collect_pattern_guard_flows(field_pattern, params, summaries, out);
+                collect_pattern_guard_conditions(field_pattern, out);
             }
         }
         Pattern::Union {
             pattern: Some(inner),
             ..
-        } => collect_pattern_guard_flows(inner, params, summaries, out),
+        } => collect_pattern_guard_conditions(inner, out),
         Pattern::Wildcard
         | Pattern::Identifier(_)
         | Pattern::Literal(_)
@@ -477,9 +475,19 @@ fn collect_pattern_guard_flows(
     }
 }
 
-/// 将全部 arm 的结果与 scrutinee/guard 求值时的提前退出并入同一 ReturnFlow。
-/// 类型检查已保证合法 match 穷举（guard 不计入覆盖）；这里不再复制覆盖算法。
-/// 带绑定模式会遮蔽外层形参，首切片不跟踪其绑定，保守标 unknown 而非误认来源。
+/// Guard 总是跟在完整模式后；只把最外层连续 Guard 下的 Wildcard 当作必然
+/// 匹配所有剩余值，用于静态 true / 恒提前返回时停止后续 arm，复杂模式保守不截断。
+fn pattern_is_wildcard_under_guards(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Guard { pattern: inner, .. } => pattern_is_wildcard_under_guards(inner),
+        Pattern::Wildcard => true,
+        _ => false,
+    }
+}
+
+/// 按 arm 顺序合并返回值；guard 静态 false 是死臂（不分析它的条件/body），
+/// guard 求值必然提前退出时 body 不可达；必然匹配的 wildcard 在无失败 guard
+/// 或恒退出 guard 后截断后续臂。动态 guard 仍保守并入 body 与后续臂。
 fn analyze_match(
     scrutinee: &Expr,
     arms: &[MatchArm],
@@ -509,15 +517,47 @@ fn analyze_match(
             arms_may_continue = true;
             continue;
         }
-        let mut guard_flows = Vec::new();
-        collect_pattern_guard_flows(&arm.pattern, params, summaries, &mut guard_flows);
-        for flow in guard_flows {
-            conditions_may_continue &= flow.may_continue;
-            union_flow(&mut exits, &mut unknown, flow);
+        let mut guard_conditions = Vec::new();
+        collect_pattern_guard_conditions(&arm.pattern, &mut guard_conditions);
+        let mut dead_guard = false;
+        let mut guard_always_exits = false;
+        let mut all_guards_static_true = true;
+        for condition in guard_conditions {
+            match static_bool(condition) {
+                Some(false) => {
+                    dead_guard = true;
+                }
+                Some(true) => {}
+                None => {
+                    all_guards_static_true = false;
+                    let flow = condition_expr_flow(condition, params, summaries);
+                    if !flow.may_continue {
+                        guard_always_exits = true;
+                    }
+                    conditions_may_continue &= flow.may_continue;
+                    union_flow(&mut exits, &mut unknown, flow);
+                }
+            }
+        }
+        if dead_guard {
+            // 该 arm 的守卫永不成立；它的 body 与条件流都不构成返回来源。
+            continue;
+        }
+        let covers_all_remaining = pattern_is_wildcard_under_guards(&arm.pattern);
+        if guard_always_exits {
+            // 进入该 arm 的 guard 时必然已从外层函数返回；body 不可达。
+            if covers_all_remaining {
+                break;
+            }
+            continue;
         }
         let arm_flow = analyze_statements(&arm.body.stmts, params, tail_value, summaries);
         arms_may_continue |= arm_flow.may_continue;
         union_flow(&mut exits, &mut unknown, arm_flow);
+        if covers_all_remaining && all_guards_static_true {
+            // 无守卫或守卫恒真的 wildcard 捕获所有剩余值，顺序靠后的 arm 均不可达。
+            break;
+        }
     }
     ReturnFlow {
         exits,

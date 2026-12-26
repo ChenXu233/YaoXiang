@@ -39,6 +39,8 @@ pub(crate) use constructor::constructor_ir;
 pub(crate) use lifecycle::{
     reconcile_generic_return_aliases, reconcile_linked_generic_consumed_move_drops,
 };
+/// 跨文件类型布局种子：(单元键, 已解析 AST 模块) 借用切片，供 linked lowering 复用既有注入入口。
+pub(crate) type CrossFileModuleTypes<'a> = &'a [(&'a str, &'a crate::ast::Module)];
 
 #[cfg(test)]
 mod tests;
@@ -93,14 +95,16 @@ pub(super) enum BindingLocation {
 #[derive(Debug, Clone)]
 pub(super) struct SymbolEntry {
     location: BindingLocation,
-    /// 该绑定的**声明类型**（#609）：只有形参 / curry 层参数在登记时带类型，
+    /// 该绑定的**标量声明类型**（#609）：只有形参 / curry 层参数在登记时带类型，
     /// 其余绑定（赋值得来的具名局部）为 `None`——它们的类型事实归 sema。
     ///
     /// 为什么随绑定走：形参的类型只有两个来源（声明注解、sema 的表达式结果类型
     /// 表）。sema 的 `local_var_types` 按**名字**键控且跨函数合并，同名参数会
     /// 串型——实测同一模块里 `fdiv: (x: Float)` 与 `(x: Int) => x + 1` 并存时，
     /// `x` 在两边都会拿到对方的类型（值表与指令结果不符，AOT 按 ValueId 拒绝）。
-    /// 声明类型是**当前帧**的事实，随作用域链遮蔽，不会串到别的函数。
+    /// 标量事实随绑定走，Var 查询优先采用；非标量确定声明存形参槽/upvalue
+    /// 类型表，仅当它与 sema 解析成两个不同的已注册名义类型时，才用它纠正
+    /// 跨函数同名污染；泛型、细化、借用等更细形态仍保留 sema 的解析结果。
     declared_type: Option<MonoType>,
 }
 

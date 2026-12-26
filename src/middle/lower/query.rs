@@ -474,30 +474,84 @@ impl AstToIrGenerator {
     /// **只取已有可信来源，不新造推断**：变量取类型检查结果 / 绑定表的真实类型；
     /// 构造器调用取类型名；普通函数调用取绑定函数类型的返回类型；其余返回
     /// `None`（调用方落显式未知 `TypeRef("?")`，不静默猜类型）。
+    /// 当前帧声明与 sema 按名合并类型是否分别为两个不同的普通已注册名义类型
+    /// （结构体或和类型，非泛型应用）。仅此形态能确定是跨函数同名形参串型：
+    /// 泛型参数/泛型应用、细化基础、借用 Ref、含类型变量的复合或未注册写名
+    /// 都不算，继续以 sema 的解析结果为准。
+    fn frame_nominal_conflicts_with_sema(
+        &self,
+        frame_ty: &MonoType,
+        sema_ty: &MonoType,
+    ) -> bool {
+        let Some(frame_nominal) = self.registered_nominal_of_type(frame_ty) else {
+            return false;
+        };
+        let Some(sema_nominal) = self.registered_nominal_of_type(sema_ty) else {
+            return false;
+        };
+        frame_nominal != sema_nominal
+    }
+
+    fn registered_nominal_of_type(
+        &self,
+        ty: &MonoType,
+    ) -> Option<Nominal> {
+        if matches!(ty, MonoType::Ref { .. } | MonoType::TypeVar(_)) {
+            return None;
+        }
+        if crate::frontend::core::types::substitute::contains_type_vars(ty) {
+            return None;
+        }
+        let nominal = match ty {
+            MonoType::TypeRef(name) if self.is_registered_nominal(name) => name.clone(),
+            MonoType::TypeRef(name) => self.nominal_for_written(name.bare())?,
+            MonoType::Struct(st) => st.identity.clone(),
+            MonoType::Enum(e) => e.name.clone(),
+            // 泛型应用/Other 复合的名义归属依赖语义推断，不在此覆盖 sema。
+            _ => return None,
+        };
+        self.is_registered_nominal(&nominal).then_some(nominal)
+    }
+
+    fn is_registered_nominal(
+        &self,
+        nominal: &Nominal,
+    ) -> bool {
+        self.struct_definitions.contains_key(nominal)
+            || self.sum_variants_by_identity.contains_key(nominal)
+    }
+
     pub(in crate::middle) fn expr_value_type(
         &self,
         expr: &ast::Expr,
     ) -> Option<MonoType> {
         match expr {
             ast::Expr::Var(name, _) => {
-                // 形参绑定的**标量声明类型**优先（#609）：sema 的 `local_var_types` 按
-                // 名字键控、跨函数合并，同名标量参数会串型；声明类型随绑定走，是
-                // 当前帧的同一份事实。绑定未登记标量事实时回落到 sema。
+                // #609：当前词法绑定的标量声明类型优先于 sema 按名合并表（同名标量
+                // 形参跨函数会串型）。非标量不能一律用声明覆盖：泛型参数/细化基类/
+                // 借用类型可能比 sema 解析结果更粗；只当前帧声明与 sema 分别落在
+                // 两个不同的已注册名义类型时，才以当前帧声明纠正跨函数同名污染。
                 if let Some(ty) = self.symbol_declared_type(name) {
                     return Some(ty);
                 }
+                let frame_declared = self.frame_binding_declared_type(name);
                 if let Some(mono_type) = self
                     .type_result
                     .as_ref()
                     .and_then(|tr| tr.local_var_types.get(name))
                 {
                     if !crate::frontend::core::types::substitute::contains_type_vars(mono_type) {
+                        if let Some(frame_ty) = frame_declared.as_ref() {
+                            if self.frame_nominal_conflicts_with_sema(frame_ty, mono_type) {
+                                return Some(frame_ty.clone());
+                            }
+                        }
                         return Some(mono_type.clone());
                     }
                 }
-                // #600：形参槽 / upvalue 的声明事实——sema 未给出可写进值表的类型
-                // 时回退（例如闭包形参在 sema 仍停在类型变量上）。
-                if let Some(ty) = self.frame_binding_declared_type(name) {
+                // #600：形参槽 / upvalue 的确定声明事实——sema 未给出可写值表的
+                // 类型（缺失或仍含未收敛变量）时回退。frame_declared 已在上方取得。
+                if let Some(ty) = frame_declared {
                     return Some(ty);
                 }
                 // #599：局部 lambda 绑定物化后的函数值类型（sema 未收敛时取用；

@@ -963,36 +963,17 @@ impl<'a> ExpressionInferrer<'a> {
             let MonoType::Fn { .. } = candidate else {
                 continue;
             };
-            let mut idxs = std::collections::HashSet::new();
-            Self::collect_type_var_indices(candidate, &mut idxs);
-            let mut ordered: Vec<usize> = idxs.into_iter().collect();
-            ordered.sort_unstable();
-            if explicit_types.len() > ordered.len() {
-                continue;
-            }
             let mut sandbox = self.solver.clone();
-            let mut fresh_vars = Vec::with_capacity(ordered.len());
-            for idx in ordered {
-                let _ = idx;
-                let fresh = sandbox.new_var();
-                fresh_vars.push(fresh);
-            }
-            let mut bind_ok = true;
-            for (fresh, explicit) in fresh_vars.iter().zip(explicit_types.iter()) {
-                if sandbox.unify(fresh, explicit).is_err() {
-                    bind_ok = false;
-                    break;
-                }
-            }
-            if !bind_ok {
-                continue;
-            }
-            let mut resolved: Vec<MonoType> = fresh_vars
-                .iter()
-                .map(|fresh| sandbox.resolve_type(fresh))
-                .collect();
-            while resolved.len() < bounds.len() {
-                resolved.push(sandbox.new_var());
+            // `bounds` is indexed by generic declaration order, including parameters
+            // absent from the value signature. Explicit type arguments map to those
+            // slots directly; a missing slot stays an unresolved fresh variable so
+            // its TaskSafe bound is rejected as E4023 instead of shifting onto another.
+            let mut resolved: Vec<MonoType> = Vec::with_capacity(bounds.len());
+            for position in 0..bounds.len() {
+                resolved.push(match explicit_types.get(position) {
+                    Some(explicit) => explicit.clone(),
+                    None => sandbox.new_var(),
+                });
             }
             if chosen.is_some() {
                 return false;
@@ -1001,8 +982,10 @@ impl<'a> ExpressionInferrer<'a> {
         }
         if let Some((index, type_args)) = chosen {
             self.record_task_safe_method_call(&key, index, &type_args, span);
+            true
+        } else {
+            false
         }
-        true
     }
     /// 实参类型沿用调用点已解析的候选变量绑定，最终由 TypeChecker 的三态
     /// 校验入口统一判定 Unsafe/Unproven/Safe。

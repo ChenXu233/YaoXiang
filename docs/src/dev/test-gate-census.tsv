@@ -275,6 +275,10 @@ test_yx_crossmodule_generic_tuple_wrap_local_shared_releases_once	src/backends/i
 test_yx_crossmodule_generic_tuple_wrap_t_move_linear_handle_drops_once	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_move_param_ticket_drop_at_callee_exit	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_block_body_move_param_ticket_drops_before_callee_return	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_crossmodule_generic_consume_aggregate_field_linear_handle_drops_once	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_crossmodule_generic_discard_aggregate_field_linear_handle_drops_once	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_crossmodule_generic_consume_nested_aggregate_linear_handle_drops_once	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_crossmodule_generic_consume_explicit_drop_aggregate_drops_field_once	src/backends/interpreter/tests/lifecycle.rs	assertx1 is_okx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_dispatch_roundtrip	src/backends/interpreter/tests/variant_guard.rs	expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_tag_guard_rejects_unwrapped_value	src/backends/interpreter/tests/variant_guard.rs	assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_weak_from_arc	src/backends/interpreter/tests/weak.rs	match_panicx1	待判	两门皆不过；断言为 match + panic! 形态，机器不判其覆盖力	待判
@@ -1070,6 +1074,10 @@ test_returned_borrow_short_circuit_and_dead_argument_exit_ignored	src/frontend/c
 test_returned_borrow_dynamic_lhs_rhs_exit_still_joined	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_true_and_rhs_exit_still_joined	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_false_or_rhs_exit_still_joined	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_match_dead_false_guard_local_body_ignored	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_match_dead_false_guard_other_origin_ignored	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_match_always_returning_guard_skips_body_and_later_arms	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+test_returned_borrow_match_dynamic_guard_other_body_still_joined	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_defeq_syntactic_identity_is_proved	src/frontend/core/sema/layers/tests/equivalence.rs	matchesx1 assertx2 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_defeq_generic_with_same_literal_argument_is_proved	src/frontend/core/sema/layers/tests/equivalence.rs	assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_defeq_generic_with_different_literal_argument_is_disproved	src/frontend/core/sema/layers/tests/equivalence.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1877,6 +1885,13 @@ test_task_safe_cross_module_generic_method_explicit_int_accepts	src/frontend/cor
 test_task_safe_cross_module_generic_method_explicit_local_shared_rejects	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_cross_module_associated_explicit_int_accepts	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_cross_module_associated_explicit_local_shared_rejects	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_method_unused_leading_generic_explicit_unsafe_second_rejects	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_method_unused_leading_generic_explicit_safe_accepts	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_method_unused_leading_partial_missing_task_safe_reports_e4023	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_method_unused_leading_partial_unconstrained_unsafe_missing_reports_e4023	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_associated_unused_leading_generic_explicit_unsafe_rejects	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_associated_unused_leading_generic_explicit_safe_accepts	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_associated_unused_leading_partial_missing_reports_e4023	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_check_result_default	src/frontend/core/sema/tests/types.rs	assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_check_result_with_bindings	src/frontend/core/sema/tests/types.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_import_info_creation	src/frontend/core/sema/tests/types.rs	assert_eqx2 assertx2 is_somex1 is_nonex1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -3897,6 +3912,7 @@ test_native_user_drop_loop_iterations_match_vm	tests/integration/native_aot.rs	a
 test_native_user_drop_while_value_guard_matches_vm	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_user_drop_discarded_owned_string_temp_releases_once	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_user_drop_nested_custom_field_matches_vm	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_user_drop_nested_custom_field_same_named_receivers_matches_vm	tests/integration/native_aot.rs	assert_eqx1 assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_ownership_local_shared_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_ownership_atomic_shared_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_spawn_is_rejected_with_location	tests/integration/native_aot.rs	assertx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

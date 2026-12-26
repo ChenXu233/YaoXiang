@@ -1695,16 +1695,26 @@ impl Driver {
         // 跨模块泛型 consume T=Move 补偿：与 per-unit 同一安全消费数据流，
         // 合并后按跨单元 trait 表把值释放 Drop 占位降成 typed Drop。
         {
+            let type_level = state.type_level_namespace();
             let type_results: Vec<&crate::frontend::core::sema::TypeCheckResult> = state
                 .units
                 .iter()
                 .filter_map(|unit| unit.type_result.as_ref())
+                .collect();
+            let cross_file_types: Vec<(&str, &Module)> = state
+                .program
+                .units
+                .iter()
+                .zip(state.asts.iter())
+                .filter_map(|(unit, ast)| ast.as_ref().map(|ast| (unit.key.as_str(), ast)))
                 .collect();
             if let Some(registry) = state.registry.as_ref() {
                 crate::middle::lower::reconcile_linked_generic_consumed_move_drops(
                     &mut merged.functions,
                     &type_results,
                     registry,
+                    &cross_file_types,
+                    &type_level,
                 );
             }
         }

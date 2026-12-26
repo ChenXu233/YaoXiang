@@ -5085,3 +5085,179 @@ fn test_yx_block_body_move_param_ticket_drops_before_callee_return() {
         "block-bodied take must execute its parameter Drop at callee exit: {execution:?}"
     );
 }
+
+#[test]
+fn test_yx_crossmodule_generic_consume_aggregate_field_linear_handle_drops_once() {
+    // Arrange：lib 本地 Payload 含 String + LinearHandle 字段（无显式 Drop，需聚合 helper）；入口用泛型 consume 消费。
+    let lib = r#"
+mut drop_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+Payload: Type = { label: String, handle: LinearHandle }
+consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+drop_count_value: () -> Int = () => drop_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, Payload, consume, drop_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    payload = Payload("tag", resource)
+    consume(payload)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(drop_count_value() == 1, "cross-module aggregate consume must drop its LinearHandle field exactly once")
+}
+"#;
+
+    // Act
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module aggregate consume must not leak or double drop: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_crossmodule_generic_discard_aggregate_field_linear_handle_drops_once() {
+    // Arrange：lib 本地 Payload 含 String + LinearHandle；入口用泛型 discard(返回 Int) 消费聚合值。
+    let lib = r#"
+mut drop_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+Payload: Type = { label: String, handle: LinearHandle }
+discard: (T: Type) -> (x: T) -> Int = (x) => { return 1 }
+drop_count_value: () -> Int = () => drop_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, Payload, discard, drop_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    payload = Payload("tag", resource)
+    result = discard(payload)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(drop_count_value() == 1, "cross-module aggregate discard must drop its LinearHandle field exactly once")
+}
+"#;
+
+    // Act
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module aggregate discard must not leak or double drop: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_crossmodule_generic_consume_nested_aggregate_linear_handle_drops_once() {
+    // Arrange：Outer 嵌套 Payload，Payload 再含 LinearHandle；linked 泛型 consume 需递归聚合 Drop。
+    let lib = r#"
+mut drop_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+Payload: Type = { label: String, handle: LinearHandle }
+Outer: Type = { payload: Payload, count: Int }
+consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+drop_count_value: () -> Int = () => drop_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, Payload, Outer, consume, drop_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    outer = Outer(Payload("tag", resource), 1)
+    consume(outer)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(drop_count_value() == 1, "cross-module nested aggregate consume must drop its LinearHandle once")
+}
+"#;
+
+    // Act
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module nested aggregate consume must not leak or double drop: {execution:?}"
+    );
+}
+
+#[test]
+fn test_yx_crossmodule_generic_consume_explicit_drop_aggregate_drops_field_once() {
+    // Arrange：Explicit 同时有用户 Drop 钩子与 LinearHandle 字段；linked consume 需生成带显式钩子的聚合 helper，先钩子后字段。
+    let lib = r#"
+mut drop_count: Int = 0
+mut hook_count: Int = 0
+LinearHandle: Type = { value: Int, Drop(LinearHandle) }
+LinearHandle.drop: (self: LinearHandle) -> Void = (self) => {
+    drop_count = drop_count + 1
+    return
+}
+Explicit: Type = { label: String, handle: LinearHandle, Drop(Explicit) }
+Explicit.drop: (self: Explicit) -> Void = (self) => {
+    hook_count = hook_count + 1
+    return
+}
+consume: (T: Type) -> (x: T) -> Void = (x) => { return }
+drop_count_value: () -> Int = () => drop_count
+hook_count_value: () -> Int = () => hook_count
+"#;
+    let main = r#"
+use std.assert
+use lib
+use lib.{LinearHandle, Explicit, consume, drop_count_value, hook_count_value}
+
+run_case: () -> Void = () => {
+    resource = LinearHandle(1)
+    wrapper = Explicit("tag", resource)
+    consume(wrapper)
+    return
+}
+main = () => {
+    run_case()
+    assert.assert(hook_count_value() == 1, "explicit Drop aggregate must run its user hook exactly once")
+    assert.assert(drop_count_value() == 1, "explicit Drop aggregate must also drop its LinearHandle field exactly once")
+}
+"#;
+
+    // Act
+    let module = native_multifile_bytecode(&[("lib.yx", lib), ("main.yx", main)], "main.yx");
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "cross-module explicit-Drop aggregate consume must not leak or double drop: {execution:?}"
+    );
+}

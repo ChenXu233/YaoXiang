@@ -10859,7 +10859,7 @@ mod enabled {
 
     #[test]
     fn test_native_user_drop_nested_custom_field_matches_vm() {
-        // Arrange：Outer 显式 Drop 打印 String 后，嵌套 Inner 的用户 Drop 仍须递归执行一次。
+        // Arrange：不同形参名（原回归夹具）下 Outer 与 Inner 用户 Drop 都须各执行一次。
         let source = concat!(
             "use std.io\n",
             "Inner: Type = {\n",
@@ -10880,6 +10880,57 @@ mod enabled {
             "drop_outer: (outer_self: Outer) -> Void = (outer_self) => {\n",
             "    io.println(\"outer-drop:\")\n",
             "    io.println(outer_self.label)\n",
+            "}\n",
+            "main: () -> Void = {\n",
+            "    o = Outer(Inner(9), \"tag\")\n",
+            "    io.println(\"main\")\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "user_drop_nested_custom_field",
+            "main\nouter-drop:\ntag\ninner-drop:\n9\n",
+        );
+        let traces = native_owned_rc_traces(source, "user_drop_nested_custom_field_rc");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "distinct receiver names keep explicit then recursive field Drop at O0/O2: {failures:?}"
+        );
+        assert_eq!(
+            traces,
+            [(1, 1, 0), (1, 1, 0)],
+            "distinct receiver names release owned String once per backend: {traces:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_user_drop_nested_custom_field_same_named_receivers_matches_vm() {
+        // Arrange：Outer 显式 Drop 打印 String 后，嵌套 Inner 的用户 Drop 仍须递归执行一次。
+        let source = concat!(
+            "use std.io\n",
+            "Inner: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(Inner),\n",
+            "    drop = drop_inner,\n",
+            "}\n",
+            "Outer: Type = {\n",
+            "    inner: Inner,\n",
+            "    label: String,\n",
+            "    Drop(Outer),\n",
+            "    drop = drop_outer,\n",
+            "}\n",
+            "drop_inner: (self: Inner) -> Void = (self) => {\n",
+            "    io.println(\"inner-drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "drop_outer: (self: Outer) -> Void = (self) => {\n",
+            "    io.println(\"outer-drop:\")\n",
+            "    io.println(self.label)\n",
             "}\n",
             "main: () -> Void = {\n",
             "    o = Outer(Inner(9), \"tag\")\n",

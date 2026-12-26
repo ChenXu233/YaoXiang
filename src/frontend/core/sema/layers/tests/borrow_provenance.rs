@@ -1748,3 +1748,128 @@ main()
         "false or 的活 RHS 返回必须并入并报异源 E4023，实际: {diagnostics:?}"
     );
 }
+
+#[test]
+fn test_returned_borrow_match_dead_false_guard_local_body_ignored() {
+    // Arrange: `_ if false` can never select its arm, so its local return escape is dead.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+dead_guard_local: (p: &OwnedPoint) -> &Int = (p) => match true {
+    _ if false -> { local: OwnedPoint = OwnedPoint(1, [1]); return &local.x },
+    _ -> { return &p.x }
+}
+main: () -> Void = {
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = dead_guard_local(&pb)
+    moved: OwnedPoint = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics.iter().all(|diagnostic| {
+            !diagnostic.message.contains("local")
+                && !matches!(diagnostic.code.as_str(), "E1002" | "E4023")
+        }),
+        "static false guard 的死 arm body 不得污染摘要；真来源 p.x 应拒绝 Move pb，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_dead_false_guard_other_origin_ignored() {
+    // Arrange: the dead guarded arm would return q.x, but only the unguarded p.x arm is live.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+dead_guard_other: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => match true {
+    _ if false -> { return &q.x },
+    _ -> { return &p.x }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = dead_guard_other(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "static false guard 的死 q.x 出口不得导致异源；真来源 pa 应拒绝 Move，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_always_returning_guard_skips_body_and_later_arms() {
+    // Arrange: wildcard guard always returns p.x; its own body q.x and later q.x arms are unreachable.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+guard_total_return: (p: &OwnedPoint, q: &OwnedPoint) -> &Int = (p, q) => match true {
+    _ if { return &p.x; true } -> { return &q.x },
+    _ -> { return &q.x }
+}
+main: () -> Void = {
+    pa: OwnedPoint = OwnedPoint(1, [1])
+    pb: OwnedPoint = OwnedPoint(3, [2])
+    r: &Int = guard_total_return(&pa, &pb)
+    moved: OwnedPoint = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "守护条件恒提前返回 p.x 时，arm body 与后续 arm 的 q.x 均不可达；应只拒 Move pa，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_match_dynamic_guard_other_body_still_joined() {
+    // Arrange: a runtime Bool guard may fail or pass, so q.x body and guarded fallthrough p.x are both live.
+    let source = r#"OwnedPoint: Type = { x: Int, keep: Vec(Int) }
+dynamic_guard_other: (flag: Bool, p: &OwnedPoint, q: &OwnedPoint) -> &Int = (flag, p, q) => match true {
+    _ if flag -> { return &q.x },
+    _ -> { return &p.x }
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023" && diagnostic.message.contains("disagree")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "动态 Bool guard 的 body q.x 与 fallthrough p.x 都须并入并报异源 E4023，实际: {diagnostics:?}"
+    );
+}
