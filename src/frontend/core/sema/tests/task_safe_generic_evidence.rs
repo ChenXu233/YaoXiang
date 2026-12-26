@@ -1625,3 +1625,196 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_transitive_alias_wrapper_mutable_getter_rejects_local_shared() {
+    // Arrange: f reads alias, alias reads mutable getter; later getter becomes TaskSafe id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+mut getter = () => any_id
+alias = getter
+f = () => alias()
+main: () -> Void = {
+    getter = () => id
+    y = f()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "alias wrapper over mutated mutable getter must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_transitive_two_wrapper_mutable_getter_rejects_local_shared() {
+    // Arrange: f reads wrapper g, g reads mutable getter; later getter becomes TaskSafe id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+mut getter = () => any_id
+g = () => getter()
+f = () => g()
+main: () -> Void = {
+    getter = () => id
+    y = f()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "two-level wrapper over mutated mutable getter must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_transitive_three_wrapper_mutable_getter_rejects_local_shared() {
+    // Arrange: three nested wrappers transitively depend on mutable getter changed to TaskSafe id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+mut getter = () => any_id
+f = () => getter()
+g = () => f()
+h = () => g()
+main: () -> Void = {
+    getter = () => id
+    y = h()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "three-level wrapper over mutated getter must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_transitive_alias_chain_mutable_getter_rejects_local_shared() {
+    // Arrange: f reads second alias; alias graph reaches mutable getter changed to id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+mut getter = () => any_id
+alias = getter
+alias2 = alias
+f = () => alias2()
+main: () -> Void = {
+    getter = () => id
+    y = f()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "transitive alias chain over mutated getter must reject LocalShared: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_transitive_alias_all_unbound_without_mutation_passes() {
+    // Arrange: alias and wrapper read mutable getter that never receives bounded TaskSafe target.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+mut getter = () => any_id
+alias = getter
+f = () => alias()
+main: () -> Void = {
+    y = f()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "unmutated transitive wrapper over unbound getter must not report TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_transitive_two_wrapper_id_then_unbound_stays_conservative() {
+    // Arrange: wrappers observe bounded id initially; getter later reassigned unbound.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+mut getter = () => id
+f = () => getter()
+g = () => f()
+main: () -> Void = {
+    getter = () => any_id
+    y = g()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023") && d.message.contains("TaskSafe")),
+        "two-level wrapper that may have seen bounded id must stay conservative: {:?}",
+        result.diagnostics
+    );
+}

@@ -916,8 +916,84 @@ fn c_abi_type_from_mono(
     }
 }
 
-/// 泛型类型实例（S4.6）：structs 表里的零长模板哨兵表示该名字是泛型类型声明；
-/// 调用点构造器与值类型都按实参类型合成同样的堆产品布局（每个实参一个标量字段）。
+/// 泛型模板字段里“第 index 个类型参数”的标记槽：用驻留 Struct id 携带，
+/// 仅在模板哨兵内出现，实例化时按调用实参替换，不会进入运行期布局。
+fn generic_parameter_marker(index: usize) -> ContainerScalar {
+    let marker = StructLayout {
+        shape: TupleShape {
+            fields: [ContainerScalar::Int; 8],
+            len: 200u8.saturating_add(index as u8),
+        },
+        flat: true,
+    };
+    ContainerScalar::Struct(intern_struct_field_layout(marker))
+}
+
+fn generic_parameter_marker_index(slot: ContainerScalar) -> Option<usize> {
+    let ContainerScalar::Struct(id) = slot else {
+        return None;
+    };
+    let layout = struct_field_layout(id);
+    let len = layout.shape.len();
+    (len >= 200).then_some(len - 200)
+}
+
+/// 泛型类型声明的模板字段形状：具体标量/String 字段保留，字段类型为本类型参数
+/// 的占位编码为参数序号；其余未支持的字段退回旧零长哨兵。
+fn generic_struct_template_shape(
+    body: &crate::middle::ir::ir::TypeDeclBody,
+    generic_params: &[String],
+) -> Option<StructShape> {
+    let mut fields = [ContainerScalar::Int; 8];
+    let mut len = 0usize;
+    for field in &body.fields {
+        if field.is_method || matches!(field.quantity, Some(crate::ast::Quantity::Zero)) {
+            continue;
+        }
+        if len >= fields.len() {
+            return None;
+        }
+        let slot = match &field.ty {
+            MonoType::TypeRef(name) => {
+                if let Some(index) = generic_params.iter().position(|param| param == name.bare()) {
+                    generic_parameter_marker(index)
+                } else {
+                    ContainerScalar::from_mono(&field.ty).ok()?
+                }
+            }
+            other => ContainerScalar::from_mono(other).ok()?,
+        };
+        fields[len] = slot;
+        len += 1;
+    }
+    (len > 0).then_some(TupleShape {
+        fields,
+        len: len as u8,
+    })
+}
+
+fn generic_struct_argument_scalar(
+    arg: &MonoType,
+    structs: &HashMap<String, StructLayout>,
+) -> Result<ContainerScalar> {
+    match ContainerScalar::from_mono(arg) {
+        Ok(field) => Ok(field),
+        Err(error) => {
+            if let Some(name) = struct_type_name_of_mono(arg) {
+                let layout = structs
+                    .get(name)
+                    .or_else(|| name.rsplit('.').next().and_then(|short| structs.get(short)));
+                if let Some(layout) = layout {
+                    return Ok(ContainerScalar::Struct(intern_struct_field_layout(*layout)));
+                }
+            }
+            Err(anyhow!("{error}"))
+        }
+    }
+}
+
+/// 泛型类型实例（S4.6）：模板字段形状来自 TypeDeclBody，按实参替换类型参数槽；
+/// 旧零长哨兵（无模板字段）仍按每个实参一个标量字段合成。
 fn generic_struct_instance_scalar(
     ty: &MonoType,
     structs: &HashMap<String, StructLayout>,
@@ -926,36 +1002,51 @@ fn generic_struct_instance_scalar(
         return None;
     };
     let bare = name.bare();
-    let known = structs.contains_key(bare)
-        || bare
-            .rsplit('.')
-            .next()
-            .is_some_and(|short| structs.contains_key(short));
-    if !known {
-        return None;
-    }
+    let template = structs
+        .get(bare)
+        .or_else(|| bare.rsplit('.').next().and_then(|short| structs.get(short)));
+    let template = *template?;
     if args.is_empty() || args.len() > 8 {
         return Some(Err(anyhow!(
             "generic Struct instance must have 1 to 8 scalar type arguments; got {ty:?}"
         )));
     }
+    if template.shape.len() > 0 {
+        let template_len = template.shape.len();
+        if template_len > 8 {
+            return Some(Err(anyhow!(
+                "generic Struct template has too many fields: {ty:?}"
+            )));
+        }
+        let mut fields = [ContainerScalar::Int; 8];
+        for (position, template_slot) in template.shape.fields().enumerate() {
+            if let Some(parameter_index) = generic_parameter_marker_index(template_slot) {
+                let Some(arg) = args.get(parameter_index) else {
+                    return Some(Err(anyhow!(
+                        "generic Struct instance {ty:?} is missing type argument {parameter_index}"
+                    )));
+                };
+                match generic_struct_argument_scalar(arg, structs) {
+                    Ok(slot) => fields[position] = slot,
+                    Err(error) => return Some(Err(error)),
+                }
+            } else {
+                fields[position] = template_slot;
+            }
+        }
+        return Some(Ok(ScalarType::Struct(StructLayout {
+            shape: TupleShape {
+                fields,
+                len: template_len as u8,
+            },
+            flat: false,
+        })));
+    }
     let mut fields = [ContainerScalar::Int; 8];
     for (index, arg) in args.iter().enumerate() {
-        match ContainerScalar::from_mono(arg) {
+        match generic_struct_argument_scalar(arg, structs) {
             Ok(field) => fields[index] = field,
-            Err(error) => {
-                if let Some(name) = struct_type_name_of_mono(arg) {
-                    let layout = structs
-                        .get(name)
-                        .or_else(|| name.rsplit('.').next().and_then(|short| structs.get(short)));
-                    if let Some(layout) = layout {
-                        fields[index] =
-                            ContainerScalar::Struct(intern_struct_field_layout(*layout));
-                        continue;
-                    }
-                }
-                return Some(Err(anyhow!("{error}")));
-            }
+            Err(error) => return Some(Err(error)),
         }
     }
     Some(Ok(ScalarType::Struct(StructLayout {
@@ -1857,16 +1948,15 @@ pub(super) fn analyze_module(
             }
             continue;
         }
-        if function.generic_params.is_some() {
-            // 泛型类型模板字段含未代入的 T；实例形状按调用点实参合成。
-            // 在结构体表里登记一个模板哨兵，使上下文转换能识别它是泛型类型。
-            raw_struct_shapes.insert(
-                function.name.clone(),
-                TupleShape {
+        if let Some(generic_params) = function.generic_params.as_deref() {
+            // 泛型类型模板字段含未代入的 T；保存模板字段形状，实例化按类型实参
+            // 替换类型参数槽（多字段 Box(Int,T) 不能按实参个数当成一字段）。
+            let template =
+                generic_struct_template_shape(body, generic_params).unwrap_or(TupleShape {
                     fields: [ContainerScalar::Int; 8],
                     len: 0,
-                },
-            );
+                });
+            raw_struct_shapes.insert(function.name.clone(), template);
             continue;
         }
         match struct_shape_from_type_decl(body) {

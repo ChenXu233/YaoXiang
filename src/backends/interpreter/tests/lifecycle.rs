@@ -5542,3 +5542,97 @@ fn test_yx_generic_record_projection_temporary_multi_field_t_move_linear_handle_
         "multi-field temporary projection must not leak its LinearHandle field"
     );
 }
+
+#[test]
+fn test_yx_generic_record_projection_local_resource_siblings_drops_once() {
+    // Arrange：Box<T>{prefix:String,marker:Prefix,v:T} 的 local 投影返回 v；String/Prefix 只为清理同侪各一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        use std.assert
+        mut sibling_drops: Int = 0
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Prefix: Type = { value: Int, Drop(Prefix) }
+        Prefix.drop: (self: Prefix) -> Void = (self) => {
+            sibling_drops = sibling_drops + 1
+            return
+        }
+        sibling_drops_value: () -> Int = () => sibling_drops
+        Box: (T: Type) -> Type = { prefix: String, marker: Prefix, v: T }
+        wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box("prefix", Prefix(0), v)
+        unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }
+        main: () -> Void = {
+            resource = LinearHandle(1)
+            box = wrap(resource)
+            extracted = unwrap_v(box)
+            assert.assert(sibling_drops_value() == 1, "local projection must Drop its resource sibling exactly once")
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "local resource-sibling projection must execute without leak, double drop or missing sibling Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "local resource-sibling projection must Drop its LinearHandle value exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "local resource-sibling projection must not leak its LinearHandle value"
+    );
+}
+
+#[test]
+fn test_yx_generic_record_projection_temporary_resource_siblings_drops_once() {
+    // Arrange：临时 wrap(LinearHandle)→resource-sibling box→unwrap_v；返回 v 与其它资源同侪各一次，整 Box 不再 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        use std.assert
+        mut sibling_drops: Int = 0
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Prefix: Type = { value: Int, Drop(Prefix) }
+        Prefix.drop: (self: Prefix) -> Void = (self) => {
+            sibling_drops = sibling_drops + 1
+            return
+        }
+        sibling_drops_value: () -> Int = () => sibling_drops
+        Box: (T: Type) -> Type = { prefix: String, marker: Prefix, v: T }
+        wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box("prefix", Prefix(0), v)
+        unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }
+        main: () -> Void = {
+            extracted = unwrap_v(wrap(LinearHandle(2)))
+            assert.assert(sibling_drops_value() == 1, "temporary projection must Drop its resource sibling exactly once")
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "temporary resource-sibling projection must execute without leak, double drop or missing sibling Drop: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "temporary resource-sibling projection must Drop its LinearHandle value exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "temporary resource-sibling projection must not leak its LinearHandle value"
+    );
+}

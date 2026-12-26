@@ -4189,3 +4189,335 @@ main()
         "跨模块泛型方法来源仅pb，Move无关owner pa应零诊断，实际: {diagnostics:?}"
     );
 }
+
+#[test]
+fn test_returned_borrow_local_closure_lambda_rejects_move_live_receiver() {
+    // Arrange: local immutable closure get is a pure-parameter lambda borrowing its parameter field.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = get(&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "局部纯参数闭包get返回&p.x，live期间Move pb必须E2018且无误诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_lambda_path_write_invalidates() {
+    // Arrange: local closure result projects caller pb.x; writing pb.x while r lives overlaps.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    mut pb: Owned = Owned(3, 4, [5])
+    r: &Int = get(&pb)
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "局部闭包get(&pb)路径为pb.x，live期间写pb.x应在 `{write_line}` 行E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_lambda_allows_nll_move_after_last_use() {
+    // Arrange: local closure result last used before moving its source owner pb.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = get(&pb)
+    value: Bool = r == 3
+    moved: Owned = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "局部闭包结果最后使用后Move来源pb应NLL允许，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_lambda_allows_unrelated_owner_move() {
+    // Arrange: local closure only borrows argument pb, never unrelated pa.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = get(&pb)
+    moved: Owned = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "局部闭包get(&pb)不借无关pa，Move pa应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_alias_resolves_lambda_summary() {
+    // Arrange: immutable local alias f binds the actual lambda get; call goes through f.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    f = get
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = f(&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "局部闭包别名f=get调用f(&pb)必须沿用lambda来源并拒绝Move pb(E2018)，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_multi_origin_rejects_other_argument_move() {
+    // Arrange: local closure pick can return either argument field; pb is second origin.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    pick: (a: &Owned, b: &Owned) -> &Int = (a, b) => if a.x > b.x { &a.x } else { &b.x }
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pick(&pa, &pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "局部多来源闭包pick(&pa,&pb)返回&a.x或&b.x，live期间Move pb必须E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_multi_origin_rejects_first_argument_move() {
+    // Arrange: same local pick also returns &a.x, so first actual pa is a source owner.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    pick: (a: &Owned, b: &Owned) -> &Int = (a, b) => if a.x > b.x { &a.x } else { &b.x }
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pick(&pa, &pb)
+    moved: Owned = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "局部多来源闭包pick(&pa,&pb)的可能owner pa在结果live期间Move也必须E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_dynamic_parameter_reports_e4023() {
+    // Arrange: apply receives function value through a parameter; no stable closure identity.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    apply: (f: (p: &Owned) -> &Int, p: &Owned) -> &Int = (f, p) => f(p)
+    get: (p: &Owned) -> &Int = (p) => &p.x
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = apply(get, &pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.code == "E4023")
+        && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "经动态形参传入的返回借用闭包无法稳定证明，调用点必须保守E4023且不误绑定/误E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_mutable_reassignment_reports_e4023() {
+    // Arrange: mutable closure variable may be rebound; do not assume its initial lambda forever.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    get_a: (p: &Owned) -> &Int = (p) => &p.x
+    get_b: (p: &Owned) -> &Int = (p) => &p.y
+    mut f: (p: &Owned) -> &Int = get_a
+    f = get_b
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = f(&pb)
+    moved: Owned = pb
+    value: Bool = r == 4
+    return
+}
+main()
+"#;
+    let call_line = line_of(source, "r: &Int = f(&pb)");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == call_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "可变重赋值的闭包f无法证稳定，调用行 `{call_line}` 必须保守E4023且不误E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_from_factory_reports_e4023() {
+    // Arrange: get is a returned closure value whose body returns &parameter; origin is not tracked.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+make_get: () -> ((p: &Owned) -> &Int) = () => (p: &Owned) => &p.x
+main: () -> Void = {
+    get = make_get()
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = get(&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let call_line = line_of(source, "r: &Int = get(&pb)");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E4023"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == call_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "从工厂返回的闭包get无法静态定位lambda身份，调用行 `{call_line}` 必须保守E4023且不误E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_local_closure_captured_environment_not_silently_accepted() {
+    // Arrange: lambda borrows captured local pb.x rather than a parameter; no captured-origin proof.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+main: () -> Void = {
+    pb: Owned = Owned(3, 4, [5])
+    get: () -> &Int = () => &pb.x
+    r: &Int = get()
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| matches!(diagnostic.code.as_str(), "E4023" | "E1001"))
+        && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018")),
+        "捕获环境引用的闭包不得静默放行；应由借用来源E4023或既有捕获屏障E1001拒绝且不得伪造E2018，实际: {diagnostics:?}"
+    );
+}

@@ -15,7 +15,7 @@ use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
 pub use super::borrow_provenance::summarize_module_borrows;
 use super::borrow_provenance::{
     borrowed_owner_projection, method_borrow_summary_key, select_borrow_actual_argument,
-    AccessPath, FunctionBorrowSummary,
+    summarize_shared_return, AccessPath, FunctionBorrowSummary,
 };
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::DefPath;
@@ -46,6 +46,15 @@ struct ReturnedBorrowCallSite<'a> {
     implicit_receiver: Option<&'a crate::ast::Expr>,
     method_returns_borrow: bool,
     strict_local_summary: bool,
+}
+
+/// 当前函数作用域里的函数值绑定。只有不可变、直接命名 lambda 或指向已知摘要的
+/// 不可变别名进入 Summary；参数、可变绑定、动态返回的闭包及已重赋值名称保留为
+/// Unresolved 以遮蔽同名顶层函数，调用时按实际返回类型保守拒绝。
+#[derive(Debug, Clone)]
+enum LocalFunctionBinding {
+    Summary(FunctionBorrowSummary),
+    Unresolved,
 }
 
 // ── ReleasePlan ───────────────────────────────────────────
@@ -1600,6 +1609,8 @@ pub struct OwnershipChecker {
     last_returned_borrow_tokens: Vec<BrandId>,
     /// 本模块自由函数相对返回来源摘要；只在 ownership 层消费，不进类型。
     fn_borrow_summaries: HashMap<String, FunctionBorrowSummary>,
+    /// 当前函数各词法作用域的函数值绑定；作用域退出即弹出，不跨函数复用。
+    local_function_bindings: Vec<HashMap<String, LocalFunctionBinding>>,
     /// 当前函数已有闭合的符号返回来源；其体内把引用形参转发给已知被调时，
     /// 调用点只需登记符号组合结果，不能把调用者所有者当作本帧世界具体变量。
     inside_shared_summary_function: bool,
@@ -1632,6 +1643,7 @@ impl OwnershipChecker {
             last_created_token: None,
             last_returned_borrow_tokens: Vec::new(),
             fn_borrow_summaries: HashMap::new(),
+            local_function_bindings: Vec::new(),
             inside_shared_summary_function: false,
             owner_invalidated: HashSet::new(),
             scope_vars: Vec::new(),
@@ -1706,6 +1718,7 @@ impl OwnershipChecker {
         self.field_assignments.clear();
         self.write_borrow_arg_depth = 0;
         self.ref_bindings.clear();
+        self.local_function_bindings.clear();
         self.last_created_token = None;
         self.last_returned_borrow_tokens.clear();
         self.owner_invalidated.clear();
@@ -1985,6 +1998,113 @@ impl OwnershipChecker {
             });
     }
 
+    /// 最近词法作用域的本地函数值绑定（内层遮蔽外层）。
+    fn lookup_local_function_binding(
+        &self,
+        name: &str,
+    ) -> Option<&LocalFunctionBinding> {
+        self.local_function_bindings
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+    }
+
+    /// 新声明在当前作用域登记未证明绑定；重赋值使实际声明作用域的旧摘要失效。
+    fn mark_local_binding_unresolved(
+        &mut self,
+        name: &str,
+        is_new: bool,
+    ) {
+        if is_new {
+            if let Some(scope) = self.local_function_bindings.last_mut() {
+                scope.insert(name.to_string(), LocalFunctionBinding::Unresolved);
+            }
+            return;
+        }
+        for scope in self.local_function_bindings.iter_mut().rev() {
+            if let Some(binding) = scope.get_mut(name) {
+                *binding = LocalFunctionBinding::Unresolved;
+                return;
+            }
+        }
+        if let Some(scope) = self.local_function_bindings.last_mut() {
+            scope.insert(name.to_string(), LocalFunctionBinding::Unresolved);
+        }
+    }
+
+    /// 组合模块级自由函数/方法与当前词法层的本地闭包摘要，供lambda体内转发复用。
+    fn effective_borrow_summaries(&self) -> HashMap<String, FunctionBorrowSummary> {
+        let mut summaries = self.fn_borrow_summaries.clone();
+        for scope in &self.local_function_bindings {
+            for (name, binding) in scope {
+                match binding {
+                    LocalFunctionBinding::Summary(summary) => {
+                        summaries.insert(name.clone(), summary.clone());
+                    }
+                    LocalFunctionBinding::Unresolved => {
+                        summaries.remove(name);
+                    }
+                }
+            }
+        }
+        summaries
+    }
+
+    fn local_function_returns_shared_borrow(
+        &self,
+        name: &str,
+    ) -> bool {
+        self.lookup_var_type(name).is_some_and(|ty| {
+            matches!(
+                ty,
+                MonoType::Fn { return_type, .. }
+                    if matches!(return_type.as_ref(), MonoType::Ref { .. })
+            )
+        })
+    }
+
+    /// 只为不可变局部绑定记录实际摘要：直接lambda按唯一共享分析器闭合；别名仅
+    /// 复制已经解析的源绑定/模块级摘要。可变、捕获或动态值保持Unresolved。
+    fn record_local_function_binding(
+        &mut self,
+        name: &str,
+        initializer: Option<&Expr>,
+        is_new: bool,
+        is_mut: bool,
+    ) {
+        if !is_new || is_mut {
+            return;
+        }
+        let Some(init) = initializer else {
+            return;
+        };
+        let summary = match init {
+            Expr::Lambda { params, body, .. } => {
+                if !self.local_function_returns_shared_borrow(name) {
+                    return;
+                }
+                let ambient = self.effective_borrow_summaries();
+                Some(summarize_shared_return(params, body, &ambient))
+            }
+            Expr::Var(src, _) => match self.lookup_local_function_binding(src) {
+                Some(LocalFunctionBinding::Summary(summary)) => Some(summary.clone()),
+                Some(LocalFunctionBinding::Unresolved) => None,
+                None => self.fn_borrow_summaries.get(src).cloned().or_else(|| {
+                    self.env.and_then(|ptr| {
+                        let env = unsafe { &*ptr };
+                        env.import_face.imported_borrow_summary(src).cloned()
+                    })
+                }),
+            },
+            _ => None,
+        };
+        if let Some(summary) = summary {
+            if let Some(scope) = self.local_function_bindings.last_mut() {
+                scope.insert(name.to_string(), LocalFunctionBinding::Summary(summary));
+            }
+        }
+    }
+
     /// 调用返回共享借用时，把摘要中的每个可能来源分别映射到实际所有者/路径，
     /// 为每个最终来源生成由结果别名消费的持久读令牌。任一来源映射失败则整次
     /// 绑定 Unproven、不留下部分令牌。实例方法把 receiver 作为隐式 self 实参；
@@ -2003,13 +2123,22 @@ impl OwnershipChecker {
             strict_local_summary,
         } = site;
         let name = callee?;
-        let local_summary = self.fn_borrow_summaries.get(name).cloned();
-        let imported = local_summary.is_none();
+        let local_binding = self.lookup_local_function_binding(name).cloned();
+        let local_summary = match &local_binding {
+            Some(LocalFunctionBinding::Summary(summary)) => Some(summary.clone()),
+            Some(LocalFunctionBinding::Unresolved) => None,
+            None => self.fn_borrow_summaries.get(name).cloned(),
+        };
+        // 本地名称遮蔽模块级/导入同名函数：未知函数值不能退回别人的摘要。
+        let imported = local_binding.is_none() && local_summary.is_none();
+        let strict_local_summary = strict_local_summary || local_binding.is_some();
         let summary = if let Some(summary) = local_summary {
             Some(summary)
-        } else {
+        } else if local_binding.is_none() {
             let env = self.env.map(|ptr| unsafe { &*ptr })?;
             env.import_face.imported_borrow_summary(name).cloned()
+        } else {
+            None
         };
         let Some(summary) = summary else {
             if method_returns_borrow {
@@ -2104,6 +2233,11 @@ impl OwnershipChecker {
         &self,
         name: &str,
     ) -> bool {
+        // 动态参数/返回闭包/可变重赋值没有可证明的共享摘要，但实际推断类型为
+        // `&T` 返回时必须在调用点暴露为 E4023；类型事实优先于别名猜测。
+        if self.local_function_returns_shared_borrow(name) {
+            return true;
+        }
         let Some(env_ptr) = self.env else {
             return false;
         };
@@ -3392,6 +3526,11 @@ impl OwnershipChecker {
             if own_bindings {
                 self.scope_vars.push(arm_scope.clone());
                 self.scope_keys.push(arm_keys);
+                let arm_local_bindings = arm_scope
+                    .iter()
+                    .map(|name| (name.clone(), LocalFunctionBinding::Unresolved))
+                    .collect();
+                self.local_function_bindings.push(arm_local_bindings);
                 for name in &arm_scope {
                     self.push_var_op(VarOp::Declare {
                         var: name.clone(),
@@ -3434,6 +3573,7 @@ impl OwnershipChecker {
                 }
                 self.scope_vars.pop();
                 self.scope_keys.pop();
+                self.local_function_bindings.pop();
                 for (name, previous_depth) in saved_binding_depths {
                     if let Some(depth) = previous_depth {
                         self.binding_depths.insert(name, depth);
@@ -4260,6 +4400,7 @@ impl OwnershipChecker {
                 // #264：is_new 判断用作用域账本——必须在 record_binding 之前查
                 //（record_binding 会把 name 插入当前作用域，先查才能区分首声明/重绑定）
                 let is_new = !self.scope_keys.iter().any(|m| m.contains_key(&name));
+                self.mark_local_binding_unresolved(&name, is_new);
                 if !is_new {
                     self.record_overwrite_candidate(&name);
                     self.record_owner_invalidation(&name, AccessPath::root(), stmt.span);
@@ -4386,10 +4527,17 @@ impl OwnershipChecker {
                     let depth = self.binding_scope_depth(&name);
                     self.set_last_var_op_depth(depth);
                 }
+                self.record_local_function_binding(&name, initializer, is_new, *is_mut);
                 // Lambda 体不在 walk_expr 的 Expr::Lambda 分支内，单独递归；
                 // Expr::Block 已由 walk_expr 遍历，不能再走一遍（会重读刚 Move 的尾值）。
                 if let Some(Expr::Lambda { params, body, .. }) = initializer {
                     if !body.stmts.is_empty() {
+                        let mut lambda_locals = HashMap::new();
+                        for param in params {
+                            lambda_locals
+                                .insert(param.name.clone(), LocalFunctionBinding::Unresolved);
+                        }
+                        self.local_function_bindings.push(lambda_locals);
                         let outer_loop_vars = self.loop_vars.len();
                         for param in params {
                             self.push_var_op(VarOp::Declare {
@@ -4435,6 +4583,7 @@ impl OwnershipChecker {
                                 plan_id: exit_plan,
                             });
                         }
+                        self.local_function_bindings.pop();
                         self.loop_vars.truncate(outer_loop_vars);
                     }
                 }
@@ -4593,6 +4742,7 @@ impl OwnershipChecker {
     ) -> Vec<ProofResult> {
         self.scope_vars.push(Vec::new());
         self.scope_keys.push(HashMap::new());
+        self.local_function_bindings.push(HashMap::new());
         let mut results = Vec::new();
         for stmt in stmts {
             // #290 F1b：语句级 CFG——每条语句独占节点并链接前驱。此前直线语句
@@ -4638,6 +4788,7 @@ impl OwnershipChecker {
             }
         }
         self.scope_keys.pop();
+        self.local_function_bindings.pop();
         results
     }
 
@@ -5070,6 +5221,11 @@ impl OwnershipChecker {
         stmt_key: usize,
     ) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
         self.reset();
+        let mut parameter_bindings = HashMap::new();
+        for param in params {
+            parameter_bindings.insert(param.name.clone(), LocalFunctionBinding::Unresolved);
+        }
+        self.local_function_bindings.push(parameter_bindings);
         self.inside_shared_summary_function = matches!(
             self.fn_borrow_summaries.get(_name),
             Some(FunctionBorrowSummary::SharedParams(_))

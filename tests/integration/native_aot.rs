@@ -11188,6 +11188,132 @@ mod enabled {
     }
 
     #[test]
+    fn test_native_generic_multifield_projection_local_linear_handle_drops_once_matches_vm() {
+        // Arrange：多字段 Box(Int,T) 的泛型投影；local wrap→unwrap_v 返回 T，LinearHandle 须恰 Drop 一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    x: Int,\n",
+            "    v: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(0, v)\n",
+            "unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }\n",
+            "main: () -> Void = {\n",
+            "    resource = LinearHandle(21)\n",
+            "    box = wrap(resource)\n",
+            "    extracted = unwrap_v(box)\n",
+            "    io.println(extracted.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_multifield_projection_local_linear_handle",
+            "21\ndrop:\n21\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "local multi-field generic projection must match VM and Drop LinearHandle once at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_generic_multifield_projection_temporary_linear_handle_drops_once_matches_vm() {
+        // Arrange：多字段 Box(Int,T) 的临时 wrap→unwrap_v 投影返回 T；LinearHandle 只随返回值释放一次。
+        let source = concat!(
+            "use std.io\n",
+            "LinearHandle: Type = {\n",
+            "    value: Int,\n",
+            "    Drop(LinearHandle),\n",
+            "    drop = drop_handle,\n",
+            "}\n",
+            "drop_handle: (self: LinearHandle) -> Void = (self) => {\n",
+            "    io.println(\"drop:\")\n",
+            "    io.println(self.value)\n",
+            "}\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    x: Int,\n",
+            "    v: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(0, v)\n",
+            "unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }\n",
+            "main: () -> Void = {\n",
+            "    io.println(\"before\")\n",
+            "    extracted = unwrap_v(wrap(LinearHandle(23)))\n",
+            "    io.println(extracted.value)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_multifield_projection_temporary_linear_handle",
+            "before\n23\ndrop:\n23\n",
+        );
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "temporary multi-field generic projection must match VM and Drop LinearHandle once at O0/O2: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn test_native_generic_multifield_projection_owned_string_releases_once() {
+        // Arrange：多字段 Box(Int,T) 的 T=owned String 投影；O0/O2 RC 须 alloc=free=1、live=0。
+        let source = concat!(
+            "use std.io\n",
+            "Box: (T: Type) -> Type = {\n",
+            "    x: Int,\n",
+            "    v: T,\n",
+            "}\n",
+            "wrap: (T: Type) -> (v: T) -> Box(T) = (v) => Box(0, v)\n",
+            "unwrap_v: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.v }\n",
+            "main: () -> Void = {\n",
+            "    text = \"owned-multifield\"\n",
+            "    box = wrap(text)\n",
+            "    extracted = unwrap_v(box)\n",
+            "    io.println(extracted)\n",
+            "}\n",
+            "main()\n",
+        );
+
+        // Act
+        let failures = native_stdout_matches_vm_failures(
+            source,
+            "generic_multifield_projection_owned_string",
+            "owned-multifield\n",
+        );
+        let traces =
+            native_owned_rc_traces(source, "generic_multifield_projection_owned_string_rc");
+
+        // Assert
+        assert!(
+            failures.is_empty(),
+            "multi-field generic String projection must match VM output at O0/O2: {failures:?}"
+        );
+        assert_eq!(
+            traces,
+            [(1, 1, 0), (1, 1, 0)],
+            "projected owned String from multi-field Box must release exactly once per O0/O2 backend: {traces:?}"
+        );
+    }
+
+    #[test]
     fn test_native_std_ownership_local_shared_is_rejected_with_location() {
         // Arrange：VM 可执行 LocalShared 构造；AOT 支持集未纳入该原生共享导出。
         let source = concat!(

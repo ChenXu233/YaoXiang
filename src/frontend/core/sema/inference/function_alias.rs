@@ -122,24 +122,39 @@ fn resolve_binding_return_target(
     scope: &ScopeManager,
     generic_fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
 ) -> Option<String> {
-    let info = scope.get_var_info(name)?;
-    let mut candidates: Vec<String> = info.return_function_target.clone().into_iter().collect();
-    for dependency in &info.return_target_dependencies {
-        let Some(dep_info) = scope.get_var_info(dependency) else {
-            continue;
-        };
-        if let Some(target) = &dep_info.function_target {
-            candidates.push(target.clone());
-        }
-        if let Some(target) = &dep_info.return_function_target {
-            candidates.push(target.clone());
-        }
-    }
+    let mut candidates = Vec::new();
+    let mut visited = HashSet::new();
+    collect_binding_target_candidates(name, scope, &mut visited, &mut candidates);
     candidates
         .iter()
         .find(|target| target_has_task_safe_bound(generic_fn_type_bounds, target))
         .cloned()
         .or_else(|| candidates.into_iter().next())
+}
+
+fn collect_binding_target_candidates(
+    name: &str,
+    scope: &ScopeManager,
+    visited: &mut HashSet<String>,
+    candidates: &mut Vec<String>,
+) {
+    if !visited.insert(name.to_string()) {
+        return;
+    }
+    let Some(info) = scope.get_var_info(name) else {
+        return;
+    };
+    if let Some(target) = &info.return_function_target {
+        candidates.push(target.clone());
+    }
+    for dependency in &info.return_target_dependencies {
+        if let Some(dep_info) = scope.get_var_info(dependency) {
+            if let Some(target) = &dep_info.function_target {
+                candidates.push(target.clone());
+            }
+        }
+        collect_binding_target_candidates(dependency, scope, visited, candidates);
+    }
 }
 
 /// 控制流出口分析结果：`returns` 是可达的提前返回目标（`None` = 无法证明目标的
@@ -223,10 +238,13 @@ pub(super) fn collect_return_target_dependencies(
             reads.retain(|name| !blocked.contains(name.as_str()));
         }
         Expr::Var(name, _) => {
-            return scope
-                .get_var_info(name)
-                .map(|info| info.return_target_dependencies.clone())
-                .unwrap_or_default();
+            let mut deps = vec![name.clone()];
+            if let Some(info) = scope.get_var_info(name) {
+                deps.extend(info.return_target_dependencies.iter().cloned());
+            }
+            deps.sort();
+            deps.dedup();
+            return deps;
         }
         _ => {}
     }

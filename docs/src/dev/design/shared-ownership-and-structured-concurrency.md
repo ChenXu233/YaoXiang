@@ -452,8 +452,21 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   实参字段无Drop，这是wrap<T>(v)=Box(0,v)临时参数补偿成立所需。旧临时wrap(LinearHandle)->unwrap_v
   VM输出DROP=3（wrap参数临时+unwrap临时整Box+返回字段），修后DROP=1/LIVE0；local旧已绿保持。
   新增2测试，projection11/generic_record10/test_yx_generic28→30/lifecycle158→160/crossmodule10绿。
-  残余：多输出、嵌套投影、其它字段含String/自定义Drop/泛型资源的投影仍保守未生成部分Drop，可能保留
-  未补偿风险；条件不同来源、跨模块不可追踪间接值/保守拒绝泛型形参泄漏仍未覆盖；Option仍为Move
+  资源同侪部分释放又扩展：GenericReturnProof带回projection_field，仅支持String同侪或“全部字段纯标量
+  的显式Drop类型”作为非投影兄弟字段；cleanup在generic projection函数每个Ret前插入读取该sibling并
+  精确Drop一次（String走LoadField Local→Drop，simple custom走直接typed显式Drop Call），重编jump。
+  单文件立即插，多文件延后到linked reconcile避免污染固定点。红证据：Box<T>{prefix:String,v:T}临时
+  unwrap_v旧String drop hd2三次(DROP3)；Prefix{Int,显式Drop} local旧prefix Drop0泄漏、temp仍3。
+  修后local/temp VM均返回v的LinearHandle DROP1/LIVE0，String
+  prefix/自定义Drop计数恰一次。新增2测试，
+  projection11→13/generic_record10→12/test_yx_generic30→32/lifecycle160→162/crossmodule10绿。
+  AOT多字段投影另被LLVM analysis旧红暴露：O0报LoadField index1越界1-field Struct，因
+  generic_struct_instance_scalar按args.len假设每参数一字段，而构造已按TypeDeclBody两字段。analysis
+  保存泛型字段模板形状（字段序/具体标量/String保留，类型参数槽编码marker）并据模板逐字段实例化、
+  嵌套Struct参数替换，旧零长哨兵兼容；未改codegen。新3条feature llvm local/temp LinearHandle一次drop
+  与owned String RC(1,1,0)全绿；相关旧16+新3共19以及全AOT20回归绿。残余：多输出、嵌套投影、非投影
+  兄弟字段含复杂自定义Drop资源或泛型资源的投影仍需通用partial-drop，当前保守未补偿可能有风险；条件
+  不同来源、跨模块不可追踪间接值/保守拒绝泛型形参泄漏仍未覆盖；Option仍为Move
   （不做 aggregate Dup），非泛型
   `MonoType::Enum`、Struct 字段内别名 Drop 与限定模块别名的 lower 展开
   仍留后续；
@@ -527,7 +540,12 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   mut
   getter初始other后改id，f=()=>getter()旧缓存other漏检；VarInfo新增return_target_dependencies扫描
   lambda读取并在赋值路径登记，调用时合并缓存与依赖当前目标，任一TaskSafe bounded保守传播；改id/other
-  两向与局部mut对照绿，暴露的临时DBG已清理。
+  两向与局部mut对照绿，暴露的临时DBG已清理。复审续证一层依赖不传递：mut getter other后改id，
+  f=()=>getter(); g=()=>f(); main调g()(LocalShared)旧g缓存other漏检（一层f已拒）。dependency扫描
+  记录Var source自身及已有依赖，resolve改为递归collect_binding_target_candidates+HST visited沿边
+  合并每节点缓存与当前目标，有界TaskSafe候选优先，环/重复终止；一层/两层/三层wrapper、两层alias链、
+  id→unbound反向残留与全unbound都按保守/不误套实测，新增6条evidence，task_safe_generic_evidence
+  54→60、cross32/task39/boundary27绿。残余仍未追踪动态参数或运行时计算依赖。
   跨模块不可变getter接通：ModuleInfo新增中性ReturnedFunctionTarget{target全路径,bounds}，
   orchestrator复用同一共享ReturnTargetResolver(删除旧单尾/单return复制逻辑)，仅为静态同target生成
   canonical
@@ -730,12 +748,20 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   兄弟pb.v写过、NLL后Move过、无关pa过；provenance126→131/layers238→243。嵌入std yx_sources只读调查：
   5个文件内17个Type.method（Result9/Option8）均返回Bool/T/E/Void等值，无Ref返回，list/json/test无
   Type.method，所有-> &/=> &/return &计数0；因此无可安全填method_borrow_summaries的候选，未强填避免
-  误把值返回当借出。残余：method_borrow_summaries仅用户模块orchestrator填充，嵌入std/native无摘要
-  Ref方法调用保守E4023；跨模块泛型仅证单来源borrow_x，多来源/泛型别名未承诺；完全无法解析receiver
-  的动态方法分发/复杂链式/接口/泛型TypeVar仍可能走旧未知路径，不声称全部封口；
-  闭包/函数值callee、循环调用链、复杂模式/guard别名、聚合/多来源不是直接参数字段路径/&mut/非直接来源
-  仍保守或未析取；局部use/重复导入冲突/缺摘要外部Ref callee有fallback但未专门黑盒覆盖；整体来源证明
-  仍未完整；
+  误把值返回当借出。同模块本地闭包/函数值callee也接通窄切片：ownership加函数级词法
+  local_function_bindings（块/arm
+  push-pop，lambda参数隔离Unresolved，reset/基座清空），新声明且非mut
+  的纯形参lambda若推断返回Ref，复用summarize_shared_return及模块/外层局部ambient得到既有
+  SharedParams；不可变别名f=get只复制实际源已解析摘要，mut/重赋值立即降Unresolved且遮蔽外层同名，
+  调用优先本地绑定，动态/捕获不静默。旧7测试中5个负例实得[]漏E2018（direct/path/alias/multi两向），
+  修后11条全绿；覆盖live Move/写路径E2018、NLL/无关正例、别名、多来源两owner；另4保守边界动态形参
+  高阶、mut重赋值、工厂返回闭包、捕获环境取得合法f(p)后E4023不误套。provenance131→142/layers243→254、
+  clippy lib无警告；只改ownership.rs未复制摘要模型。捕获环境借用仍未建模生命周期，容器/字段函数值、
+  条件选择闭包等未证稳定身份保守E4023。残余：method_borrow_summaries仅用户模块orchestrator填充，
+  嵌入std/native无摘要Ref方法调用保守E4023；跨模块泛型仅证单来源borrow_x，多来源/泛型别名未承诺；
+  完全无法解析receiver的动态方法分发/复杂链式/接口/泛型TypeVar仍可能走旧未知路径；高阶闭包返回/
+  循环调用链/复杂模式与guard别名/聚合/多来源非直接参数字段路径/&mut/非直接来源仍保守或未析取；局部
+  use/重复导入冲突/缺摘要外部Ref callee有fallback但未专门黑盒覆盖；整体来源证明仍未完整；
 - 完整来源/访问路径证明、D1 生产 TaskSafe 隔离/同步与用户库实现、参数传递/解构返回值/不可追踪可变或
   混合目标/rank-2注解返回与多候选歧义泛型方法 bounds、正式 SpawnError 语言面、共享句柄/任务与
   更广用户 Drop 形态的 AOT 支持集及外部/未注册TypeVar、refinement、借用形参的同名跨函数类型边界仍是 C1 完成前

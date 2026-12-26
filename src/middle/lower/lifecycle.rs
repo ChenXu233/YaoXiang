@@ -1719,11 +1719,28 @@ impl AstToIrGenerator {
 /// 这是单态化前 T=Move 决策的受限补偿，不是通用泛型所有权重跑：检测失败或
 /// 无法追踪原泛型 IR/函数值时 conservatively 不改。
 pub(crate) fn reconcile_generic_return_aliases(functions: &mut [FunctionIR]) {
+    reconcile_generic_return_aliases_with_mode(functions, true);
+}
+
+pub(crate) fn reconcile_generic_return_aliases_with_mode(
+    functions: &mut [FunctionIR],
+    cleanup_projection_siblings: bool,
+) {
     let returns = generic_param_identity_returns(functions);
     if returns.is_empty() {
         return;
     }
+    let projection_cleanups = if cleanup_projection_siblings {
+        generic_projection_cleanup_plans(functions, &returns)
+    } else {
+        HashMap::new()
+    };
     for function in functions.iter_mut() {
+        if let Some(plan) = projection_cleanups.get(&function.name) {
+            if let Some(proof) = returns.get(&function.name) {
+                insert_generic_projection_sibling_drops(function, proof.param, plan);
+            }
+        }
         let FunctionBody::Code { blocks, .. } = &mut function.body else {
             continue;
         };
@@ -1743,8 +1760,8 @@ pub(crate) fn reconcile_generic_return_aliases(functions: &mut [FunctionIR]) {
                     Instruction::Call { args, .. } | Instruction::CallDyn { args, .. } => args,
                     _ => continue,
                 };
-                if let Some(index) = returns.get(&target) {
-                    if let Some(Operand::Value(id)) = args.get(*index) {
+                if let Some(proof) = returns.get(&target) {
+                    if let Some(Operand::Value(id)) = args.get(proof.param) {
                         returned_args.entry(id.0).or_insert(instr.span());
                     }
                 }
@@ -2107,7 +2124,13 @@ fn generic_param_origins(function: &FunctionIR) -> Option<GenericParamOrigins> {
 /// 从原泛型函数 IR 逐值追踪「直接/经无副作用 Move/Phi 或单次定义具名局部别名传递
 /// 等于第 i 个形参」的返回值；任一返回不是同一形参、参数槽被重写、派生值流经
 /// 多赋值/未知来源，或参数派生值参与其它指令（复制/调用/写入）即放弃。
-fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, usize> {
+#[derive(Clone, Copy)]
+struct GenericReturnProof {
+    param: usize,
+    projection_field: Option<usize>,
+}
+
+fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, GenericReturnProof> {
     let mut result = HashMap::new();
     for function in functions {
         let Some(flow) = generic_param_origins(function) else {
@@ -2192,9 +2215,23 @@ fn generic_param_identity_returns(functions: &[FunctionIR]) -> HashMap<String, u
             None
         };
         if let Some(index) = scalar_returned {
-            result.insert(function.name.clone(), index);
-        } else if let Some(index) = generic_aggregate_return_param(function, &flow, functions) {
-            result.insert(function.name.clone(), index);
+            result.insert(
+                function.name.clone(),
+                GenericReturnProof {
+                    param: index,
+                    projection_field: None,
+                },
+            );
+        } else if let Some((index, projection_field)) =
+            generic_aggregate_return_param(function, &flow, functions)
+        {
+            result.insert(
+                function.name.clone(),
+                GenericReturnProof {
+                    param: index,
+                    projection_field,
+                },
+            );
         }
     }
     result
@@ -2292,6 +2329,56 @@ fn projection_other_field_is_drop_free(ty: &MonoType) -> bool {
     }
 }
 
+/// 受限的自定义 Drop 同侪：类型实现 ...drop，且该类型的全部数据字段都是
+/// 无资源纯标量（直接调用用户钩子即可，无需生成递归聚合 helper）。
+fn projection_simple_custom_drop_target(
+    ty: &MonoType,
+    functions: &[FunctionIR],
+) -> Option<String> {
+    let MonoType::TypeRef(name) = ty else {
+        return None;
+    };
+    let bare = name.bare();
+    let drop_suffix = format!(".{bare}.drop");
+    let targets: Vec<&FunctionIR> = functions
+        .iter()
+        .filter(|function| {
+            function.name == format!("{bare}.drop") || function.name.ends_with(&drop_suffix)
+        })
+        .collect();
+    if targets.len() != 1 {
+        return None;
+    }
+    let type_suffix = format!(".{bare}");
+    let declarations: Vec<&FunctionIR> = functions
+        .iter()
+        .filter(|function| {
+            matches!(function.body, FunctionBody::TypeDecl { .. })
+                && (function.name == bare || function.name.ends_with(&type_suffix))
+        })
+        .collect();
+    if declarations.len() != 1 {
+        return None;
+    }
+    let FunctionBody::TypeDecl { body } = &declarations[0].body else {
+        return None;
+    };
+    body.fields
+        .iter()
+        .filter(|field| !field.is_method)
+        .all(|field| projection_other_field_is_drop_free(&field.ty))
+        .then(|| targets[0].name.clone())
+}
+
+fn projection_sibling_is_supported(
+    ty: &MonoType,
+    functions: &[FunctionIR],
+) -> bool {
+    projection_other_field_is_drop_free(ty)
+        || ty.is_string()
+        || projection_simple_custom_drop_target(ty, functions).is_some()
+}
+
 /// 返回形参经单层或无嵌套聚合构造原样转移的受限证明：仅接受新聚合值中
 /// 恰好出现一次同一形参来源，并按槽位记录来源树；若同一形参出现多次、不同
 /// 参数/分支来源不同或聚合值/形参被其它指令消费则返回 None（保守）。
@@ -2299,7 +2386,7 @@ fn generic_aggregate_return_param(
     function: &FunctionIR,
     flow: &GenericParamOrigins,
     functions: &[FunctionIR],
-) -> Option<usize> {
+) -> Option<(usize, Option<usize>)> {
     let FunctionBody::Code { blocks, .. } = &function.body else {
         return None;
     };
@@ -2333,7 +2420,7 @@ fn generic_aggregate_return_param(
             (!fields.is_empty()).then(|| (candidate.name.clone(), fields))
         })
         .collect();
-    let param_projection_is_drop_free = |origin: usize, field: usize| -> bool {
+    let param_projection_is_supported = |origin: usize, field: usize| -> bool {
         let Some(param) = function.params.get(origin) else {
             return false;
         };
@@ -2348,7 +2435,7 @@ fn generic_aggregate_return_param(
                     .iter()
                     .enumerate()
                     .filter(|(index, _)| *index != field)
-                    .all(|(_, ty)| projection_other_field_is_drop_free(ty))
+                    .all(|(_, ty)| projection_sibling_is_supported(ty, functions))
         })
     };
     let mut value_trees: HashMap<u32, ParamReturnTree> = flow
@@ -2429,7 +2516,7 @@ fn generic_aggregate_return_param(
                     if let Some(ParamReturnTree::Param(origin)) =
                         return_tree_for_operand(src, flow, &value_trees)
                     {
-                        if param_projection_is_drop_free(origin, *field) {
+                        if param_projection_is_supported(origin, *field) {
                             let children = match src {
                                 Operand::Value(value) => vec![value.0],
                                 _ => Vec::new(),
@@ -2559,7 +2646,7 @@ fn generic_aggregate_return_param(
                                     children.push(value.0);
                                 }
                             } else if fields.is_some_and(|fields| {
-                                !projection_other_field_is_drop_free(&fields[slot])
+                                !projection_sibling_is_supported(&fields[slot], functions)
                             }) {
                                 supported = false;
                                 break;
@@ -2723,7 +2810,147 @@ fn generic_aggregate_return_param(
             _ => return None,
         }
     }
-    Some(params[0])
+    let projection_field = match &root {
+        ParamReturnTree::Projection { field, .. } => Some(*field),
+        _ => None,
+    };
+    Some((params[0], projection_field))
+}
+
+type ProjectionSiblingCleanup = (usize, MonoType, Option<String>);
+
+fn generic_projection_cleanup_plans(
+    functions: &[FunctionIR],
+    returns: &HashMap<String, GenericReturnProof>,
+) -> HashMap<String, Vec<ProjectionSiblingCleanup>> {
+    let mut plans = HashMap::new();
+    for function in functions {
+        let Some(proof) = returns.get(&function.name) else {
+            continue;
+        };
+        let Some(projected_field) = proof.projection_field else {
+            continue;
+        };
+        if let Some(plan) = generic_projection_sibling_cleanup_plan(
+            function,
+            functions,
+            proof.param,
+            projected_field,
+        ) {
+            if !plan.is_empty() {
+                plans.insert(function.name.clone(), plan);
+            }
+        }
+    }
+    plans
+}
+
+fn generic_projection_sibling_cleanup_plan(
+    function: &FunctionIR,
+    functions: &[FunctionIR],
+    param_index: usize,
+    projected_field: usize,
+) -> Option<Vec<ProjectionSiblingCleanup>> {
+    let MonoType::Generic { name, args } = function.params.get(param_index)? else {
+        return None;
+    };
+    let bare = name.bare();
+    let declaration = functions.iter().find(|candidate| {
+        matches!(candidate.body, FunctionBody::TypeDecl { .. })
+            && candidate.name.rsplit('.').next() == Some(bare)
+    })?;
+    let FunctionBody::TypeDecl { body } = &declaration.body else {
+        return None;
+    };
+    let param_names = declaration.generic_params.clone().unwrap_or_default();
+    let fields: Vec<MonoType> = body
+        .fields
+        .iter()
+        .filter(|field| !field.is_method)
+        .map(|field| {
+            if param_names.len() == args.len() {
+                crate::frontend::core::sema::environment::TypeEnvironment::replace_type_params(
+                    &field.ty,
+                    &param_names,
+                    args,
+                )
+            } else {
+                field.ty.clone()
+            }
+        })
+        .collect();
+    if projected_field >= fields.len() {
+        return None;
+    }
+    let mut plan = Vec::new();
+    for (index, ty) in fields.iter().enumerate() {
+        if index == projected_field || projection_other_field_is_drop_free(ty) {
+            continue;
+        }
+        if ty.is_string() {
+            plan.push((index, ty.clone(), None));
+            continue;
+        }
+        let target = projection_simple_custom_drop_target(ty, functions)?;
+        plan.push((index, ty.clone(), Some(target)));
+    }
+    Some(plan)
+}
+
+fn insert_generic_projection_sibling_drops(
+    function: &mut FunctionIR,
+    param_index: usize,
+    plan: &[ProjectionSiblingCleanup],
+) {
+    if plan.is_empty() {
+        return;
+    }
+    let FunctionBody::Code { blocks, locals, .. } = &mut function.body else {
+        return;
+    };
+    let mut temps = Vec::with_capacity(plan.len());
+    for (field, ty, target) in plan {
+        let slot = locals.len();
+        locals.push(LocalSlot::temp(ty.clone()));
+        temps.push((slot, *field, target.clone()));
+    }
+    let mut old_to_new = Vec::new();
+    let mut new_len = 0usize;
+    for block in blocks.iter_mut() {
+        let mut out = Vec::new();
+        for instruction in std::mem::take(&mut block.instructions) {
+            old_to_new.push(new_len);
+            if matches!(instruction, Instruction::Ret { .. }) {
+                let span = instruction.span();
+                for (slot, field, target) in &temps {
+                    let temp = Operand::Local(*slot);
+                    out.push(Instruction::LoadField {
+                        dst: temp.clone(),
+                        src: Operand::Local(param_index),
+                        field: *field,
+                        span,
+                    });
+                    new_len += 1;
+                    if let Some(target) = target {
+                        out.push(Instruction::Call {
+                            dst: Some(temp.clone()),
+                            func: Operand::Const(ConstValue::String(target.clone())),
+                            args: vec![temp],
+                            span,
+                            def: None,
+                        });
+                    } else {
+                        out.push(Instruction::Drop { src: temp, span });
+                    }
+                    new_len += 1;
+                }
+            }
+            out.push(instruction);
+            new_len += 1;
+        }
+        block.instructions = out;
+    }
+    remap_block_jump_targets(blocks, &old_to_new);
 }
 
 fn operand_has_param_origin(
