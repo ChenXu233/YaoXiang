@@ -14,7 +14,8 @@ use super::super::proof::context::ProofContext;
 use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
 pub use super::borrow_provenance::summarize_module_borrows;
 use super::borrow_provenance::{
-    borrowed_owner_projection, select_borrow_actual_argument, AccessPath, FunctionBorrowSummary,
+    borrowed_owner_projection, method_borrow_summary_key, select_borrow_actual_argument,
+    AccessPath, FunctionBorrowSummary,
 };
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::DefPath;
@@ -28,6 +29,24 @@ use std::collections::{HashMap, HashSet};
 use crate::frontend::core::sema::proof::smt::ast::SMTResult;
 use crate::frontend::core::sema::proof::smt::backend::{with_shared_solver, SolverConsumer};
 use crate::frontend::core::sema::proof::smt::translate::{infer_var_sorts, translate_constraint};
+
+/// 已解析的实例/关联方法接收者信息：供既有接收者借用语义与返回来源绑定共用。
+struct MethodReceiverInfo {
+    root: String,
+    field_path: Vec<String>,
+    recv_ownership: ParamOwnership,
+    arg_ownerships: Vec<ParamOwnership>,
+    summary_key: String,
+    returns_shared_borrow: bool,
+}
+
+/// 调用点返回来源绑定上下文：区分自由函数、实例方法隐式 self 与关联方法。
+struct ReturnedBorrowCallSite<'a> {
+    callee: Option<&'a str>,
+    implicit_receiver: Option<&'a crate::ast::Expr>,
+    method_returns_borrow: bool,
+    strict_local_summary: bool,
+}
 
 // ── ReleasePlan ───────────────────────────────────────────
 
@@ -1968,14 +1987,21 @@ impl OwnershipChecker {
 
     /// 调用返回共享借用时，把摘要中的每个可能来源分别映射到实际所有者/路径，
     /// 为每个最终来源生成由结果别名消费的持久读令牌。任一来源映射失败则整次
-    /// 绑定 Unproven、不留下部分令牌；本地面摘要失败已在声明处诊断，不重复。
+    /// 绑定 Unproven、不留下部分令牌。实例方法把 receiver 作为隐式 self 实参；
+    /// 方法摘要失败无独立声明周期检查，因此方法调用点保守诊断而不静默放行。
     fn bind_call_returned_borrow(
         &mut self,
-        callee: Option<&str>,
+        site: ReturnedBorrowCallSite<'_>,
         args: &[Expr],
         named_args: &[(String, Expr)],
         call_span: Span,
     ) -> Option<ProofResult> {
+        let ReturnedBorrowCallSite {
+            callee,
+            implicit_receiver,
+            method_returns_borrow,
+            strict_local_summary,
+        } = site;
         let name = callee?;
         let local_summary = self.fn_borrow_summaries.get(name).cloned();
         let imported = local_summary.is_none();
@@ -1986,6 +2012,12 @@ impl OwnershipChecker {
             env.import_face.imported_borrow_summary(name).cloned()
         };
         let Some(summary) = summary else {
+            if method_returns_borrow {
+                return Some(unproven_provenance(
+                    "method returns a shared borrow but no proved receiver-provenance summary is available",
+                    call_span,
+                ));
+            }
             if self.callee_declares_shared_borrow_return(name) {
                 return Some(unproven_provenance(
                     "callee declares a shared borrow return but no proven summary is available",
@@ -1996,20 +2028,22 @@ impl OwnershipChecker {
         };
         let origins = match summary {
             FunctionBorrowSummary::SharedParams(origins) => origins,
-            // 本地面摘要失败已由声明处诊断，调用处不重复。
-            FunctionBorrowSummary::Unproven { .. } | FunctionBorrowSummary::LocalEscape { .. }
-                if !imported =>
-            {
+            // 本地面自由函数摘要失败已由声明处诊断，调用处不重复；方法和导入
+            // 调用没有本调用点的声明诊断，必须在这里响亮拒绝。
+            FunctionBorrowSummary::Unproven { reason, .. } => {
+                if imported || strict_local_summary {
+                    return Some(unproven_provenance(&reason, call_span));
+                }
                 return None;
             }
-            FunctionBorrowSummary::Unproven { reason, .. } => {
-                return Some(unproven_provenance(&reason, call_span));
-            }
             FunctionBorrowSummary::LocalEscape { .. } => {
-                return Some(unproven_provenance(
-                    "imported callee returns a borrow tied to a local owner",
-                    call_span,
-                ));
+                if imported || strict_local_summary {
+                    return Some(unproven_provenance(
+                        "callee returns a borrow tied to a local owner",
+                        call_span,
+                    ));
+                }
+                return None;
             }
         };
         if origins.is_empty() {
@@ -2021,8 +2055,17 @@ impl OwnershipChecker {
         // 先把所有来源映射完毕，再创建令牌：任一来源没有已知实际投影，整条
         // 摘要不可用，不能只绑定成功映射的子集而静默丢失其他可能所有者。
         let mut mapped: Vec<(String, AccessPath)> = Vec::new();
+        // 实例方法 receiver 位于隐式 self 位（形参序号 0）；显式实参顺延。
+        // 关联调用没有隐式 receiver，调用 AST 的实参本身已包含 self。
+        let implicit_args = implicit_receiver.map(|receiver| {
+            let mut actuals = Vec::with_capacity(args.len() + 1);
+            actuals.push(receiver.clone());
+            actuals.extend(args.iter().cloned());
+            actuals
+        });
+        let actual_args = implicit_args.as_deref().unwrap_or(args);
         for origin in &origins {
-            let arg = match select_borrow_actual_argument(args, named_args, origin) {
+            let arg = match select_borrow_actual_argument(actual_args, named_args, origin) {
                 Ok(arg) => arg,
                 Err(reason) => return Some(unproven_provenance(reason, call_span)),
             };
@@ -3075,7 +3118,7 @@ impl OwnershipChecker {
         func: &Expr,
         arg_count: usize,
         env: &crate::frontend::core::sema::environment::TypeEnvironment,
-    ) -> Option<(String, Vec<String>, ParamOwnership, Vec<ParamOwnership>)> {
+    ) -> Option<MethodReceiverInfo> {
         let crate::ast::Expr::FieldAccess {
             expr: obj, field, ..
         } = func
@@ -3086,14 +3129,23 @@ impl OwnershipChecker {
         // 修复：此前 extract_var_name 穿透到根变量后按根类型查方法键——
         // `a.b.foo()` 会错查 "A.foo" 并把令牌打到 a（错绑定）。
         let (root, path) = Self::receiver_root_and_path(obj)?;
-        let cur = self.lookup_var_path_type(&root, &path)?;
+        let mut cur = self.lookup_var_path_type(&root, &path)?;
+        // 接收者是静态已知 `&T`/`&mut T` 别名时，其引用指向唯一具名类型，方法
+        // 身份仍可解析；实际借出来源由调用绑定沿 alias 的持久令牌还原到底层 owner。
+        while let crate::frontend::core::types::MonoType::Ref { inner, .. } = cur {
+            cur = *inner;
+        }
         let type_name = match &cur {
             crate::frontend::core::types::MonoType::Struct(st) => st.identity.clone(),
             crate::frontend::core::types::MonoType::TypeRef(n) => n.clone(),
             _ => return None,
         };
         let method = env.get_method_binding(type_name.bare(), field)?;
-        let crate::frontend::core::types::MonoType::Fn { params, .. } = method else {
+        let crate::frontend::core::types::MonoType::Fn {
+            params,
+            return_type,
+        } = method
+        else {
             return None;
         };
         // 接收者占 params[0]（RFC-004：Type.method 首参即接收者）。
@@ -3112,7 +3164,19 @@ impl OwnershipChecker {
         };
         let recv_own = own_of(&params[0]);
         let arg_owns = params.iter().skip(1).take(arg_count).map(own_of).collect();
-        Some((root.to_string(), path, recv_own, arg_owns))
+        let summary_key = method_borrow_summary_key(type_name.bare(), field);
+        let returns_shared_borrow = matches!(
+            return_type.as_ref(),
+            crate::frontend::core::types::MonoType::Ref { .. }
+        );
+        Some(MethodReceiverInfo {
+            root: root.to_string(),
+            field_path: path,
+            recv_ownership: recv_own,
+            arg_ownerships: arg_owns,
+            summary_key,
+            returns_shared_borrow,
+        })
     }
 
     /// 接收者表达式的 (根变量, 字段路径)：`a.b` → ("a", ["b"])；
@@ -3843,7 +3907,10 @@ impl OwnershipChecker {
                     _ => Self::expr_span(func),
                 };
                 let method_sig = self.method_receiver_ownership(func, args.len(), env);
-                if let Some((root, field_path, recv_own, _arg_owns)) = &method_sig {
+                if let Some(info) = &method_sig {
+                    let root = &info.root;
+                    let field_path = &info.field_path;
+                    let recv_own = &info.recv_ownership;
                     let is_write = matches!(recv_own, ParamOwnership::WriteBorrow);
                     // 同 #312：&mut 接收者遍历期间压制消费者注册，避免写节点
                     // 被挂成既有读令牌的消费者后反向 BFS 自我标记恒 unsafe
@@ -3895,7 +3962,7 @@ impl OwnershipChecker {
                 let param_types = match table_entry {
                     Some(owns) => owns,
                     None => match &method_sig {
-                        Some((_, _, _, arg_owns)) => arg_owns.clone(),
+                        Some(info) => info.arg_ownerships.clone(),
                         None => func_name
                             .as_ref()
                             .map(|n| self.lookup_param_types(n, args.len(), env))
@@ -3958,12 +4025,30 @@ impl OwnershipChecker {
                 // 实参里嵌套的调用也可能捕获返回借用令牌；仅外层调用的绑定
                 // 才是此次调用结果的来源集合。
                 self.last_returned_borrow_tokens.clear();
-                if let Some(failure) = self.bind_call_returned_borrow(
-                    func_name.as_deref(),
-                    args,
-                    named_args,
-                    *call_span,
-                ) {
+                // 用户实例方法的摘要以类型绑定 `Type.method` 登记，调用写名是动态接收者
+                // `p.get`，不能按调用点变量名猜；用已解析 receiver 类型选规范键，
+                // 并将隐式 receiver 作为 self 实参映射。显式 `Type.get(...)` 若被
+                // typechecker 按关联/实例契约接受，则无隐式 receiver、仍查同一规范键。
+                let method_syntax = matches!(func.as_ref(), Expr::FieldAccess { .. });
+                let call_site = match (&method_sig, func.as_ref()) {
+                    (Some(info), Expr::FieldAccess { expr: receiver, .. }) => {
+                        ReturnedBorrowCallSite {
+                            callee: Some(info.summary_key.as_str()),
+                            implicit_receiver: Some(receiver.as_ref()),
+                            method_returns_borrow: info.returns_shared_borrow,
+                            strict_local_summary: true,
+                        }
+                    }
+                    _ => ReturnedBorrowCallSite {
+                        callee: func_name.as_deref(),
+                        implicit_receiver: None,
+                        method_returns_borrow: false,
+                        strict_local_summary: method_syntax,
+                    },
+                };
+                if let Some(failure) =
+                    self.bind_call_returned_borrow(call_site, args, named_args, *call_span)
+                {
                     results.push(failure);
                 }
                 results
@@ -5078,6 +5163,20 @@ impl OwnershipChecker {
         let mut results = validate_lifecycle_contracts(module, _env);
         // 摘要固定点与导出提取共用同一分析实现；这里只消费结果并报本地面诊断。
         self.fn_borrow_summaries = summarize_module_borrows(module, |name| {
+            if let Some((type_name, method)) = name.rsplit_once('.') {
+                if _env
+                    .get_method_binding(type_name, method)
+                    .is_some_and(|ty| {
+                        matches!(
+                            ty,
+                            MonoType::Fn { return_type, .. }
+                                if matches!(return_type.as_ref(), MonoType::Ref { .. })
+                        )
+                    })
+                {
+                    return true;
+                }
+            }
             _env.get_var(name).is_some_and(|poly| {
                 matches!(
                     &poly.body,

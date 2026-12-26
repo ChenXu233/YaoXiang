@@ -191,6 +191,8 @@ pub struct VarInfo {
     pub function_target: Option<String>,
     /// 调用该绑定返回的泛型函数目标键（仅由可证明的直接返回/别名传播）。
     pub return_function_target: Option<String>,
+    /// 模块命名空间绑定上的成员名 → 调用该成员返回的泛型函数目标键。
+    pub member_return_function_targets: HashMap<String, String>,
 }
 
 /// 语义定义事件：绑定期单点采集，由 TypeChecker 排空进 SemanticDB（#433/LSP 语义索引）。
@@ -428,6 +430,16 @@ impl ScopeManager {
     ) {
         if let Some(info) = self.var_info_mut_nearest(name) {
             info.return_function_target = target;
+        }
+    }
+    /// 给模块命名空间绑定登记可证明的成员返回目标（不改运行时类型面）。
+    pub fn set_module_member_return_targets(
+        &mut self,
+        name: &str,
+        targets: HashMap<String, String>,
+    ) {
+        if let Some(info) = self.var_info_mut_nearest(name) {
+            info.member_return_function_targets.extend(targets);
         }
     }
     /// 分支合流前的可见绑定目标基线（身份 → 目标）。
@@ -821,6 +833,7 @@ impl ScopeManager {
             function_declaration,
             function_target: None,
             return_function_target: None,
+            member_return_function_targets: HashMap::new(),
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -890,6 +903,7 @@ impl ScopeManager {
             function_declaration: false,
             function_target: None,
             return_function_target: None,
+            member_return_function_targets: HashMap::new(),
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -920,6 +934,7 @@ impl ScopeManager {
             function_declaration: false,
             function_target: None,
             return_function_target: None,
+            member_return_function_targets: HashMap::new(),
         };
         if self.local_scopes.is_empty() {
             self.globals.insert(name, info);
@@ -993,6 +1008,7 @@ impl ScopeManager {
             function_declaration: false,
             function_target: None,
             return_function_target: None,
+            member_return_function_targets: HashMap::new(),
         };
         if let Some(scope) = self.param_scopes.last_mut() {
             scope.insert(name, info);

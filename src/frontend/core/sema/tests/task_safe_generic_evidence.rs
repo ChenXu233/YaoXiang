@@ -915,3 +915,153 @@ main()
         result.diagnostics
     );
 }
+
+#[test]
+fn test_task_safe_generic_return_condition_early_return_rejects_local_shared() {
+    // Arrange: condition block always returns TaskSafe id before branches return any_id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+getter = () => if { return id; true } { any_id } else { any_id }
+main: () -> Void = {
+    y = getter()(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "condition early return of id must retain TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_condition_early_return_unconstrained_not_reported() {
+    // Arrange: mirror; condition block always returns unconstrained any_id before branches return id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+getter = () => if { return any_id; true } { id } else { id }
+main: () -> Void = {
+    g = getter()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "condition early return of any_id must not report TaskSafe: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_literal_if_same_target_rejects_local_shared() {
+    // Arrange: no condition early return; both reachable branches return TaskSafe id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+getter = () => if true { id } else { id }
+main: () -> Void = {
+    g = getter()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "same-target literal if must retain TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_parameter_condition_same_target_rejects_local_shared() {
+    // Arrange: non-returning parameter condition; both branches return TaskSafe id.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+getter = (cond: Bool) => if cond { id } else { id }
+main: () -> Void = {
+    g = getter(true)
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "same-target parameter-conditioned if must retain TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_generic_return_nested_condition_possible_early_return_conservative() {
+    // Arrange: condition may return unconstrained any_id, while branches return id; mixed exits must not report.
+    let source = r#"
+use std.ownership
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+getter = () => if {
+    if true { return any_id }
+    true
+} { id } else { id }
+main: () -> Void = {
+    g = getter()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let (result, _checker) = check_source_with_checker(source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "mixed possible condition/branch exits must conservatively avoid TaskSafe: {:?}",
+        result.diagnostics
+    );
+}

@@ -96,6 +96,8 @@ test_sar_shifts_negative_lhs_arithmetically	src/backends/interpreter/executor/te
 test_shr_shifts_negative_lhs_logically	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1 assert_nex1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_shr_by_zero_keeps_negative_value	src/backends/interpreter/executor/tests/shift_semantics.rs	assert_eqx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_shr_out_of_range_amount_reports_runtime_error	src/backends/interpreter/executor/tests/shift_semantics.rs	assertx2 match_panicx2	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_standard_vm_unknown_pending_task_returns_typed_scheduler_error	src/backends/interpreter/executor/tests/spawn_error_vm.rs	matchesx3 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_executor_scheduler_error_with_stack_and_render_keeps_variant_once	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 matchesx1 assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_standard_spawn_missing_dependency_returns_typed_spawn_error	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 matchesx3 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_executor_spawn_error_with_stack_keeps_variant_and_first_stack	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_executor_spawn_error_render_keeps_runtime_code_and_location_once	src/backends/interpreter/executor/tests/spawn_error_vm.rs	assert_eqx1 assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -286,6 +288,8 @@ test_yx_record_local_field_linear_handle_drops_once	src/backends/interpreter/tes
 test_yx_record_temporary_field_linear_handle_drops_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_generic_record_holder_t_move_linear_handle_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_generic_record_wrap_t_move_linear_handle_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_generic_record_field_projection_local_box_t_move_linear_handle_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_generic_record_field_projection_temporary_box_t_move_linear_handle_releases_once	src/backends/interpreter/tests/lifecycle.rs	assert_eqx2 assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_dispatch_roundtrip	src/backends/interpreter/tests/variant_guard.rs	expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_variant_tag_guard_rejects_unwrapped_value	src/backends/interpreter/tests/variant_guard.rs	assertx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
 test_weak_from_arc	src/backends/interpreter/tests/weak.rs	match_panicx1	待判	两门皆不过；断言为 match + panic! 形态，机器不判其覆盖力	待判
@@ -1123,6 +1127,20 @@ test_returned_borrow_multi_origin_wildcard_guard_keeps_earlier_arm_and_tail_sour
 test_returned_borrow_multi_origin_copied_alias_keeps_first_owner_live	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_multi_origin_copied_alias_keeps_second_owner_live	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_returned_borrow_multi_origin_copied_alias_nll_expires_all_sources	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_receiver_rejects_move_while_result_live	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_receiver_allows_unrelated_owner_move	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_receiver_allows_nll_move_after_last_use	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_receiver_path_write_invalidates	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_receiver_sibling_write_allowed	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_explicit_type_qualified_call_rejected_by_arity	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_multi_origin_maps_receiver_and_explicit_argument	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_recursive_summary_reports_e4023	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 is_somex1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_multi_origin_move_receiver_rejected	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_multi_origin_unrelated_owner_allowed	src/frontend/core/sema/layers/tests/borrow_provenance.rs	assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_same_owner_paths_reject_write_x	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_same_owner_paths_reject_write_y	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_on_static_ref_alias_maps_underlying_owner	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
+test_returned_borrow_method_result_alias_keeps_receiver_token_live	src/frontend/core/sema/layers/tests/borrow_provenance.rs	matchesx1 assertx1 helperx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_defeq_syntactic_identity_is_proved	src/frontend/core/sema/layers/tests/equivalence.rs	matchesx1 assertx2 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_defeq_generic_with_same_literal_argument_is_proved	src/frontend/core/sema/layers/tests/equivalence.rs	assertx1 is_okx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_defeq_generic_with_different_literal_argument_is_disproved	src/frontend/core/sema/layers/tests/equivalence.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1880,6 +1898,14 @@ test_task_safe_cross_module_alias_of_local_lambda_shadow_does_not_inherit_import
 test_task_safe_cross_module_renamed_import_rejects_local_shared	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_cross_module_renamed_import_accepts_explicit_int	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_cross_module_module_alias_does_not_leak_member_short_bounds	src/frontend/core/sema/tests/task_safe_cross_module.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_cross_module_qualified_getter_return_rejects_local_shared	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_cross_module_qualified_getter_return_accepts_int	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_cross_module_qualified_getter_alias_rejects_local_shared	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_cross_module_getter_alias_import_rejects_local_shared	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_cross_module_direct_import_getter_rejects_local_shared	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_cross_module_direct_import_getter_alias_rejects_local_shared	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_cross_module_plain_getter_return_not_checked	src/frontend/core/sema/tests/task_safe_cross_module.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_cross_module_unconstrained_getter_return_not_checked	src/frontend/core/sema/tests/task_safe_cross_module.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_transfer_keeps_declared_task_safe_bound	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_local_lambda_shadowing_does_not_inherit_module_bounds	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_alias_same_module_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1911,6 +1937,11 @@ test_task_safe_generic_return_inline_chain_rejects_local_shared	src/frontend/cor
 test_task_safe_generic_return_alias_getter_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_return_non_generic_target_not_checked	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_return_dynamic_parameter_not_checked	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_condition_early_return_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_condition_early_return_unconstrained_not_reported	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_literal_if_same_target_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_parameter_condition_same_target_rejects_local_shared	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_return_nested_condition_possible_early_return_conservative	src/frontend/core/sema/tests/task_safe_generic_evidence.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_method_rejects_local_shared	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_generic_method_accepts_int	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_safe_cross_module_generic_method_rejects_local_shared	src/frontend/core/sema/tests/task_safe_method_bounds.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

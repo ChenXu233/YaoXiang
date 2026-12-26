@@ -290,6 +290,14 @@ pub enum ModuleSource {
 /// 模块信息
 ///
 /// 表示一个已注册的模块，包含其导出项和元数据。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReturnedFunctionTarget {
+    /// 调用该导出后得到的泛型函数在定义模块内的导出全路径。
+    pub target: String,
+    /// 该目标函数的声明期泛型 bounds（与目标声明序对齐）。
+    pub bounds: Option<Vec<Vec<MonoType>>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ModuleInfo {
     /// 模块完整路径（如 "std.io"）
@@ -347,6 +355,8 @@ pub struct ModuleInfo {
     /// std 虚拟模块为 `None`。跨文件 `resolves_to` 的文件身份与 4.9.4 的
     /// use 项路径解析都以此为唯一来源。
     pub definition_file: Option<PathBuf>,
+    /// 导出名 → 调用该导出返回的泛型函数目标与 bounds（仅可证明的不可变 getter）。
+    pub return_function_targets: HashMap<String, ReturnedFunctionTarget>,
 }
 
 impl ModuleInfo {
@@ -366,6 +376,7 @@ impl ModuleInfo {
             native_type_arities: HashMap::new(),
             submodules: Vec::new(),
             definition_file: None,
+            return_function_targets: HashMap::new(),
         }
     }
 

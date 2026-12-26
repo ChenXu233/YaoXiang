@@ -2210,6 +2210,11 @@ enum AggregateReturnKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ParamReturnTree {
     Param(usize),
+    /// 单字段记录的按值形参经 LoadField 投影出的可移动字段；仅 field 0 受支持。
+    Projection {
+        param: usize,
+        field: usize,
+    },
     Aggregate {
         kind: AggregateReturnKind,
         slots: BTreeMap<usize, ParamReturnTree>,
@@ -2259,6 +2264,7 @@ fn collect_return_tree_params(
 ) {
     match tree {
         ParamReturnTree::Param(index) => params.push(*index),
+        ParamReturnTree::Projection { param, .. } => params.push(*param),
         ParamReturnTree::Aggregate { slots, .. } => {
             for child in slots.values() {
                 collect_return_tree_params(child, params);
@@ -2293,6 +2299,18 @@ fn generic_aggregate_return_param(
             (body.fields.len() == 1 && !body.fields[0].is_method).then(|| candidate.name.clone())
         })
         .collect();
+    let param_is_single_field_record = |origin: usize| -> bool {
+        let Some(param) = function.params.get(origin) else {
+            return false;
+        };
+        let bare = match param {
+            MonoType::Generic { name, .. } | MonoType::TypeRef(name) => name.bare(),
+            _ => return false,
+        };
+        record_constructors
+            .iter()
+            .any(|name| name.rsplit('.').next() == Some(bare))
+    };
     let mut value_trees: HashMap<u32, ParamReturnTree> = flow
         .value_origins
         .iter()
@@ -2355,6 +2373,33 @@ fn generic_aggregate_return_param(
                             changed |= record_return_tree(
                                 id.0,
                                 tree,
+                                children,
+                                &mut value_trees,
+                                &mut tree_children,
+                            );
+                        }
+                    }
+                }
+                Instruction::LoadField {
+                    dst: Operand::Value(id),
+                    src,
+                    field,
+                    ..
+                } if *field == 0 => {
+                    if let Some(ParamReturnTree::Param(origin)) =
+                        return_tree_for_operand(src, flow, &value_trees)
+                    {
+                        if param_is_single_field_record(origin) {
+                            let children = match src {
+                                Operand::Value(value) => vec![value.0],
+                                _ => Vec::new(),
+                            };
+                            changed |= record_return_tree(
+                                id.0,
+                                ParamReturnTree::Projection {
+                                    param: origin,
+                                    field: 0,
+                                },
                                 children,
                                 &mut value_trees,
                                 &mut tree_children,
@@ -2537,7 +2582,10 @@ fn generic_aggregate_return_param(
         return None;
     }
     let root = returned_root?;
-    if !matches!(root, ParamReturnTree::Aggregate { .. }) {
+    if !matches!(
+        root,
+        ParamReturnTree::Aggregate { .. } | ParamReturnTree::Projection { .. }
+    ) {
         return None;
     }
     let mut params = Vec::new();
@@ -2574,6 +2622,14 @@ fn generic_aggregate_return_param(
             | Instruction::Move { .. }
             | Instruction::Phi { .. }
             | Instruction::Ret { .. } => {}
+            Instruction::LoadField {
+                dst: Operand::Value(id),
+                ..
+            } => {
+                if !allowed_nodes.contains(&id.0) {
+                    return None;
+                }
+            }
             Instruction::NewTuple {
                 dst: Operand::Value(id),
                 ..

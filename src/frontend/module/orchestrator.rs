@@ -35,7 +35,9 @@ use crate::frontend::core::types::mono::MonoType;
 use crate::frontend::core::types::PolyType;
 use crate::frontend::module::registry::ModuleRegistry;
 use crate::frontend::module::roles;
-use crate::frontend::module::{Export, ExportKind, ModuleInfo, ModuleSource};
+use crate::frontend::module::{
+    Export, ExportKind, ModuleInfo, ModuleSource, ReturnedFunctionTarget,
+};
 use crate::middle::ModuleIR;
 use crate::util::diagnostic::Diagnostic;
 
@@ -1120,6 +1122,8 @@ pub(crate) fn extract_module_info(
     // （反推区分不了类型参数与普通类型名，会误伤 `Dict(K,V)` / `File` 等）。
     let fn_type_params = checker.generic_fn_type_params_snapshot();
     let fn_type_bounds = checker.generic_fn_type_bounds_snapshot();
+    let return_function_targets =
+        collect_returned_function_targets(ast, module_key, &fn_type_bounds);
     // 返回借用来源随导出携带：先对库自身做固定点，转发链随被调摘要闭合；
     // 无法闭合的候选保留 Unproven，导入方不会将其当作普通函数放行。
     let borrow_summaries =
@@ -1142,6 +1146,7 @@ pub(crate) fn extract_module_info(
     let vars = checker.env().vars.clone();
     let types = checker.env().types.clone();
     let mut info = ModuleInfo::new(module_key.to_string(), ModuleSource::User);
+    info.return_function_targets = return_function_targets;
     // RFC-029：导出本文件的方法绑定（如 Point.get_x），供其他文件导入类型后调用。
     info.method_bindings = checker.env().method_bindings.clone();
     // RFC-029f 改进 4（#464）：方法**重载候选**同源导出。与
@@ -1269,7 +1274,126 @@ pub(crate) fn extract_module_info(
         }
     }
 
+    info.return_function_targets
+        .retain(|name, _| info.exports.contains_key(name));
     info
+}
+
+/// 顶层不可变 getter 的静态返回目标：仅当 lambda 单尾/单 return 或别名链
+/// 证明返回某个已导出泛型函数时，携带其全路径与声明期 bounds；普通返回、
+/// 可变绑定与未知形态不产生元数据。
+fn collect_returned_function_targets(
+    ast: &Module,
+    module_key: &str,
+    fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+) -> HashMap<String, ReturnedFunctionTarget> {
+    let mut function_targets: HashMap<String, String> = HashMap::new();
+    let mut returned_targets: HashMap<String, String> = HashMap::new();
+    for stmt in &ast.items {
+        let StmtKind::Assign {
+            target,
+            value,
+            is_mut,
+            ..
+        } = &stmt.kind
+        else {
+            continue;
+        };
+        let Expr::Var(name, _) = target.as_ref() else {
+            continue;
+        };
+        let selected = if *is_mut {
+            None
+        } else if let Some(value) = value.as_deref() {
+            match value {
+                Expr::Var(source, _) => {
+                    if let Some(target) = returned_targets.get(source) {
+                        Some((true, target.clone()))
+                    } else {
+                        function_targets
+                            .get(source)
+                            .cloned()
+                            .or_else(|| {
+                                fn_type_bounds
+                                    .contains_key(source)
+                                    .then_some(source.clone())
+                            })
+                            .map(|target| (false, target))
+                    }
+                }
+                Expr::Lambda { .. } => {
+                    static_lambda_returned_target(value, fn_type_bounds, &function_targets)
+                        .map(|target| (true, target))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        function_targets.remove(name);
+        returned_targets.remove(name);
+        if let Some((is_return, target)) = selected {
+            if is_return {
+                returned_targets.insert(name.clone(), target);
+            } else {
+                function_targets.insert(name.clone(), target);
+            }
+        }
+    }
+    returned_targets
+        .into_iter()
+        .filter_map(|(name, local_target)| {
+            let bounds = fn_type_bounds.get(&local_target)?.clone();
+            let target = DefPath::item(module_key, &local_target).project();
+            Some((
+                name,
+                ReturnedFunctionTarget {
+                    target,
+                    bounds: Some(bounds),
+                },
+            ))
+        })
+        .collect()
+}
+
+fn static_lambda_returned_target(
+    expr: &Expr,
+    fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+    function_targets: &HashMap<String, String>,
+) -> Option<String> {
+    let Expr::Lambda { body, .. } = expr else {
+        return None;
+    };
+    if body.stmts.len() != 1 {
+        return None;
+    }
+    match &body.stmts[0].kind {
+        StmtKind::Return(Some(inner)) => {
+            static_returned_function_name(inner, fn_type_bounds, function_targets)
+        }
+        StmtKind::Expr(expr) => match expr.as_ref() {
+            Expr::Return(Some(inner), _) => {
+                static_returned_function_name(inner, fn_type_bounds, function_targets)
+            }
+            other => static_returned_function_name(other, fn_type_bounds, function_targets),
+        },
+        _ => None,
+    }
+}
+
+fn static_returned_function_name(
+    expr: &Expr,
+    fn_type_bounds: &HashMap<String, Vec<Vec<MonoType>>>,
+    function_targets: &HashMap<String, String>,
+) -> Option<String> {
+    let Expr::Var(name, _) = expr else {
+        return None;
+    };
+    if fn_type_bounds.contains_key(name) {
+        Some(name.clone())
+    } else {
+        function_targets.get(name).cloned()
+    }
 }
 
 /// 构造单个导出项。

@@ -289,6 +289,18 @@ impl<'a> ExpressionInferrer<'a> {
             super::super::function_alias::resolve_call_result_function_target(func, self.scope)
         {
             self.record_task_safe_call_with_args(&target, &arg_types, span);
+        } else if let crate::ast::Expr::Var(name, _) = func {
+            let bound_target = self
+                .scope
+                .get_var_info(name)
+                .and_then(|info| info.function_target.clone());
+            if let Some(target) = bound_target {
+                // 跨模块 getter 的导出返回类型可能是尚未收敛的 TypeVar；此时无法
+                // 走泛型单态化记录，但绑定上已证得泛型函数目标，仍按实参校验。
+                if !matches!(self.solver.resolve_type(&func_ty), MonoType::Fn { .. }) {
+                    self.record_task_safe_call_with_args(&target, &arg_types, span);
+                }
+            }
         }
         let explicit_task_safe_call =
             self.record_explicit_method_task_safe_call(func, args, &arg_types, named_args, span);

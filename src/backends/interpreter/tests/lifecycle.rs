@@ -5390,3 +5390,79 @@ fn test_yx_generic_record_wrap_t_move_linear_handle_releases_once() {
         "generic record wrapper must release its LinearHandle field"
     );
 }
+
+#[test]
+fn test_yx_generic_record_field_projection_local_box_t_move_linear_handle_releases_once() {
+    // Arrange：按值消费 Box(LinearHandle) 后字段投影返回 T；返回值成为唯一持有者，应恰 Drop 一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Box: (T: Type) -> Type = { value: T }
+        wrap: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)
+        unwrap: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.value }
+        main: () -> Void = {
+            resource = LinearHandle(1)
+            box = wrap(resource)
+            extracted = unwrap(box)
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic field projection from a local Box must execute without double drop or leak: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "field projected from a consumed Box must Drop its LinearHandle exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "field projected from a consumed Box must not leak"
+    );
+}
+
+#[test]
+fn test_yx_generic_record_field_projection_temporary_box_t_move_linear_handle_releases_once() {
+    // Arrange：临时 Box(LinearHandle) 直接传给 generic unwrap，返回字段 T 后应恰 Drop 一次。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Box: (T: Type) -> Type = { value: T }
+        wrap: (T: Type) -> (x: T) -> Box(T) = (x) => Box(T)(x)
+        unwrap: (T: Type) -> (b: Box(T)) -> T = (b) => { return b.value }
+        main: () -> Void = {
+            extracted = unwrap(wrap(LinearHandle(1)))
+            return
+        }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "generic field projection from a temporary Box must execute without double drop or leak: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "field projected from a temporary consumed Box must Drop its LinearHandle exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "field projected from a temporary consumed Box must not leak"
+    );
+}

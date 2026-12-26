@@ -13,7 +13,7 @@ use crate::backends::interpreter::{Frame, PendingCall, ReturnTarget};
 use crate::backends::runtime::engine::{
     sv, SyncValue, TaskCancelReason, TaskFailure, TaskMeta, TaskOutcome, TaskResult,
 };
-use crate::backends::runtime::{Runtime, RuntimeConfig};
+use crate::backends::runtime::{Runtime, RuntimeConfig, RuntimeFacadeError};
 use crate::backends::{ExecutionState, ExecutorConfig, ExecutorError, ExecutorResult};
 use crate::middle::bytecode::{BinaryOp, BytecodeFunction, CompareOp, ConstValue, Reg};
 use crate::std::NativeContext;
@@ -672,7 +672,10 @@ impl Interpreter {
     ) -> ExecutorResult<()> {
         self.rt.drive_until(target).map_err(|e| {
             let stack = self.capture_stack();
-            ExecutorError::runtime(format!("{e}"), stack)
+            match e {
+                RuntimeFacadeError::Engine(error) => ExecutorError::Scheduler(error, Some(stack)),
+                other => ExecutorError::runtime(format!("{other}"), stack),
+            }
         })
     }
 

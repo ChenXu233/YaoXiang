@@ -3127,3 +3127,429 @@ main()
         "复制别名 view 最后使用后全部多来源令牌应过期，Move pa/pb 均允许，实际: {diagnostics:?}"
     );
 }
+
+#[test]
+fn test_returned_borrow_method_receiver_rejects_move_while_result_live() {
+    // Arrange: instance method get borrows its &self receiver; moving pb while r lives conflicts.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get: (self: &Owned) -> &Int = (self) => &self.x
+main: () -> Void = {
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pb.get()
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "用户实例方法 pb.get() 返回 &self.x，live 期间 Move pb 必须 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_receiver_allows_unrelated_owner_move() {
+    // Arrange: pb.get() derives only from receiver pb; pa is unrelated.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get: (self: &Owned) -> &Int = (self) => &self.x
+main: () -> Void = {
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pb.get()
+    moved: Owned = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "方法结果只引用接收者 pb，无关 pa 的 Move 应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_receiver_allows_nll_move_after_last_use() {
+    // Arrange: r last used at value before moving receiver pb.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get: (self: &Owned) -> &Int = (self) => &self.x
+main: () -> Void = {
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pb.get()
+    value: Bool = r == 3
+    moved: Owned = pb
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "方法结果最后使用后再 Move 接收者 pb 应零诊断（NLL），实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_receiver_path_write_invalidates() {
+    // Arrange: get borrows .x of receiver; writing pb.x while r lives overlaps.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get: (self: &Owned) -> &Int = (self) => &self.x
+main: () -> Void = {
+    mut pb: Owned = Owned(3, 4, [5])
+    r: &Int = pb.get()
+    pb.x = 30
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "方法结果路径 pb.x 活在 r 期间写 pb.x 应在 `{write_line}` 行 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_receiver_sibling_write_allowed() {
+    // Arrange: get borrows only .x; sibling .y of the same receiver is disjoint.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get: (self: &Owned) -> &Int = (self) => &self.x
+main: () -> Void = {
+    mut pb: Owned = Owned(3, 4, [5])
+    r: &Int = pb.get()
+    pb.y = 40
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "方法结果只借 .x，写兄弟字段 pb.y 应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_explicit_type_qualified_call_rejected_by_arity() {
+    // Arrange: Owned.get(&pb) parses as Call(FieldAccess) but typechecker treats get as an instance
+    // method with implicit self and zero explicit params, so the extra argument is rejected E1010.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get: (self: &Owned) -> &Int = (self) => &self.x
+main: () -> Void = {
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = Owned.get(&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E1010"
+                && diagnostic.message.contains("expected 0 arguments")
+                && diagnostic.message.contains("found 1")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E2018" | "E4023")),
+        "Owned.get(&pb) 当前由typechecker按实例方法零显式参数拒绝 E1010，方法来源绑定不得误报E2018/E4023，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_multi_origin_maps_receiver_and_explicit_argument() {
+    // Arrange: method returns self.x or other.x; pa is implicit receiver, pb explicit argument.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.pick: (self: &Owned, other: &Owned) -> &Int = (self, other) => {
+    if self.x > other.x {
+        return &self.x
+    } else {
+        return &other.x
+    }
+}
+main: () -> Void = {
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pa.pick(&pb)
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "方法多来源来自 self.x/other.x；Move 显式实参 pb 应 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_recursive_summary_reports_e4023() {
+    // Arrange: recursive method has no finite summary; imported/instance call must not silently allow.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.recursive: (self: &Owned) -> &Int = (self) => self.recursive()
+main: () -> Void = {
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pb.recursive()
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E4023" && diagnostic.span.is_some() })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E2018")),
+        "递归方法摘要不可闭合，调用点必须保守 E4023 且不得误 E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_multi_origin_move_receiver_rejected() {
+    // Arrange: pick may return self.x or other.x; moving implicit receiver pa while r lives fails.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.pick: (self: &Owned, other: &Owned) -> &Int = (self, other) => {
+    if self.x > other.x { return &self.x } else { return &other.x }
+}
+main: () -> Void = {
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pa.pick(&pb)
+    moved: Owned = pa
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pa")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "方法多来源 self.x/other.x：隐式receiver pa也是可能owner，live期间Move pa应E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_multi_origin_unrelated_owner_allowed() {
+    // Arrange: method result may borrow pa (self) or pb (other), never third owner pc.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.pick: (self: &Owned, other: &Owned) -> &Int = (self, other) => {
+    if self.x > other.x { return &self.x } else { return &other.x }
+}
+main: () -> Void = {
+    pa: Owned = Owned(1, 2, [3])
+    pb: Owned = Owned(3, 4, [5])
+    pc: Owned = Owned(7, 8, [9])
+    r: &Int = pa.pick(&pb)
+    moved: Owned = pc
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "方法多来源仅含receiver pa与实参pb，无关pc的Move应零诊断，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_same_owner_paths_reject_write_x() {
+    // Arrange: method returns self.x or self.y of the same receiver; write x overlaps while r lives.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get_choice: (self: &Owned) -> &Int = (self) => if self.x > self.y { &self.x } else { &self.y }
+main: () -> Void = {
+    mut pb: Owned = Owned(8, 4, [5])
+    r: &Int = pb.get_choice()
+    pb.x = 30
+    value: Bool = r == 8
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.x = 30");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "方法多路径 self.x/self.y 活在r期间写pb.x应在 `{write_line}` 行E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_same_owner_paths_reject_write_y() {
+    // Arrange: same method set self.x/self.y; writing the other overlapping path y also fails.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get_choice: (self: &Owned) -> &Int = (self) => if self.x > self.y { &self.x } else { &self.y }
+main: () -> Void = {
+    mut pb: Owned = Owned(8, 4, [5])
+    r: &Int = pb.get_choice()
+    pb.y = 40
+    value: Bool = r == 8
+    return
+}
+main()
+"#;
+    let write_line = line_of(source, "pb.y = 40");
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018"
+                && diagnostic
+                    .span
+                    .is_some_and(|span| span.start.line == write_line)
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "方法多路径 self.x/self.y 活在r期间写pb.y应在 `{write_line}` 行E2018，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_on_static_ref_alias_maps_underlying_owner() {
+    // Arrange: rc is a statically known &Owned alias to pb; method summary must map to pb.x.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get: (self: &Owned) -> &Int = (self) => &self.x
+main: () -> Void = {
+    pb: Owned = Owned(3, 4, [5])
+    rc: &Owned = &pb
+    r: &Int = rc.get()
+    moved: Owned = pb
+    value: Bool = r == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E2018" && diagnostic.message.contains("pb")
+        }) && diagnostics
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "在静态引用别名rc=&pb上调用get，返回来源应还原pb并拒绝Move pb(E2018)，实际: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_result_alias_keeps_receiver_token_live() {
+    // Arrange: view copies r from pb.get(); reading view after Move pb must still conflict.
+    let source = r#"Owned: Type = { x: Int, y: Int, keep: Vec(Int) }
+Owned.get: (self: &Owned) -> &Int = (self) => &self.x
+main: () -> Void = {
+    pb: Owned = Owned(3, 4, [5])
+    r: &Int = pb.get()
+    view: &Int = r
+    moved: Owned = pb
+    value: Bool = view == 3
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = check_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.code == "E2018" && diagnostic.message.contains("pb") })
+            && diagnostics
+                .iter()
+                .all(|diagnostic| !matches!(diagnostic.code.as_str(), "E1002" | "E4023")),
+        "方法返回令牌复制给view后，view存活期间Move接收者pb应E2018，实际: {diagnostics:?}"
+    );
+}

@@ -7,10 +7,11 @@
 use crate::backends::common::value::{AsyncState, AsyncValue, TaskId, ValueType};
 use crate::backends::common::RuntimeValue;
 use crate::backends::interpreter::executor::Interpreter;
+use crate::backends::runtime::engine::RuntimeError;
 use crate::backends::runtime::{RuntimeConfig, RuntimeMode, SpawnError};
 use crate::backends::{Executor, ExecutorError, StackFrame};
 use crate::frontend::core::sema::MonoType;
-use crate::middle::bytecode::{BytecodeFunction, BytecodeInstr, BytecodeModule, Reg};
+use crate::middle::bytecode::{BinaryOp, BytecodeFunction, BytecodeInstr, BytecodeModule, Reg};
 use crate::util::diagnostic::render_runtime_error;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,6 +75,96 @@ fn spawn_with_forged_environment_functions() -> (BytecodeFunction, BytecodeFunct
         debug_map: HashMap::new(),
     };
     (callee, main)
+}
+
+/// `main(arg)` 直接对 `arg` 做 `Add` 强制读取：未就绪 Pending 会驱动调度器等待。
+fn force_pending_function() -> BytecodeFunction {
+    BytecodeFunction {
+        name: "main".to_string(),
+        params: vec![],
+        return_type: MonoType::Void,
+        local_count: 2,
+        local_names: HashMap::new(),
+        upvalue_count: 0,
+        instructions: vec![
+            BytecodeInstr::BinaryOp {
+                dst: Reg(1),
+                lhs: Reg(0),
+                rhs: Reg(0),
+                op: BinaryOp::Add,
+            },
+            BytecodeInstr::Return,
+        ],
+        labels: HashMap::new(),
+        debug_map: HashMap::new(),
+    }
+}
+
+#[test]
+fn test_standard_vm_unknown_pending_task_returns_typed_scheduler_error() {
+    // Arrange — Standard VM，参数是伪造的 Pending(TaskId(999))，Add 会强制读取它
+    let mut interp = standard_interpreter();
+    let main = force_pending_function();
+    let forged = forged_pending(TaskId(999));
+
+    // Act — 等待未知任务：Runtime::drive_until 返回 typed RuntimeError::DeadlockOrCycle
+    let error = interp
+        .execute_function(&main, &[forged])
+        .expect_err("forcing an unknown pending task must fail");
+
+    // Assert — 调度器 typed 错误必须保留 RuntimeError 变体、任务 ID 与调用栈
+    assert!(
+        matches!(
+            &error,
+            ExecutorError::Scheduler(RuntimeError::DeadlockOrCycle(task_id), stack)
+                if *task_id == TaskId(999)
+                    && matches!(stack, Some(frames) if frames.iter().any(|frame| frame.function_name == "main"))
+        ),
+        "unknown pending task must be ExecutorError::Scheduler(RuntimeError::DeadlockOrCycle(TaskId(999))) with caller stack, got {error:?}"
+    );
+    assert!(
+        !matches!(&error, ExecutorError::Runtime(_, _)),
+        "scheduler RuntimeError must not be flattened into ExecutorError::Runtime string, got {error:?}"
+    );
+}
+
+#[test]
+fn test_executor_scheduler_error_with_stack_and_render_keeps_variant_once() {
+    // Arrange — None 栈的 Scheduler 错误由 with_stack 补栈；模块只用于函数名栈渲染
+    let error = ExecutorError::Scheduler(RuntimeError::DeadlockOrCycle(TaskId(999)), None);
+    let stack = vec![StackFrame {
+        function_name: "main".to_string(),
+        ip: 0,
+    }];
+    let mut module = BytecodeModule::new("scheduler_error_vm".to_string());
+    module.functions.push(force_pending_function());
+
+    // Act
+    let with_stack = error.with_stack(stack);
+    let rendered = render_runtime_error(&with_stack, &module, None);
+
+    // Assert
+    assert!(
+        matches!(
+            &with_stack,
+            ExecutorError::Scheduler(RuntimeError::DeadlockOrCycle(TaskId(999)), Some(frames))
+                if frames.len() == 1 && frames[0].function_name == "main"
+        ),
+        "with_stack must keep the typed RuntimeError and attach the first stack, got {with_stack:?}"
+    );
+    assert!(
+        rendered.contains("E6007"),
+        "typed Scheduler error must keep the existing generic runtime diagnostic code pending D1, got {rendered}"
+    );
+    assert!(
+        rendered.contains("No ready tasks but target is not finished: TaskId(999)"),
+        "typed Scheduler diagnostic must retain the original RuntimeError message, got {rendered}"
+    );
+    assert_eq!(
+        rendered.matches("at main").count(),
+        1,
+        "Scheduler stack location must be rendered exactly once without duplicate stack lines, got {rendered}"
+    );
 }
 
 #[test]

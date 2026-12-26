@@ -232,7 +232,7 @@ pub enum SpawnError {
     SubmitClosed,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RuntimeError {
     #[error("Task not found: {0:?}")]
     TaskNotFound(TaskId),

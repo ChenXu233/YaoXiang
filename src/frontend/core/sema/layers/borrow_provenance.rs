@@ -12,15 +12,38 @@ use std::collections::{HashMap, HashSet};
 
 pub use crate::frontend::module::{AccessPath, BorrowOrigin, FunctionBorrowSummary};
 
-/// 顶层返回借用摘要候选：函数名、可选形参/体、定义位置与缺失原因。
-type BorrowSummaryCandidate<'a> = (&'a str, Option<(&'a [Param], &'a Block)>, Span, &'a str);
+/// 方法/关联函数摘要的稳定写名键：`Type.method`（局部单模块方法绑定空间）。
+pub fn method_borrow_summary_key(
+    type_name: &str,
+    method: &str,
+) -> String {
+    format!("{type_name}.{method}")
+}
 
-/// 为一个模块的顶层自由函数计算返回借用摘要固定点（库单文件提取与所有权层共用）。
+/// 摘要定义目标的规范键：自由函数取绑定名，`Type.method` 显式目标取方法键。
+/// 这里只做语法层候选定位；该目标是否真为已声明方法/函数由调用方的类型环境筛选。
+pub fn borrow_summary_target_key(target: &Expr) -> Option<String> {
+    match target {
+        Expr::Var(name, _) => Some(name.clone()),
+        Expr::FieldAccess { expr, field, .. } => {
+            let Expr::Var(type_name, _) = expr.as_ref() else {
+                return None;
+            };
+            Some(method_borrow_summary_key(type_name, field))
+        }
+        _ => None,
+    }
+}
+
+/// 顶层返回借用摘要候选：规范键、可选形参/体、定义位置与缺失原因。
+type BorrowSummaryCandidate<'a> = (String, Option<(&'a [Param], &'a Block)>, Span, &'a str);
+
+/// 为一个模块的自由函数与方法定义计算返回借用摘要固定点（导出提取与所有权层共用）。
 ///
-/// `returns_shared_ref(name)` 只筛选声明直接返回共享 `&T` 的已声明自由函数；
-/// 候选的逆序定义/多级转发在 ≤ 候选数轮内收敛，递归、重复候选或缺失可见
-/// 形参的候选不会取得 `SharedParams`。无法闭合的结果仍保留为 `Unproven` 条目，
-/// 以便导出方随契约携带并在导入调用点响亮拒绝。
+/// `returns_shared_ref(key)` 筛选声明直接返回共享 `&T` 的已声明目标：自由函数键为
+/// 裸名，方法键为 `Type.method`。候选的逆序定义/多级转发在 ≤ 候选数轮内收敛，
+/// 递归、重复候选或缺失可见形参的候选不会取得 `SharedParams`。无法闭合的结果
+/// 仍保留为 `Unproven` 条目，以便导出方或调用点响亮拒绝。
 pub fn summarize_module_borrows<F>(
     module: &Module,
     mut returns_shared_ref: F,
@@ -39,10 +62,10 @@ where
         else {
             continue;
         };
-        let Expr::Var(name, _) = target.as_ref() else {
+        let Some(key) = borrow_summary_target_key(target) else {
             continue;
         };
-        if !returns_shared_ref(name) {
+        if !returns_shared_ref(&key) {
             continue;
         }
         let annotated_params = match type_annotation {
@@ -65,11 +88,11 @@ where
                 "first slice requires a direct function body with visible parameters",
             ),
         };
-        candidates.push((name.as_str(), body, stmt.span, missing_reason));
+        candidates.push((key, body, stmt.span, missing_reason));
     }
     let mut name_counts: HashMap<String, usize> = HashMap::new();
     for (name, _, _, _) in &candidates {
-        *name_counts.entry((*name).to_string()).or_default() += 1;
+        *name_counts.entry(name.clone()).or_default() += 1;
     }
     let duplicate_names: HashSet<String> = name_counts
         .into_iter()
@@ -81,7 +104,7 @@ where
         let previous = computed.clone();
         let mut next = HashMap::with_capacity(candidates.len());
         for (name, body, span, missing_reason) in &candidates {
-            let summary = if duplicate_names.contains(*name) {
+            let summary = if duplicate_names.contains(name) {
                 FunctionBorrowSummary::Unproven {
                     reason:
                         "multiple same-module candidate definitions make return provenance ambiguous"
@@ -96,7 +119,7 @@ where
                     span: *span,
                 }
             };
-            next.insert((*name).to_string(), summary);
+            next.insert(name.clone(), summary);
         }
         let stable = next == previous;
         computed = next;

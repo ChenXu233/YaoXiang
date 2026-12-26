@@ -36,6 +36,13 @@ fn module_from_source(
 }
 
 fn check_entry_with_lib(source: &str) -> TypeCheckResult {
+    check_entry_against_source(LIB_SOURCE, source)
+}
+
+fn check_entry_against_source(
+    lib_source: &str,
+    source: &str,
+) -> TypeCheckResult {
     let tokens = tokenize(source).expect("entry source must tokenize");
     let parsed = parse_with_probe(&tokens, &SemanticProbe);
     assert!(
@@ -47,7 +54,7 @@ fn check_entry_with_lib(source: &str) -> TypeCheckResult {
     checker
         .env()
         .module_registry
-        .register(module_from_source("lib", LIB_SOURCE));
+        .register(module_from_source("lib", lib_source));
     checker.check_module_collect_all(
         &parsed.module,
         &TypeLevelNamespace::scan_one(&parsed.module),
@@ -457,6 +464,233 @@ main()
             .iter()
             .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
         "module alias l must not leak lib.id short-name bounds onto local id: {:?}",
+        result.diagnostics
+    );
+}
+
+const GETTER_LIB_SOURCE: &str = r#"
+id: (T: TaskSafe) -> ((x: T) -> T) = (x) => x
+plain: (x: Int) -> Int = (x) => x + 1
+any_id: (U: Type) -> ((x: U) -> U) = (x) => x
+get_id = () => id
+alias_get = get_id
+plain_get = () => plain
+any_get = () => any_id
+"#;
+
+#[test]
+fn test_task_safe_cross_module_qualified_getter_return_rejects_local_shared() {
+    // Arrange: lib's immutable getter returns generic id across module boundary.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.get_id()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "qualified imported getter must retain returned TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_qualified_getter_return_accepts_int() {
+    // Arrange: returned generic id accepts a concrete Int across module boundary.
+    let source = r#"
+use lib
+main: () -> Void = {
+    g = lib.get_id()
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "qualified imported getter returning id must accept Int: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_qualified_getter_alias_rejects_local_shared() {
+    // Arrange: lib alias_get aliases get_id, preserving its returned generic target.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.alias_get()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "qualified alias getter must retain returned TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_getter_alias_import_rejects_local_shared() {
+    // Arrange: qualified getter through module alias l returns lib.id.
+    let source = r#"
+use lib as l
+use std.ownership
+main: () -> Void = {
+    g = l.get_id()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "module alias getter must retain returned TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_direct_import_getter_rejects_local_shared() {
+    // Arrange: direct renamed getter import maker() returns lib.id.
+    let source = r#"
+use lib.{get_id as maker}
+use std.ownership
+main: () -> Void = {
+    g = maker()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "renamed getter import must retain returned TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_direct_import_getter_alias_rejects_local_shared() {
+    // Arrange: local alias of imported renamed getter also returns lib.id.
+    let source = r#"
+use lib.{get_id as maker}
+use std.ownership
+main: () -> Void = {
+    alias = maker
+    g = alias()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4001" && d.message.contains("TaskSafe")),
+        "local alias of imported getter must retain returned TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_plain_getter_return_not_checked() {
+    // Arrange: plain_get returns a non-generic function; no TaskSafe bound applies.
+    let source = r#"
+use lib
+main: () -> Void = {
+    g = lib.plain_get()
+    y = g(7)
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "plain getter return must not acquire TaskSafe bounds: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_task_safe_cross_module_unconstrained_getter_return_not_checked() {
+    // Arrange: any_get returns generic function without TaskSafe bound.
+    let source = r#"
+use lib
+use std.ownership
+main: () -> Void = {
+    g = lib.any_get()
+    y = g(ownership.LocalShared.new(7))
+    return
+}
+main()
+"#;
+
+    // Act
+    let result = check_entry_against_source(GETTER_LIB_SOURCE, source);
+
+    // Assert
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E4001" | "E4023")),
+        "unconstrained returned generic must not report TaskSafe: {:?}",
         result.diagnostics
     );
 }

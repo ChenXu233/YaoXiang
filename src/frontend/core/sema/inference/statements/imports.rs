@@ -242,6 +242,46 @@ impl StatementChecker {
                 .insert(definition_span, (file.display().to_string(), def_span));
         }
     }
+    /// 导入导出面携带的返回泛型函数目标：绑定到本地/命名空间成员，并把
+    /// 定义方声明的 bounds 按目标全路径登记到当前文件调用环境。
+    fn bind_imported_return_target(
+        &mut self,
+        local_name: &str,
+        module: &ModuleInfo,
+        export_name: &str,
+    ) {
+        let Some(target) = module.return_function_targets.get(export_name) else {
+            return;
+        };
+        self.scope
+            .set_return_function_target(local_name, Some(target.target.clone()));
+        if let Some(bounds) = &target.bounds {
+            self.generic_fn_type_bounds
+                .entry(target.target.clone())
+                .or_insert_with(|| bounds.clone());
+        }
+    }
+    fn register_module_return_targets(
+        &mut self,
+        alias: &str,
+        module: &ModuleInfo,
+    ) {
+        let mut members = HashMap::new();
+        for (name, target) in &module.return_function_targets {
+            if !module.exports.contains_key(name) {
+                continue;
+            }
+            members.insert(name.clone(), target.target.clone());
+            if let Some(bounds) = &target.bounds {
+                self.generic_fn_type_bounds
+                    .entry(target.target.clone())
+                    .or_insert_with(|| bounds.clone());
+            }
+        }
+        if !members.is_empty() {
+            self.scope.set_module_member_return_targets(alias, members);
+        }
+    }
     /// E1113（6.9.2-B / issue #558）：整体导入的**限定调用键**事实登记。
     ///
     /// 限定调用 `lib.f(y)(42)` 的被调名由判定入口的 `callee_generic_name`
@@ -370,6 +410,7 @@ impl StatementChecker {
                     false,
                     binding_span,
                 );
+                self.register_module_return_targets(module_alias, &module);
             }
             // use path as alias（#414：单/多别名统一——每个别名各绑一份模块 record）
             (None, Some(aliases)) => {
@@ -387,6 +428,7 @@ impl StatementChecker {
                         false,
                         module_alias.span,
                     );
+                    self.register_module_return_targets(&module_alias.name, &module);
                 }
                 // E1113（#558）：限定调用键与别名无关（`use lib as l` 的调用
                 // `l.f(...)` 仍按 `{path}.{f}` 查表）——整个 use 语句登记一次，
@@ -431,6 +473,7 @@ impl StatementChecker {
                     // #321 W1003：登记导入本地名（内联别名优先）
                     self.note_body_import(local_name, path_span);
                     self.import_binding(local_name, local_span, &export, &module);
+                    self.bind_imported_return_target(local_name, &module, &item.name);
                 }
             }
         }
