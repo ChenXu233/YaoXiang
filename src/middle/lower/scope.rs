@@ -567,7 +567,7 @@ impl AstToIrGenerator {
         let mut values = ssa.values;
         let pinned = ssa.pins;
         let discarded_results =
-            self.discarded_direct_call_results(&blocks, &values, &pinned, return_type)?;
+            self.discarded_call_results(&blocks, &values, &pinned, return_type)?;
         Self::clear_discarded_transfers(&mut blocks, &mut values, &discarded_results);
         // #591：值释放事实先于槽位分配——插入的 `Drop` 是普通 use，分配器与后端
         // 看到同一份事实；插入同时重编跳转目标（展平绝对下标）。

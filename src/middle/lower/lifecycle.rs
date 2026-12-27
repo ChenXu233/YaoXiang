@@ -572,7 +572,7 @@ impl AstToIrGenerator {
     /// 反向追踪无人接管的结果。仅撤销无活跃去向的 SSA 转发：普通读取、具名槽、
     /// 真正的返回与循环携带值都保留使用。混合分支按来源判断，不能按 Phi 结果
     /// 的类型给借用或局部读取补析构。
-    pub(in crate::middle) fn discarded_direct_call_results(
+    pub(in crate::middle) fn discarded_call_results(
         &self,
         blocks: &[BasicBlock],
         values: &[ValueInfo],
@@ -634,18 +634,19 @@ impl AstToIrGenerator {
                             }
                         }
                     }
-                    Instruction::Call {
-                        dst: Some(Operand::Value(id)),
-                        span,
-                        ..
-                    } if uses[id.0 as usize] == 0
-                        && self
-                            .lifecycle_method("Drop", &values[id.0 as usize].ty, "drop", *span)?
-                            .is_some() =>
-                    {
-                        discarded.insert(id.0);
+                    _ => {
+                        let Some((id, span)) = super::release::call_value_result(instruction)
+                        else {
+                            continue;
+                        };
+                        if uses[id as usize] == 0
+                            && self
+                                .lifecycle_method("Drop", &values[id as usize].ty, "drop", span)?
+                                .is_some()
+                        {
+                            discarded.insert(id);
+                        }
                     }
-                    _ => {}
                 }
             }
         }

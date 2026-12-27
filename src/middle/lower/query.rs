@@ -590,18 +590,21 @@ impl AstToIrGenerator {
                 {
                     return Some(ty.clone());
                 }
-                let ast::Expr::Var(name, _) = func.as_ref() else {
-                    return None;
-                };
-                // 构造器结果类型同样是**写名 → 身份**：经同一入口取键后原样返回，
-                // 不再按写名自造平路径（多文件下平坦名与表的身份键不同源）。
-                if let Some(identity) = self.nominal_for_written(name) {
-                    if self.struct_definitions.contains_key(&identity) {
-                        return Some(MonoType::TypeRef(identity));
+                if let ast::Expr::Var(name, _) = func.as_ref() {
+                    // 构造器结果类型同样是**写名 → 身份**：经同一入口取键后原样返回，
+                    // 不再按写名自造平路径（多文件下平坦名与表的身份键不同源）。
+                    if let Some(identity) = self.nominal_for_written(name) {
+                        if self.struct_definitions.contains_key(&identity) {
+                            return Some(MonoType::TypeRef(identity));
+                        }
                     }
                 }
-                match self.lookup_var_type(name).map(|poly| &poly.body) {
-                    Some(MonoType::Fn { return_type, .. }) => Some((**return_type).clone()),
+                // 被调表达式自身的类型经唯一递归入口解析（`Var` 臂已含局部 lambda
+                // 物化类型 `local_fn_value_types` 与具名绑定回退），不另查一套只认
+                // 裸名的表——否则 sema 尚未 zonk 收敛的局部 lambda 调用结果落 `?`，
+                // 下游用户 Drop 契约因拿不到结果类型而静默漏接。
+                match self.expr_value_type(func) {
+                    Some(MonoType::Fn { return_type, .. }) => Some(*return_type),
                     _ => None,
                 }
             }
