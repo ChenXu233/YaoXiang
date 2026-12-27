@@ -26,8 +26,8 @@ pub use mono::{
 pub use solver::TypeConstraintSolver;
 pub use substitute::{Substituter, Substitution};
 pub use trait_data::{
-    TraitBound, TraitBounds, TraitDefinition, TraitImplementation, TraitMethodImplementation,
-    TraitMethodSignature, TraitTable,
+    TaskSafeAccess, TaskSafeContract, TaskSafeOwner, TraitBound, TraitBounds, TraitDefinition,
+    TraitImplementation, TraitMethodImplementation, TraitMethodSignature, TraitTable,
 };
 pub use var::{ConstVar, TypeVar};
 

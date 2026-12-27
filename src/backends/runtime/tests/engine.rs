@@ -1,5 +1,7 @@
 //! 运行时引擎测试
 //!
+//! 并发模型规范 §6.1、RFC-008 §4、RFC-011 §2.4：只有成功提交的任务进入依赖图。
+//!
 //! 测试覆盖内容：
 //! - LocalRuntime 的任务调度
 //! - 依赖关系和 DAG 执行
@@ -9,8 +11,8 @@
 
 use crate::backends::common::value::TaskId;
 use crate::backends::runtime::engine::{
-    sv, LocalRuntime, ResourceKey, RuntimeError, TaskCancelReason, TaskMeta, TaskOutcome, TaskPoll,
-    TaskResult,
+    sv, LocalRuntime, ResourceKey, RuntimeError, SpawnError, TaskCancelReason, TaskMeta,
+    TaskOutcome, TaskPoll, TaskResult,
 };
 use std::collections::HashMap;
 use std::time::Duration;
@@ -89,6 +91,51 @@ fn budgeted_poll(
         *left = 0;
         TaskPoll::Ready(ok_i32(1))
     }
+}
+
+#[test]
+fn test_spawn_missing_dependency_leaves_graph_unchanged() {
+    // Arrange
+    let mut rt = LocalRuntime::new();
+    let key = ResourceKey::from("io");
+    let first = spawn_with_resource(&mut rt, &key);
+    let missing = TaskId(first.0 + 1);
+    let before = rt.stats();
+
+    // Act
+    let rejected = rt.spawn(TaskMeta {
+        deps: vec![first, missing],
+        resources: vec![key.clone()],
+        ..TaskMeta::default()
+    });
+
+    // Assert
+    assert!(
+        matches!(rejected, Err(SpawnError::DependencyNotFound(id)) if id == missing),
+        "submission must identify the missing dependency: {rejected:?}"
+    );
+    assert!(
+        rt.meta(missing).is_none(),
+        "a rejected task must have no node"
+    );
+    assert!(
+        rt.outcome(missing).is_none(),
+        "a rejected task must have no outcome"
+    );
+    assert_eq!(
+        rt.stats(),
+        before,
+        "rejection must leave all counts and time intact"
+    );
+    let next = spawn_with_resource(&mut rt, &key);
+    assert_eq!(
+        next, missing,
+        "a rejected submission must not consume an id"
+    );
+    assert!(
+        rt.depends_on(next, first),
+        "the preceding resource owner must not change"
+    );
 }
 
 #[test]

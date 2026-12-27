@@ -63,6 +63,7 @@ fn registry_with_user_module() -> ModuleRegistry {
             mono_type: Some(MonoType::Int(64)),
             type_params: None,
             param_names: None,
+            borrow_summary: None,
             type_payload: None,
             definition_span: None,
             predicate_def: None,

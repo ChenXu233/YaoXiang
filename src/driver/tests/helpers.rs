@@ -129,6 +129,7 @@ fn test_aggregate_resolves_named_import_request_through_alias_channel() {
         mono_type: None,
         type_params: None,
         param_names: None,
+        borrow_summary: None,
         type_payload: None,
         definition_span: None,
         predicate_def: None,

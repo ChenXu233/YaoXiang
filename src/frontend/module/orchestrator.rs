@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use crate::ast::{Expr, StmtKind};
 use crate::frontend::core::parser::{self, Module};
 use crate::frontend::core::sema::checker::TypeChecker;
+use crate::frontend::core::sema::layers::borrow_provenance::summarize_single_shared_return_with_types;
 use crate::frontend::core::sema::SemanticProbe;
 use crate::frontend::core::tokenize;
 use crate::frontend::core::types::identity::DefPath;
@@ -1189,6 +1190,7 @@ pub(crate) fn extract_module_info(
             StmtKind::Assign {
                 target,
                 type_annotation,
+                value,
                 ..
             } => {
                 if let Expr::Var(name, name_span) = target.as_ref() {
@@ -1215,6 +1217,25 @@ pub(crate) fn extract_module_info(
                             &fn_type_params,
                             Some(*name_span),
                         );
+                        if matches!(export.kind, ExportKind::Function)
+                            && matches!(export.mono_type.as_ref(), Some(MonoType::Fn { return_type, .. }) if matches!(return_type.as_ref(), MonoType::Ref { .. }))
+                        {
+                            export.borrow_summary = Some(match value.as_deref() {
+                                Some(Expr::Lambda { params, body, .. }) => {
+                                    summarize_single_shared_return_with_types(
+                                        params,
+                                        body,
+                                        export.mono_type.as_ref(),
+                                        Some(&types),
+                                    )
+                                }
+                                _ => crate::frontend::module::FunctionBorrowSummary::Unproven {
+                                    reason: "function body is not a direct lambda declaration"
+                                        .to_string(),
+                                    span: *name_span,
+                                },
+                            });
+                        }
                         export.predicate_def = predicate_def;
                         // q=0 事实随导出携带（#539）：**定义方已登记形态直读**
                         //（判据单源，不从 AST 重推）——binder 清单读签名收集期
@@ -1286,6 +1307,7 @@ fn make_export(
         mono_type: Some(ty),
         type_params,
         param_names: None,
+        borrow_summary: None,
         type_payload: None,
         definition_span,
         predicate_def: None,

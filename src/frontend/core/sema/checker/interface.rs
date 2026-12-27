@@ -237,11 +237,23 @@ impl TypeChecker {
         arg: &MonoType,
         bound: &MonoType,
     ) -> Option<bool> {
+        let bound_name = Self::mono_head_name(bound).unwrap_or_else(|| bound.type_name());
+        // TaskSafe 的三态判定由能力事实入口负责。Safe/Unsafe 可以成为确定
+        // bound 结论，Unproven 必须保留为无法判定，不能让 TraitTable 的 bool
+        // satisfies 把缺证据折叠成 false 或猜成 true。
+        if bound_name == "TaskSafe" {
+            return match crate::frontend::core::sema::task_safe::check_task_safe(arg, &self.env) {
+                crate::frontend::core::sema::task_safe::TaskSafeVerdict::Safe => Some(true),
+                crate::frontend::core::sema::task_safe::TaskSafeVerdict::Unsafe { .. } => {
+                    Some(false)
+                }
+                crate::frontend::core::sema::task_safe::TaskSafeVerdict::Unproven { .. } => None,
+            };
+        }
         // 裸 TypeRef 有两种来源：未解出的类型参数（T）与尚未解析成 Struct 的
         // 已声明类型（NoAdd）。前者查不到声明表、必须跳过；后者要按声明体取
         // 名义头继续判定。判据 = 名字在 env.types 是否有声明。
         let head = self.arg_head_name(arg)?;
-        let bound_name = Self::mono_head_name(bound).unwrap_or_else(|| bound.type_name());
         // 带实参的约束（如 `T: Iterator(Int)`）需要按接口实参维度匹配；当前
         // 实现登记表只按 impl_type 头查，无法区分同一接口的不同实例化——返回
         // 无法判定，交给后续按实参维度实现，不在本批误杀合法类型。

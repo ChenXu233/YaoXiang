@@ -289,13 +289,19 @@ test_extern_c_static_abi_emits_direct_declarations_and_cstr_marshalling	src/back
 test_extern_c_rejects_unverified_transparent_struct_abi	src/backends/llvm/tests/codegen.rs	assertx3 expectx3	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_extern_c_rejects_cross_library_symbol_collision_and_nul_bytes	src/backends/llvm/tests/codegen.rs	assertx4	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
 test_extern_c_narrow_signed_int_and_bool_emit_signext_zeroext_attributes	src/backends/llvm/tests/codegen.rs	assertx3 expectx1	病史	文件头（//! 回归背景）点名 issue/回归/缺陷/事故	留
-linear_dependency_executes_in_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
-explicit_cancel_cancels_dependents	src/backends/runtime/tests/engine.rs	matchesx2 assertx3 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
+test_spawn_missing_dependency_leaves_graph_unchanged	src/backends/runtime/tests/engine.rs	assert_eqx2 matchesx1 assertx4 is_nonex2	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
+linear_dependency_executes_in_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+explicit_cancel_cancels_dependents	src/backends/runtime/tests/engine.rs	matchesx2 assertx3 unwrapx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 cancelled_task_waits_for_control_deps_to_preserve_resource_order	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx4 unwrapx1	证明	现状锚（名字含 unchanged/anchor/guard/preserve/baseline）	留
-detects_cycle_when_adding_dependency	src/backends/runtime/tests/engine.rs	matchesx1 assertx1 unwrapx3	待判	两门皆不过；含强断言，证明门需人工复核	待判
-cooperative_time_slicing_is_fair_for_two_long_tasks	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
-standard_runtime_coop_tasks_time_slice_fairly	src/backends/runtime/tests/facade.rs	assert_eqx1 matchesx2 assertx2 unwrapx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
-standard_runtime_nested_spawn	src/backends/runtime/tests/facade.rs	matchesx1 assertx1 unwrapx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
+detects_cycle_when_adding_dependency	src/backends/runtime/tests/engine.rs	matchesx1 assertx1 unwrapx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+cooperative_time_slicing_is_fair_for_two_long_tasks	src/backends/runtime/tests/engine.rs	assert_eqx1 matchesx2 assertx2 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_embedded_spawn_rejects_unsupported_tasks_without_creating_nodes	src/backends/runtime/tests/facade.rs	matchesx2 assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_standard_spawn_rejects_unknown_dependency_without_creating_nodes	src/backends/runtime/tests/facade.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_spawn_handle_unavailable_returns_submission_error	src/backends/runtime/tests/facade.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_nested_spawn_rejection_returns_to_parent_without_stopping_drive	src/backends/runtime/tests/facade.rs	assert_eqx3 matchesx2 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_spawn_body_failure_is_a_structured_task_outcome	src/backends/runtime/tests/facade.rs	assert_eqx2 matchesx1 assertx1 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+standard_runtime_coop_tasks_time_slice_fairly	src/backends/runtime/tests/facade.rs	assert_eqx1 matchesx2 assertx2 unwrapx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+standard_runtime_nested_spawn	src/backends/runtime/tests/facade.rs	matchesx1 assertx1 unwrapx4	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 standard_runtime_dependency_ordering	src/backends/runtime/tests/facade_concurrent.rs	assert_eqx1 unwrapx6	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_task_value_local_shared_rejected_before_sync_value	src/backends/runtime/tests/task_value.rs	matchesx1 assertx2 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_task_value_nested_local_weak_rejected_recursively	src/backends/runtime/tests/task_value.rs	assertx1 expectx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1506,6 +1512,20 @@ test_user_same_named_type_identity_differs_from_std_declared	src/frontend/core/s
 test_phantom_names_file_error_carry_no_type_identity	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx3 assertx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_result_native_signatures_keep_phantom_error_flat	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx1 assertx1 expectx2 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_path_rejects_namespace_function_exports_and_accepts_types	src/frontend/core/sema/tests/std_type_identity.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_marker_registered_for_generic_constraint	src/frontend/core/sema/tests/task_safe.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_constraint_classifies_type_parameter	src/frontend/core/sema/tests/task_safe.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_generic_type_constraint_classifies_type_parameter	src/frontend/core/sema/tests/task_safe.rs	assert_eqx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_local_shared_is_unsafe	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_local_weak_is_unsafe	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_atomic_shared_int_is_safe	src/frontend/core/sema/tests/task_safe.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_atomic_shared_local_shared_is_unsafe	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_atomic_shared_ref_sync_gap_is_unproven	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_tuple_of_primitives_is_safe	src/frontend/core/sema/tests/task_safe.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_tuple_with_local_shared_is_unsafe	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_struct_with_local_shared_field_is_unsafe	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_enum_substitutes_payload_arguments	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx2 expectx2 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_unresolved_type_is_unproven	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_task_safe_function_value_without_environment_is_unproven	src/frontend/core/sema/tests/task_safe.rs	matchesx1 assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_check_result_default	src/frontend/core/sema/tests/types.rs	assertx3	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_type_check_result_with_bindings	src/frontend/core/sema/tests/types.rs	assert_eqx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_import_info_creation	src/frontend/core/sema/tests/types.rs	assert_eqx2 assertx2 is_somex1 is_nonex1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1859,6 +1879,9 @@ import_surface_exports_over_lib_over_none	src/frontend/module/roles.rs	assertx4 
 default_rules_hit_tests_dir	src/frontend/module/roles.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 custom_patterns_hit_nested_dir	src/frontend/module/roles.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 exclude_removes_from_include_subtree	src/frontend/module/roles.rs	assertx2	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
+test_borrow_summary_direct_field_projection_records_index	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_direct_parameter_survives_registry_export	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_call_forwarding_is_unproven	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_trait_contract_export_restores_same_target_and_signature	src/frontend/module/tests/lifecycle_contracts.rs	assert_eqx1 matchesx1 assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_trait_contract_export_without_proof_has_no_callable_target	src/frontend/module/tests/lifecycle_contracts.rs	assertx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_trait_contract_import_without_proof_is_unproven_with_span	src/frontend/module/tests/lifecycle_contracts.rs	helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

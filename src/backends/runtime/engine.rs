@@ -26,7 +26,7 @@ pub type SyncValue = Arc<dyn Any + Send + Sync>;
 ///
 /// 现在错误载荷**按值携带结构化错误**：
 /// - 解释器任务：`ExecutorError`（接收方 downcast 取回原错误，码与消息逐字保真）；
-/// - 调度层自身失败：消息字符串（没有解释器错误可携带的场合，如缺载荷/不支持依赖）。
+/// - 已创建任务的调度层失败：消息字符串（如缺载荷）。创建失败由 [`SpawnError`] 返回。
 ///
 /// 只有这一条通道——不存在「字符串通道 + 结构体通道」两套表示（禁令一）。
 #[derive(Debug, Clone)]
@@ -114,6 +114,29 @@ pub enum TaskCancelReason {
     },
 }
 
+/// 任务创建或提交被拒绝（RFC-011 §2.4）。只有成功创建的任务才有 [`TaskOutcome`]。
+///
+/// ```
+/// use yaoxiang::backends::common::value::TaskId;
+/// use yaoxiang::backends::runtime::{engine::{LocalRuntime, TaskMeta}, SpawnError};
+/// let mut rt = LocalRuntime::new();
+/// let meta = TaskMeta { deps: vec![TaskId(7)], ..TaskMeta::default() };
+/// assert!(matches!(rt.spawn(meta), Err(SpawnError::DependencyNotFound(TaskId(7)))),
+///         "an unknown dependency must reject the submission");
+/// ```
+#[derive(Debug, thiserror::Error)]
+pub enum SpawnError {
+    #[error("Dependency not found: {0:?}")]
+    DependencyNotFound(TaskId),
+    #[error("embedded runtime does not support deps/resources")]
+    UnsupportedMetadata,
+    #[error("embedded runtime does not support cooperative tasks")]
+    UnsupportedCooperativeTask,
+    #[error("nested task submission channel closed")]
+    SchedulerUnavailable,
+}
+
+/// Final result of an accepted task, including execution errors and cancellation.
 #[derive(Debug, Clone)]
 pub enum TaskOutcome {
     Ok(SyncValue),
@@ -175,7 +198,7 @@ impl TaskNode {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RuntimeStats {
     pub pending_count: usize,
     pub running_count: usize,
@@ -286,10 +309,7 @@ impl LocalRuntime {
     pub fn spawn(
         &mut self,
         meta: TaskMeta,
-    ) -> Result<TaskId, RuntimeError> {
-        let task_id = TaskId(self.next_id);
-        self.next_id += 1;
-
+    ) -> Result<TaskId, SpawnError> {
         // Hard deps come from explicit metadata (data dependencies).
         let hard_deps = dedup_stable(meta.deps.iter().copied());
 
@@ -317,11 +337,14 @@ impl LocalRuntime {
         let mut remaining_control = 0usize;
         let mut failed_hard = Vec::new();
         let mut cancelled_hard = Vec::new();
+        let dependency = |id: &TaskId| {
+            self.tasks
+                .get(id)
+                .ok_or(SpawnError::DependencyNotFound(*id))
+        };
 
         for dep in &hard_deps {
-            let Some(dep_node) = self.tasks.get(dep) else {
-                return Err(RuntimeError::DependencyNotFound(*dep));
-            };
+            let dep_node = dependency(dep)?;
             match dep_node.status {
                 TaskStatus::Pending | TaskStatus::Running => remaining_hard += 1,
                 TaskStatus::Cancelling => cancelled_hard.push(*dep),
@@ -335,10 +358,7 @@ impl LocalRuntime {
         }
 
         for dep in &control_deps {
-            let Some(dep_node) = self.tasks.get(dep) else {
-                return Err(RuntimeError::DependencyNotFound(*dep));
-            };
-            if !dep_node.is_finished() {
+            if !dependency(dep)?.is_finished() {
                 remaining_control += 1;
             }
         }
@@ -384,6 +404,9 @@ impl LocalRuntime {
                 Some(_) => Some(Instant::now()),
             },
         };
+        // Commit the id only after every dependency has been validated.
+        let task_id = TaskId(self.next_id);
+        self.next_id += 1;
         self.tasks.insert(task_id, node);
 
         // Link dependents.

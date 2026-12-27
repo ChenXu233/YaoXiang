@@ -10,7 +10,10 @@ use crate::backends::common::ownership::{
 };
 use crate::backends::common::RuntimeValue;
 use crate::backends::ExecutorError;
+use crate::frontend::core::types::TraitImplementation;
+use crate::frontend::core::types::{TaskSafeAccess, TaskSafeContract, TaskSafeOwner};
 use crate::std::{NativeContext, NativeExport, StdModule};
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct OwnershipModule;
@@ -18,6 +21,39 @@ pub struct OwnershipModule;
 impl StdModule for OwnershipModule {
     fn module_path(&self) -> &str {
         "std.ownership"
+    }
+
+    fn task_safe_contracts(&self) -> Vec<(TraitImplementation, TaskSafeContract)> {
+        vec![
+            (
+                TraitImplementation {
+                    trait_name: "TaskSafe".to_string(),
+                    for_type_name: "std.ownership.LocalShared".to_string(),
+                    methods: HashMap::new(),
+                },
+                TaskSafeContract::LocalOnly,
+            ),
+            (
+                TraitImplementation {
+                    trait_name: "TaskSafe".to_string(),
+                    for_type_name: "std.ownership.AtomicShared".to_string(),
+                    methods: HashMap::new(),
+                },
+                TaskSafeContract::AtomicShared {
+                    access: TaskSafeAccess::ReadOnly,
+                },
+            ),
+            (
+                TraitImplementation {
+                    trait_name: "TaskSafe".to_string(),
+                    for_type_name: "std.ownership.Weak".to_string(),
+                    methods: HashMap::new(),
+                },
+                TaskSafeContract::Weak {
+                    owner: TaskSafeOwner::AtomicShared,
+                },
+            ),
+        ]
     }
 
     fn exports(&self) -> Vec<NativeExport> {

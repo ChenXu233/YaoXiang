@@ -571,6 +571,7 @@ impl ModuleRegistry {
                 mono_type: None,
                 type_params: None,
                 param_names: None,
+                borrow_summary: None,
                 type_payload: None,
                 definition_span: None, // std 虚拟模块无源码定义位置（4.6.1）
                 predicate_def: None,   // std 虚拟子模块无谓词 def（#524 载荷面）
@@ -649,6 +650,7 @@ impl ModuleRegistry {
                         mono_type: None,
                         type_params: None,
                         param_names: None,
+                        borrow_summary: None,
                         type_payload: None,
                         definition_span: None, // std 虚拟模块无源码定义位置（4.6.1）
                         predicate_def: None,   // std 虚拟子模块无谓词 def（#524 载荷面）
@@ -722,6 +724,7 @@ mod tests {
             mono_type: Some(MonoType::Int(64)),
             type_params: None,
             param_names: None,
+            borrow_summary: None,
             type_payload: None,
             definition_span: None,
             predicate_def: None,

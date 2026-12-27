@@ -99,6 +99,7 @@ fn lib_with_sub_module() -> ModuleInfo {
         mono_type: None,
         type_params: None,
         param_names: None,
+        borrow_summary: None,
         type_payload: None,
         definition_span: None,
         predicate_def: None,

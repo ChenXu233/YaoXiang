@@ -3,6 +3,7 @@
 //! 子模块测试：
 //! - registry：模块注册表的导出面与**导出粒度**判据（#493）
 
+mod borrow_summary;
 mod lifecycle_contracts;
 mod registry;
 mod symbol;

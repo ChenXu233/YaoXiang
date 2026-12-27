@@ -71,6 +71,30 @@ pub struct TraitBound {
 
 pub type TraitBounds = Vec<TraitBound>;
 
+/// 公开的跨任务能力事实。
+///
+/// 这份元数据属于类型契约注册面；TaskSafe 消费者只匹配契约事实，不按库类型
+/// 名字猜测同步或本地语义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskSafeContract {
+    /// 该句柄只能留在创建它的任务域。
+    LocalOnly,
+    /// 该句柄的载荷必须 TaskSafe，并且访问契约必须满足指定模式。
+    AtomicShared { access: TaskSafeAccess },
+    /// 该弱句柄只能指向指定所有者契约。
+    Weak { owner: TaskSafeOwner },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskSafeAccess {
+    ReadOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskSafeOwner {
+    AtomicShared,
+}
+
 /// Trait 实现
 #[derive(Debug, Clone)]
 pub struct TraitImplementation {
@@ -86,6 +110,7 @@ pub struct TraitImplementation {
 pub struct TraitTable {
     traits: HashMap<String, TraitDefinition>,
     implementations: HashMap<(String, String), TraitImplementation>,
+    task_safe_contracts: HashMap<(String, String), TaskSafeContract>,
 }
 
 impl TraitTable {
@@ -166,6 +191,52 @@ impl TraitTable {
         }
         self.implementations.insert(key, impl_);
         true
+    }
+
+    /// 登记一条 TaskSafe 实现及其公开能力契约。
+    ///
+    /// 实现记录仍进入既有 TraitTable；契约元数据与实现记录由这一个写入口
+    /// 同步登记，避免消费者读取一份脱离 TraitImplementation 的平行名称表。
+    pub fn add_task_safe_impl(
+        &mut self,
+        impl_: TraitImplementation,
+        contract: TaskSafeContract,
+    ) -> bool {
+        if impl_.trait_name != "TaskSafe" {
+            return false;
+        }
+        let key = (impl_.trait_name.clone(), impl_.for_type_name.clone());
+        if self.implementations.contains_key(&key) || self.task_safe_contracts.contains_key(&key) {
+            return false;
+        }
+        self.implementations.insert(key.clone(), impl_);
+        self.task_safe_contracts.insert(key, contract);
+        true
+    }
+
+    /// 读取已登记类型头的 TaskSafe 契约。
+    ///
+    /// 限定名优先，随后才使用既有裸名 key 归一；未知类型返回 None，调用方必须
+    /// 将其保守处理为 Unproven。
+    pub fn task_safe_contract_for(
+        &self,
+        ty: &MonoType,
+    ) -> Option<&TaskSafeContract> {
+        let qualified = match ty {
+            MonoType::Generic { name, .. } if !name.module().is_empty() => Some(name.project()),
+            _ => None,
+        };
+        let bare = Self::trait_key(ty);
+        qualified
+            .into_iter()
+            .chain(std::iter::once(bare))
+            .find_map(|for_type| {
+                let key = ("TaskSafe".to_string(), for_type);
+                self.implementations
+                    .contains_key(&key)
+                    .then(|| self.task_safe_contracts.get(&key))
+                    .flatten()
+            })
     }
 
     pub fn get_method_impl(
@@ -551,6 +622,18 @@ impl TraitTable {
             generic_params: vec!["T".to_string()],
             span: None,
             is_marker: false,
+        });
+
+        // TaskSafe（标记 trait，RFC-011 §跨任务能力 TaskSafe）：注册只负责约束名与
+        // 泛型参数分类；三态结构判定由 sema::task_safe 完成，不接入本文件的 bool
+        // satisfies 路径，避免把未知当 false 或把 Enum 无条件放行。
+        self.add_trait(TraitDefinition {
+            name: "TaskSafe".to_string(),
+            methods: HashMap::new(),
+            parent_traits: Vec::new(),
+            generic_params: Vec::new(),
+            span: None,
+            is_marker: true,
         });
 
         // Resource（标记 trait）

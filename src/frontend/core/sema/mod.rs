@@ -10,6 +10,7 @@ use crate::ast::Module;
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::mono::{Shape, StructBody};
+use crate::std::StdModule;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -36,6 +37,9 @@ pub mod environment;
 
 // 导入面：类型名 → 提供模块的唯一来源
 pub mod import_face;
+
+// 跨任务类型能力 TaskSafe 的三态递归判定（RFC-011 §跨任务能力 TaskSafe）
+pub mod task_safe;
 
 // RFC-011b: 运算符接口与实现登记表
 pub mod operator_interfaces;
@@ -402,4 +406,10 @@ pub fn add_native_function_types(
 /// 添加标准库 traits 到环境
 pub fn add_std_traits(env: &mut environment::TypeEnvironment) {
     env.trait_table = crate::frontend::core::types::TraitTable::with_std();
+    for (implementation, contract) in crate::std::ownership::OwnershipModule.task_safe_contracts() {
+        assert!(
+            env.trait_table.add_task_safe_impl(implementation, contract),
+            "重复或非法的 std.ownership TaskSafe 契约登记"
+        );
+    }
 }

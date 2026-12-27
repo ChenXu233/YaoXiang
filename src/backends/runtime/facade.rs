@@ -3,6 +3,7 @@
 //! This layer stays decoupled from interpreter/compiler internals: it schedules
 //! generic tasks and returns type-erased (`Any`) payloads.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::util::time_compat::Instant;
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
@@ -14,10 +15,9 @@ use crossbeam_channel::{Receiver, Sender};
 
 use crate::backends::common::value::TaskId;
 
-use super::engine::{
-    LocalRuntime, RuntimeError, RuntimeStats, TaskFailure, TaskMeta, TaskOutcome, TaskPoll,
-    TaskResult,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use super::engine::{LocalRuntime, TaskFailure, TaskPoll};
+use super::engine::{RuntimeError, RuntimeStats, SpawnError, TaskMeta, TaskOutcome, TaskResult};
 
 /// Runtime mode (three-tier per RFC-008).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +88,7 @@ enum WorkerMessage {
     SpawnRequest {
         meta: TaskMeta,
         task: TaskFn,
-        respond: Sender<TaskId>,
+        respond: Sender<Result<TaskId, SpawnError>>,
     },
 }
 
@@ -106,7 +106,7 @@ impl SpawnHandle {
         &self,
         meta: TaskMeta,
         task: TaskFn,
-    ) -> Result<TaskId, RuntimeError> {
+    ) -> Result<TaskId, SpawnError> {
         let (respond_tx, respond_rx) = crossbeam_channel::bounded(1);
         self.tx
             .send(WorkerMessage::SpawnRequest {
@@ -114,10 +114,10 @@ impl SpawnHandle {
                 task,
                 respond: respond_tx,
             })
-            .map_err(|_| RuntimeError::DeadlockOrCycle(TaskId(0)))?;
+            .map_err(|_| SpawnError::SchedulerUnavailable)?;
         respond_rx
             .recv()
-            .map_err(|_| RuntimeError::DeadlockOrCycle(TaskId(0)))
+            .map_err(|_| SpawnError::SchedulerUnavailable)?
     }
 
     pub fn noop() -> Self {
@@ -169,15 +169,17 @@ impl Runtime {
         Ok(Self { inner })
     }
 
+    /// A rejected submission has no id or outcome. An accepted task can still fail
+    /// with [`TaskOutcome::Err`], even when executed synchronously.
     pub fn spawn(
         &mut self,
         meta: TaskMeta,
         task: TaskFn,
-    ) -> Result<TaskId, RuntimeFacadeError> {
+    ) -> Result<TaskId, SpawnError> {
         match &mut self.inner {
-            RuntimeInner::Embedded(rt) => Ok(rt.spawn(meta, task)),
+            RuntimeInner::Embedded(rt) => rt.spawn(meta, task),
             #[cfg(not(target_arch = "wasm32"))]
-            RuntimeInner::Standard(rt) => Ok(rt.spawn(meta, task)?),
+            RuntimeInner::Standard(rt) => rt.spawn(meta, task),
         }
     }
 
@@ -186,12 +188,10 @@ impl Runtime {
         &mut self,
         meta: TaskMeta,
         task: CoopTaskFn,
-    ) -> Result<TaskId, RuntimeFacadeError> {
+    ) -> Result<TaskId, SpawnError> {
         match &mut self.inner {
-            RuntimeInner::Embedded(_) => Err(RuntimeFacadeError::InvalidConfig(
-                "embedded runtime does not support cooperative tasks",
-            )),
-            RuntimeInner::Standard(rt) => Ok(rt.spawn_coop(meta, task)?),
+            RuntimeInner::Embedded(_) => Err(SpawnError::UnsupportedCooperativeTask),
+            RuntimeInner::Standard(rt) => rt.spawn_coop(meta, task),
         }
     }
 
@@ -276,24 +276,13 @@ impl EmbeddedRuntime {
         &mut self,
         meta: TaskMeta,
         task: TaskFn,
-    ) -> TaskId {
-        let task_id = TaskId(self.next_id);
-        self.next_id += 1;
-
-        // Embedded runtime: no DAG. Dependencies are not supported here.
-        // Hosts should select Standard/Full if they need deps/resources.
+    ) -> Result<TaskId, SpawnError> {
         if !meta.deps.is_empty() || !meta.resources.is_empty() {
-            self.outcomes.insert(
-                task_id,
-                TaskOutcome::Err(TaskFailure::message(
-                    "embedded runtime does not support deps/resources",
-                )),
-            );
-            self.stats.failed_count += 1;
-            self.stats.total_spawned += 1;
-            return task_id;
+            return Err(SpawnError::UnsupportedMetadata);
         }
 
+        let task_id = TaskId(self.next_id);
+        self.next_id += 1;
         #[cfg(not(target_arch = "wasm32"))]
         let start = Instant::now();
         let result = task(&SpawnHandle::noop());
@@ -310,7 +299,7 @@ impl EmbeddedRuntime {
         self.stats.record(&outcome, self.total_exec_time);
 
         self.outcomes.insert(task_id, outcome);
-        task_id
+        Ok(task_id)
     }
 
     fn cancel(
@@ -395,7 +384,7 @@ impl StandardRuntime {
         &mut self,
         meta: TaskMeta,
         task: TaskFn,
-    ) -> Result<TaskId, RuntimeError> {
+    ) -> Result<TaskId, SpawnError> {
         let id = self.graph.spawn(meta)?;
         if self.graph.is_complete(id) {
             // Pre-cancelled due to failed/cancelled deps.
@@ -409,7 +398,7 @@ impl StandardRuntime {
         &mut self,
         meta: TaskMeta,
         task: CoopTaskFn,
-    ) -> Result<TaskId, RuntimeError> {
+    ) -> Result<TaskId, SpawnError> {
         let id = self.graph.spawn(meta)?;
         if self.graph.is_complete(id) {
             // Pre-cancelled due to failed/cancelled deps.
@@ -550,17 +539,8 @@ impl StandardRuntime {
                     task,
                     respond,
                 } => {
-                    let id = self.graph.spawn(meta)?;
-                    if self.graph.is_complete(id) {
-                        let _ = respond.send(id);
-                    } else {
-                        self.tasks.insert(id, task);
-                        let _ = respond.send(id);
-                    }
-                    // Continue loop — the new task may be ready for dispatch.
-                    // in_flight > 0 at this point (the spawning worker is still
-                    // in-flight), so the in_flight == 0 deadlock check won't
-                    // fire. The next dispatch iteration will pick up the new task.
+                    // Rejection belongs to the submitting worker, not the drive loop.
+                    let _ = respond.send(self.spawn(meta, task));
                 }
             }
 

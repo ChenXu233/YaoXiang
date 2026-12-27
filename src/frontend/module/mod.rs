@@ -16,12 +16,15 @@
 //! 2. 支持模块搜索路径和缓存
 //! 3. 支持循环依赖检测
 
+pub mod borrow_summary;
 pub mod consistency;
 pub mod orchestrator;
 pub mod registry;
 pub mod resolver;
 pub mod roles;
 pub mod symbol;
+
+pub use borrow_summary::{AccessPath, BorrowOrigin, FunctionBorrowSummary};
 
 #[cfg(test)]
 mod tests;
@@ -99,6 +102,8 @@ pub struct Export {
     /// 重排到声明序。定义方的 `fn_param_names` 只在本模块的 IR 生成器实例里，
     /// 调用方拿不到（`FunctionIR.params` 只有类型没有名字）——所以随导出携带。
     pub param_names: Option<Vec<String>>,
+    /// 直接返回借用的来源摘要；复杂形态保持 None，由消费端保守拒绝。
+    pub borrow_summary: Option<FunctionBorrowSummary>,
     /// 类型定义导出载荷（仅 `ExportKind::Type`）：泛型模板 + 和类型变体表 +
     /// 接口实现登记。
     ///

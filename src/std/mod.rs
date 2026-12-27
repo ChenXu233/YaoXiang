@@ -49,6 +49,7 @@ use crate::backends::interpreter::ffi::FfiRegistry;
 use crate::backends::ExecutorError;
 pub use crate::frontend::core::types::eval::dependent_types::{Effect, EffectSpec};
 use crate::frontend::core::types::identity::DefPath;
+use crate::frontend::core::types::{TaskSafeContract, TraitImplementation};
 use crate::frontend::module::{Export, ExportKind, ModuleInfo, ModuleSource};
 
 /// Type alias for native function call signature
@@ -271,6 +272,11 @@ pub trait StdModule {
     /// Returns all exports declared by this module.
     fn exports(&self) -> Vec<NativeExport>;
 
+    /// 导出类型宇宙的跨任务能力事实；默认无能力契约。
+    fn task_safe_contracts(&self) -> Vec<(TraitImplementation, TaskSafeContract)> {
+        vec![]
+    }
+
     /// 导出类型族（类型宇宙的函数）。默认空——现有模块不受影响。
     fn type_families(&self) -> Vec<TypeFamilyExport> {
         vec![]
@@ -335,6 +341,7 @@ pub trait StdModule {
                 mono_type: None,
                 type_params: None,
                 param_names: None,
+                borrow_summary: None,
                 type_payload: None,
                 definition_span: None, // native std 导出无源码定义位置（4.6.1）
                 predicate_def: None,   // native std 无谓词 def（#524 载荷面）
@@ -354,6 +361,7 @@ pub trait StdModule {
                 mono_type: None,
                 type_params: None,
                 param_names: None,
+                borrow_summary: None,
                 type_payload: None,
                 definition_span: None, // native std 导出无源码定义位置（4.6.1）
                 predicate_def: None,   // native std 无谓词 def（#524 载荷面）
