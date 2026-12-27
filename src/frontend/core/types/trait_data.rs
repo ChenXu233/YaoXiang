@@ -311,11 +311,6 @@ impl TraitTable {
             MonoType::Generic { name, args } if name == "Tuple" => {
                 args.iter().all(|e| self.satisfies(trait_name, e))
             }
-            // Arc：引用计数，Clone/Dup 自动满足（原 MonoType::Arc 语义迁移）
-            MonoType::Generic { name, .. } if name == "Arc" => {
-                matches!(trait_name, "Clone" | "Dup")
-            }
-
             // 结构体：所有字段都满足
             MonoType::Struct(s) => s
                 .instantiated_fields()
@@ -816,6 +811,13 @@ impl TraitTable {
                 .bare()
                 .to_string(),
             methods: debug_fn(),
+        });
+
+        // Arc: Dup 由公开 trait 表登记；ownership/lowering 不按表示名猜复制语义。
+        self.add_impl(TraitImplementation {
+            trait_name: "Dup".to_string(),
+            for_type_name: "Arc".to_string(),
+            methods: HashMap::new(),
         });
 
         // Void: Dup + Equal + Debug（不是 Clone）

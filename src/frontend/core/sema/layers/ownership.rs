@@ -1930,11 +1930,6 @@ impl OwnershipChecker {
         match ty {
             MonoType::Ref { mutable: false, .. } => CopySemantics::Dup,
             MonoType::Ref { mutable: true, .. } => CopySemantics::Linear,
-            m if m.is_arc() => CopySemantics::Dup,
-            // #390：RFC-009 Dup 表 String/Bytes 行——运行时 String=Arc<str>、
-            // Bytes=Arc<[u8]>，clone 即引用计数 +1（复制句柄共享底层 buffer）；
-            // 解释器槽位不因 move 真销毁值，Dup 分类纯静态放行即可。
-            m if m.is_string() || m.is_bytes() => CopySemantics::Dup,
             MonoType::Int(_) | MonoType::Float(_) | MonoType::Bool | MonoType::Char => {
                 CopySemantics::ValueCopy
             }
@@ -2079,10 +2074,6 @@ impl OwnershipChecker {
         };
         let env = unsafe { &*env_ptr };
         let ty = resolve_lifecycle_type(env, &ty);
-        // 旧 String/Bytes/Arc 的表示级复制不在本切片迁移；新类型必须有实现。
-        if ty.is_string() || ty.is_bytes() || ty.is_arc() {
-            return;
-        }
         let Some(implementation) =
             find_trait_implementation(&env.trait_table, &env.module_registry, "Dup", &ty)
         else {
