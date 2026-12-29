@@ -201,6 +201,11 @@ impl StatementChecker {
         export: &Export,
         module: &ModuleInfo,
     ) {
+        if let Some(bounds) = &export.type_param_bounds {
+            self.call_bounds
+                .functions
+                .insert(binding_name.to_string(), bounds.clone());
+        }
         let ty = self.export_type(export);
         // E1113（6.9.2-B / issue #539）：导入函数与本地面**同权**——q=0 事实
         // 随 Export 跨界携带（定义方 `PolyType::const_binders` 与签名收集期
@@ -272,6 +277,11 @@ impl StatementChecker {
         module: &ModuleInfo,
     ) {
         for export in module.exports.values() {
+            if let Some(bounds) = &export.type_param_bounds {
+                self.call_bounds
+                    .functions
+                    .insert(export.full_path.clone(), bounds.clone());
+            }
             if export.const_binders.is_empty() {
                 continue;
             }

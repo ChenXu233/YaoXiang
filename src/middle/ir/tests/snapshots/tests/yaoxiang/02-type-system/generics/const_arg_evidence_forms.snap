@@ -125,7 +125,6 @@ module
     value v1: Int(64) @block0
     Load v1 <- %0
     Ret v1
-    Ret
   fn __g_l0(TypeRef("N")) -> Int(64)
     slot[0] x : Int(64) @depth1
     slot[1] N : Int(64) @depth1
@@ -136,6 +135,5 @@ module
     value v1: Int(64) @block0
     Load v1 <- %0
     Ret v1
-    Ret
   init (locals=0)
     Call %0 <- string("main") [] (def=d5)

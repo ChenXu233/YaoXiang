@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::frontend::core::sema::layers::ownership::{find_trait_implementation, TypedDrop};
+use crate::frontend::core::sema::layers::ownership::{
+    find_trait_implementation, lifecycle_fields, requires_lifecycle_call, TypedDrop,
+};
 use crate::frontend::core::types::trait_data::TraitMethodImplementation;
 use crate::frontend::core::types::MonoType;
 use crate::middle::ir::ir::{
@@ -13,7 +15,23 @@ use crate::middle::lower::AstToIrGenerator;
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 use crate::util::span::Span;
 
+/// 标志槽由当前帧分配；可空结果的退出即便静态可达也必须检查实际持有状态。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct OwnershipFlag {
+    slot: usize,
+    may_be_empty: bool,
+}
+
+pub(super) type OwnershipFlags = HashMap<usize, OwnershipFlag>;
+
 pub(in crate::middle) fn drop_guard_name(ty: &MonoType) -> String {
+    lifecycle_symbol("drop_if_owned", ty)
+}
+
+fn lifecycle_symbol(
+    role: &str,
+    ty: &MonoType,
+) -> String {
     let mut identity = String::new();
     encode_lifecycle_type(ty, &mut identity);
     let key: String = identity
@@ -21,7 +39,7 @@ pub(in crate::middle) fn drop_guard_name(ty: &MonoType) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    format!("__yx_drop_if_owned_{key}")
+    format!("__yx_{role}_{key}")
 }
 
 fn encode_lifecycle_type(
@@ -150,15 +168,12 @@ impl AstToIrGenerator {
         &self,
         drop: &TypedDrop,
     ) -> Option<usize> {
-        self.cur_locals
-            .iter()
-            .enumerate()
-            .find_map(|(slot, local)| {
-                (local.name.as_deref() == Some(drop.var.as_str())
-                    && local.scope_depth == drop.scope_depth + 1
-                    && local.origin == Some(self.cur_frame))
-                .then_some(slot)
-            })
+        // lowering 的循环包含合成作用域，深度与证明层并不同源。
+        // 用当前帧的词法绑定，不允许穿透被遮蔽的 upvalue。
+        let slot = self.lookup_local(&drop.var)?;
+        let local = self.cur_locals.get(slot)?;
+        (local.origin == Some(self.cur_frame) && local.name.as_deref() == Some(&drop.var))
+            .then_some(slot)
     }
 
     pub(in crate::middle) fn initialize_ownership_flag(
@@ -172,13 +187,7 @@ impl AstToIrGenerator {
             .typed_drops
             .values()
             .flatten()
-            .find(|drop| {
-                drop.var == name
-                    && self
-                        .cur_locals
-                        .get(slot)
-                        .is_some_and(|local| local.scope_depth == drop.scope_depth + 1)
-            })
+            .find(|drop| drop.var == name && self.local_slot_for_drop(drop) == Some(slot))
             .map(|drop| drop.ty.clone());
         let Some(ty) = planned.or_else(|| self.local_value_type(slot)) else {
             return Ok(());
@@ -188,31 +197,27 @@ impl AstToIrGenerator {
 
     pub(in crate::middle) fn initialize_ownership_flag_typed(
         &mut self,
-        name: &str,
+        _name: &str,
         slot: usize,
         ty: &MonoType,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), Diagnostic> {
-        if self
-            .lifecycle_method("Drop", ty, "drop", self.cur_span)?
-            .is_none()
-        {
+        if !self.needs_resource_call("Drop", ty) {
             return Ok(());
         }
-        self.set_ownership_flag(name, slot, true, instructions)
+        self.set_ownership_flag(slot, true, instructions);
+        Ok(())
     }
 
-    fn set_ownership_flag(
+    pub(super) fn set_ownership_flag(
         &mut self,
-        name: &str,
         slot: usize,
         value: bool,
         instructions: &mut Vec<Instruction>,
-    ) -> Result<(), Diagnostic> {
+    ) {
         let depth = self.cur_locals[slot].scope_depth;
-        let key = (depth, name.to_string());
-        let flag = match self.ownership_flags.get(&key).copied() {
-            Some(flag) => flag,
+        let flag = match self.ownership_flags.get(&slot) {
+            Some(flag) => flag.slot,
             None => {
                 let flag = self.next_local_slot();
                 while self.cur_locals.len() <= flag {
@@ -224,7 +229,13 @@ impl AstToIrGenerator {
                 }
                 self.cur_locals[flag].ty = MonoType::Bool;
                 self.cur_locals[flag].scope_depth = depth;
-                self.ownership_flags.insert(key, flag);
+                self.ownership_flags.insert(
+                    slot,
+                    OwnershipFlag {
+                        slot: flag,
+                        may_be_empty: !value,
+                    },
+                );
                 self.ownership_flag_inits.push(Instruction::Load {
                     dst: Operand::Local(flag),
                     src: Operand::Const(ConstValue::Bool(false)),
@@ -238,7 +249,6 @@ impl AstToIrGenerator {
             src: Operand::Const(ConstValue::Bool(value)),
             span: self.cur_span,
         });
-        Ok(())
     }
 
     pub(in crate::middle) fn emit_owned_drop(
@@ -255,23 +265,22 @@ impl AstToIrGenerator {
             .at(span)
             .build()
         })?;
-        let flag = self
-            .ownership_flags
-            .get(&(self.cur_locals[slot].scope_depth, drop.var.clone()))
-            .copied()
-            .ok_or_else(|| {
-                ErrorCodeDefinition::ir_internal_error(&format!(
-                    "Drop 计划缺少 {}@{} 的 owning 标志",
-                    drop.var, drop.scope_depth
-                ))
-                .at(span)
-                .build()
-            })?;
-        let call = self.typed_drop(Operand::Local(slot), drop.ty.clone(), span)?;
-        if !drop.conditional {
+        let flag = self.ownership_flags.get(&slot).copied().ok_or_else(|| {
+            ErrorCodeDefinition::ir_internal_error(&format!(
+                "Drop 计划缺少 {}@{} 的 owning 标志",
+                drop.var, drop.scope_depth
+            ))
+            .at(span)
+            .build()
+        })?;
+        let mut call = self.typed_drop(Operand::Local(slot), drop.ty.clone(), span)?;
+        if !drop.conditional && !flag.may_be_empty {
+            if let Instruction::Call { dst, .. } = &mut call {
+                *dst = Some(self.void_call_result());
+            }
             instructions.push(call);
             instructions.push(Instruction::Load {
-                dst: Operand::Local(flag),
+                dst: Operand::Local(flag.slot),
                 src: Operand::Const(ConstValue::Bool(false)),
                 span,
             });
@@ -283,18 +292,26 @@ impl AstToIrGenerator {
         }
         let guard_name = self.drop_guard_function(&drop.ty, call, span)?;
         instructions.push(Instruction::Call {
-            dst: None,
+            dst: Some(self.void_call_result()),
             func: Operand::Const(ConstValue::String(guard_name)),
-            args: vec![Operand::Local(flag), Operand::Local(slot)],
+            args: vec![Operand::Local(flag.slot), Operand::Local(slot)],
             span,
             def: None,
         });
         instructions.push(Instruction::Load {
-            dst: Operand::Local(flag),
+            dst: Operand::Local(flag.slot),
             src: Operand::Const(ConstValue::Bool(false)),
             span,
         });
         Ok(())
+    }
+
+    /// 普通调用仍需接收 Void 结果：空目的地会让字节码写回槽 0，
+    /// 复用输入则会改变已定型的局部槽或重复定义 SSA 值。
+    fn void_call_result(&mut self) -> Operand {
+        let result = self.next_temp_reg();
+        self.note_value_type(&result, MonoType::Void);
+        result
     }
 
     fn drop_guard_function(
@@ -305,7 +322,7 @@ impl AstToIrGenerator {
     ) -> Result<String, Diagnostic> {
         if let Instruction::Call { args, dst, .. } = &mut drop_call {
             *args = vec![Operand::Local(1)];
-            *dst = Some(Operand::Local(1));
+            *dst = Some(Operand::Value(ValueId(0)));
         }
         if !matches!(drop_call, Instruction::Call { .. }) {
             return Err(ErrorCodeDefinition::ir_internal_error(
@@ -341,6 +358,16 @@ impl AstToIrGenerator {
             drop_call,
             Instruction::Ret { value: None, span },
         ]);
+        let drop_block = blocks
+            .iter()
+            .find(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|inst| matches!(inst, Instruction::Call { .. }))
+            })
+            .expect("guard has a drop call")
+            .label;
         self.nested_functions.push(FunctionIR {
             name: name.clone(),
             def: None,
@@ -352,9 +379,14 @@ impl AstToIrGenerator {
                 locals: vec![
                     LocalSlot::temp_in(MonoType::Bool, self.cur_frame),
                     LocalSlot::temp_in(ty.clone(), self.cur_frame),
+                    LocalSlot::temp_in(MonoType::Void, self.cur_frame),
                 ],
-                values: Vec::new(),
-                value_slots: Vec::new(),
+                values: vec![ValueInfo {
+                    ty: MonoType::Void,
+                    debug_name: None,
+                    defining_block: drop_block,
+                }],
+                value_slots: vec![2],
             },
             generic_params: None,
         });
@@ -370,10 +402,9 @@ impl AstToIrGenerator {
             return Ok(());
         };
         if let Some(slot) = self.local_slot_for_drop(&drop) {
-            let depth = self.cur_locals[slot].scope_depth;
-            if let Some(flag) = self.ownership_flags.get(&(depth, drop.var)).copied() {
+            if let Some(flag) = self.ownership_flags.get(&slot) {
                 instructions.push(Instruction::Load {
-                    dst: Operand::Local(flag),
+                    dst: Operand::Local(flag.slot),
                     src: Operand::Const(ConstValue::Bool(false)),
                     span: source_span,
                 });
@@ -485,17 +516,134 @@ impl AstToIrGenerator {
                 .unwrap_or(use_span))
             .build()
         })?;
-        if method.target.as_deref().is_none_or(str::is_empty)
-            || !matches!(method.signature, MonoType::Fn { .. })
+        if !method.proves_lifecycle(trait_name) || !matches!(method.signature, MonoType::Fn { .. })
         {
-            return Err(ErrorCodeDefinition::ir_internal_error(&format!(
-                "{}({}) 的 {} 契约缺少有效 target 或函数签名",
-                trait_name, ty, method_name
-            ))
-            .at(method.span.unwrap_or(use_span))
+            return Err(ErrorCodeDefinition::unproven_general(
+                &format!("{trait_name}({ty}) {method_name}"),
+                "missing execution contract for the selected target",
+            )
+            .at(use_span)
             .build());
         }
         Ok(Some(method.clone()))
+    }
+
+    fn needs_resource_call(
+        &self,
+        operation: &str,
+        ty: &MonoType,
+    ) -> bool {
+        self.type_result.as_deref().is_some_and(|result| {
+            requires_lifecycle_call(&result.trait_table, &self.registry, operation, ty)
+        })
+    }
+
+    /// 聚合操作由字段契约合成普通函数。先查显式实现，不能再额外结算同一批字段。
+    fn resource_target(
+        &mut self,
+        operation: &str,
+        ty: &MonoType,
+        span: Span,
+    ) -> Result<Option<String>, Diagnostic> {
+        if !self.needs_resource_call(operation, ty) {
+            return Ok(None);
+        }
+        let duplicate = operation == "Dup";
+        let method = if duplicate { "dup" } else { "drop" };
+        if let Some(implementation) = self.lifecycle_method(operation, ty, method, span)? {
+            return Ok(implementation.target);
+        }
+        let name = lifecycle_symbol(&format!("fields_{method}"), ty);
+        if self.nested_functions.iter().any(|f| f.name == name) {
+            return Ok(Some(name));
+        }
+        let mut instructions = vec![Instruction::Load {
+            dst: Operand::Local(0),
+            src: Operand::Arg(0),
+            span,
+        }];
+        let mut locals = vec![LocalSlot::temp_in(ty.clone(), self.cur_frame)];
+        let mut items = Vec::new();
+        let mut values = Vec::new();
+        let mut value_slots = Vec::new();
+        for (field, field_ty) in lifecycle_fields(ty).into_iter().enumerate() {
+            let target = self.resource_target(operation, &field_ty, span)?;
+            if !duplicate && target.is_none() {
+                continue;
+            }
+            let input = Operand::Local(locals.len());
+            locals.push(LocalSlot::temp_in(field_ty.clone(), self.cur_frame));
+            instructions.push(Instruction::LoadField {
+                dst: input.clone(),
+                src: Operand::Local(0),
+                field,
+                span,
+            });
+            let output = if let Some(target) = target {
+                let result_ty = if duplicate { field_ty } else { MonoType::Void };
+                let dst = Operand::Value(ValueId(values.len() as u32));
+                value_slots.push(locals.len());
+                locals.push(LocalSlot::temp_in(result_ty.clone(), self.cur_frame));
+                values.push(ValueInfo {
+                    ty: result_ty,
+                    defining_block: 0,
+                    debug_name: None,
+                });
+                instructions.push(Instruction::Call {
+                    dst: Some(dst.clone()),
+                    func: Operand::Const(ConstValue::String(target)),
+                    args: vec![input],
+                    span,
+                    def: None,
+                });
+                dst
+            } else {
+                input
+            };
+            if duplicate {
+                items.push(output);
+            }
+        }
+        let value = if duplicate {
+            let dst = Operand::Local(locals.len());
+            locals.push(LocalSlot::temp_in(ty.clone(), self.cur_frame));
+            instructions.push(match ty {
+                MonoType::Struct(st) => Instruction::CreateStruct {
+                    dst: dst.clone(),
+                    type_name: st.identity.project(),
+                    fields: items,
+                    span,
+                },
+                _ => Instruction::NewTuple {
+                    dst: dst.clone(),
+                    items,
+                    span,
+                },
+            });
+            Some(dst)
+        } else {
+            None
+        };
+        instructions.push(Instruction::Ret { value, span });
+        self.nested_functions.push(FunctionIR {
+            name: name.clone(),
+            def: None,
+            params: vec![ty.clone()],
+            return_type: if duplicate {
+                ty.clone()
+            } else {
+                MonoType::Void
+            },
+            body: FunctionBody::Code {
+                blocks: crate::middle::ir::ir::partition_blocks(instructions),
+                entry: 0,
+                locals,
+                values,
+                value_slots,
+            },
+            generic_params: None,
+        });
+        Ok(Some(name))
     }
 
     /// 仅消费所有权层登记的精确复制点；普通 Var 读取仍走 Load。
@@ -509,8 +657,8 @@ impl AstToIrGenerator {
         let Some(ty) = self.release_plan.dup_type(source_span).cloned() else {
             return Ok(false);
         };
-        let method = self
-            .lifecycle_method("Dup", &ty, "dup", source_span)?
+        let target = self
+            .resource_target("Dup", &ty, source_span)?
             .ok_or_else(|| {
                 ErrorCodeDefinition::ir_internal_error(
                     "Dup 复制点缺少已证明实现（证明事实不得由 lowering 伪造）",
@@ -518,7 +666,6 @@ impl AstToIrGenerator {
                 .at(source_span)
                 .build()
             })?;
-        let target = method.target.expect("lifecycle_method checked target");
         self.note_value_type(&source, ty.clone());
         self.note_value_type(&result, ty);
         instructions.push(Instruction::Call {
@@ -635,14 +782,11 @@ impl AstToIrGenerator {
                         }
                     }
                     _ => {
-                        let Some((id, span)) = super::release::call_value_result(instruction)
-                        else {
+                        let Some((id, _)) = super::release::owned_value_result(instruction) else {
                             continue;
                         };
                         if uses[id as usize] == 0
-                            && self
-                                .lifecycle_method("Drop", &values[id as usize].ty, "drop", span)?
-                                .is_some()
+                            && self.needs_resource_call("Drop", &values[id as usize].ty)
                         {
                             discarded.insert(id);
                         }
@@ -714,19 +858,17 @@ impl AstToIrGenerator {
 
     /// 将一个释放事实降级为普通 Drop 调用；未声明 Drop 的旧类型保持通用 Drop。
     pub(in crate::middle) fn typed_drop(
-        &self,
+        &mut self,
         source: Operand,
         ty: MonoType,
         span: Span,
     ) -> Result<Instruction, Diagnostic> {
-        let Some(method) = self.lifecycle_method("Drop", &ty, "drop", span)? else {
+        let Some(target) = self.resource_target("Drop", &ty, span)? else {
             return Ok(Instruction::Drop { src: source, span });
         };
         Ok(Instruction::Call {
-            dst: Some(source.clone()),
-            func: Operand::Const(ConstValue::String(
-                method.target.expect("lifecycle_method checked target"),
-            )),
+            dst: None,
+            func: Operand::Const(ConstValue::String(target)),
             args: vec![source],
             span,
             def: None,
@@ -735,7 +877,7 @@ impl AstToIrGenerator {
 
     /// 只有已证明的 Dup、Consume 移动和丢弃结果执行用户 Drop，普通读取保留活性标记。
     pub(in crate::middle) fn lower_value_drops(
-        &self,
+        &mut self,
         blocks: &mut [BasicBlock],
         values: &mut Vec<ValueInfo>,
         discarded_results: &HashSet<u32>,
@@ -776,6 +918,89 @@ impl AstToIrGenerator {
                 owned_values.entry(*id).or_insert_with(|| info.ty.clone());
             }
         }
+        // 新建资源在最后使用处结算；若它被写入聚合或存储槽，后者接管。
+        for instruction in blocks.iter().flat_map(|block| &block.instructions) {
+            if let Some((id, _)) = super::release::owned_value_result(instruction) {
+                let ty = &values[id as usize].ty;
+                if self.needs_resource_call("Drop", ty) {
+                    owned_values.entry(id).or_insert_with(|| ty.clone());
+                }
+            }
+        }
+        // 所有权沿 SSA 转交，不沿普通读取转交。集合只增长，每个值最多新增一次；
+        // 即使有循环 Phi 也不会在源和目标之间反复搬动同一条事实。
+        let mut transferred = HashSet::new();
+        loop {
+            let before = owned_values.len();
+            for instruction in blocks.iter().flat_map(|block| &block.instructions) {
+                match instruction {
+                    Instruction::NewTuple { items, .. }
+                    | Instruction::CreateStruct { fields: items, .. } => {
+                        transferred.extend(items.iter().filter_map(|item| match item {
+                            Operand::Value(id) => Some(id.0),
+                            _ => None,
+                        }));
+                    }
+                    Instruction::StoreField {
+                        src: Operand::Value(src),
+                        ..
+                    }
+                    | Instruction::StoreIndex {
+                        src: Operand::Value(src),
+                        ..
+                    }
+                    | Instruction::Store {
+                        dst: Operand::Global(_),
+                        src: Operand::Value(src),
+                        ..
+                    } => {
+                        // 普通 Store(Local) 仅写表达式临时槽；只有移动才交接其析构责任。
+                        transferred.insert(src.0);
+                    }
+                    Instruction::Move {
+                        src: Operand::Value(src),
+                        dst,
+                        ..
+                    } => {
+                        let Some(ty) = owned_values.get(&src.0).cloned() else {
+                            continue;
+                        };
+                        match dst {
+                            Operand::Value(id) => {
+                                owned_values.entry(id.0).or_insert(ty);
+                            }
+                            Operand::Local(_) | Operand::Global(_) => {}
+                            _ => continue,
+                        }
+                        transferred.insert(src.0);
+                    }
+                    Instruction::Phi {
+                        dst: Operand::Value(dst),
+                        incoming,
+                        ..
+                    } => {
+                        let Some((_, Operand::Value(first))) = incoming.first() else {
+                            continue;
+                        };
+                        let Some(ty) = owned_values.get(&first.0) else {
+                            continue;
+                        };
+                        if incoming.iter().all(|(_, src)| matches!(src, Operand::Value(id) if owned_values.get(&id.0) == Some(ty))) {
+                            let ty = ty.clone();
+                            owned_values.entry(dst.0).or_insert(ty);
+                            for (_, src) in incoming {
+                                if let Operand::Value(id) = src { transferred.insert(id.0); }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if before == owned_values.len() {
+                break;
+            }
+        }
+        owned_values.retain(|id, _| !transferred.contains(id));
         for block in blocks {
             for instruction in &mut block.instructions {
                 let Instruction::Drop { src, span } = instruction else {

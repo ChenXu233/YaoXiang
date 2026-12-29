@@ -114,9 +114,7 @@ impl TypeChecker {
             {
                 if else_branch.is_none()
                     && else_if_branches.is_empty()
-                    && crate::frontend::core::sema::layers::termination::block_diverges(
-                        &then_branch.stmts,
-                    )
+                    && crate::ast::block_diverges(&then_branch.stmts)
                 {
                     if let Some(guard) =
                         crate::frontend::core::sema::layers::termination::negate_guard(condition)

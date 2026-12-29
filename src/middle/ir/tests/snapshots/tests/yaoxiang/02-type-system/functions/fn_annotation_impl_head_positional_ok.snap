@@ -10,7 +10,6 @@ module
     Load %1 <- arg%1
     Load v1 <- %0
     Ret v1
-    Ret
   fn main() -> Void
     locals_total=3
     values_total=7

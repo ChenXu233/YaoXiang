@@ -92,55 +92,7 @@ impl AstToIrGenerator {
         // env / 形参槽区间（实测：list_ops 的 reduce 断言在分配器落地后翻红）。
         frame.temp_high_water = local_var_start;
 
-        // 处理函数体语句（RFC-010a 规则①：尾表达式给出 lambda 的值）。
-        // 此前无条件逐语句生成、末尾补 `Ret(None)`，导致块体内的
-        // `() => 7` 返回值被丢弃（`mk: () -> (() -> Int) = { () => 7 }` 得 void）。
-        let last_idx = body.stmts.len().checked_sub(1);
-        let mut tail_handled = false;
-        for (i, stmt) in body.stmts.iter().enumerate() {
-            // 语句边界设定当前 span，供本条语句的所有指令构造就地捕获
-            frame.set_cur_span(stmt.span);
-            if Some(i) == last_idx {
-                let result_reg = frame.next_temp_reg();
-                if frame.generate_tail_stmt_ir(
-                    stmt,
-                    result_reg.clone(),
-                    &mut instructions,
-                    constants,
-                )? {
-                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
-                    // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
-                    // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
-                    //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
-                    // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-                    instructions.push(Instruction::Ret {
-                        value: Some(result_reg.clone()),
-                        span: frame.cur_span,
-                    });
-                    frame.set_cur_span(stmt.span);
-                    tail_handled = true;
-                    break;
-                }
-            }
-            frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // Release: 语句边界消费释放计划（PlanId 键控）
-            frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-            frame.set_cur_span(stmt.span);
-        }
-
-        // 尾位置无值（末位为语句 / 空体）时补 Ret(None)
-        if !tail_handled {
-            let has_ret = instructions
-                .iter()
-                .any(|inst| matches!(inst, Instruction::Ret { value: _, span: _ }));
-            if !has_ret {
-                instructions.push(Instruction::Ret {
-                    value: None,
-                    span: frame.cur_span,
-                });
-            }
-        }
+        frame.generate_callable_body_ir(&body.stmts, &mut instructions, constants)?;
 
         // 退出作用域
         frame.exit_scope();

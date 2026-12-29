@@ -1,6 +1,6 @@
 //! 可跨模块携带的返回借用来源摘要 — RFC-009 §2.2 / RFC-009a 导出签名。
 //!
-//! 只保存符号性来源（相对形参序号/名 + 字段路径）与本地分析结论，不含 AST、
+//! 只保存相对形参序号、字段路径及本地分析结论，不含 AST、
 //! BrandId 或 CFG，供 `Export`、导入面与调用点所有权实例化共用同一模型。
 
 use crate::util::span::Span;
@@ -50,9 +50,7 @@ impl AccessPath {
     }
 }
 
-/// 返回值借用的相对来源：第 `param_index` 个形参（名为 `param_name`）的 `path` 投影。
-///
-/// 保存形参名是为了在调用点同时支持按位置与具名实参，不能按调用实参顺序猜。
+/// 返回借用的来源形参序号与路径；调用点用声明的参数槽位还原实参。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BorrowOrigin {
     pub param: usize,

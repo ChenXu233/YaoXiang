@@ -1587,6 +1587,451 @@ fn test_branch_guard_scope_balanced() {
     );
 }
 
+/// RFC-009a：返回借用只冻结仍被使用的实际所有者及其重叠路径。
+fn returned_borrow_diagnostics(source: &str) -> Vec<crate::util::diagnostic::Diagnostic> {
+    let mut checker = crate::frontend::core::sema::checker::TypeChecker::new("borrow_paths");
+    let module = parse_module(source);
+    checker
+        .check_module(
+            &module,
+            &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&module),
+        )
+        .diagnostics
+}
+
+#[test]
+fn test_returned_borrow_mismatched_branch_origin() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+probe: (side: Bool) -> Void = {
+    mut p = Point(1, 2)
+    q = Point(3, 4)
+    r = if side { get_x(&p) } else { get_x(&q) }
+    p.x = 9
+    v = r
+    return
+}"#;
+
+    // Act
+    let result = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        result.iter().any(|d| d.code == "E4023" && d.span.is_some()),
+        "a path through p may remain live; expected E4023: {result:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_same_branch_origin() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+probe: (side: Bool) -> Void = {
+    mut p = Point(1, 2)
+    q = Point(3, 4)
+    r = if side { get_x(&p) } else { get_x(&p) }
+    p.x = 9
+    v = r
+    return
+}"#;
+
+    // Act
+    let result = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        result.iter().any(|d| d.code == "E2018" && d.span.is_some()),
+        "a path through p may remain live; expected E2018: {result:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_zero_trip_rebinding() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+probe: (side: Bool) -> Void = {
+    mut p = Point(1, 2)
+    q = Point(3, 4)
+    mut r = get_x(&p)
+    while side { r = get_x(&q); break }
+    p.x = 9
+    v = r
+    return
+}"#;
+
+    // Act
+    let result = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        result.iter().any(|d| d.code == "E4023" && d.span.is_some()),
+        "a path through p may remain live; expected E4023: {result:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_conditional_rebinding() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+probe: (side: Bool) -> Void = {
+    mut p = Point(1, 2)
+    q = Point(3, 4)
+    mut r = get_x(&p)
+    if side { r = get_x(&q) }
+    p.x = 9
+    v = r
+    return
+}"#;
+
+    // Act
+    let result = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        result.iter().any(|d| d.code == "E4023" && d.span.is_some()),
+        "a path through p may remain live; expected E4023: {result:?}"
+    );
+}
+
+/// RFC-009a §活性与 RFC-027 §8：回边守卫不能靠裸求解器结果解除返回借用。
+#[test]
+fn test_returned_borrow_loop_guard_cannot_reuse_stale_assumptions() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+probe: () -> Void = {
+    mut p = Point(1, 2)
+    r = get_x(&p)
+    mut i = 0
+    while i < 3 {
+        v = r
+        i = i + 1
+        if i == 3 { p.x = 9; i = 0 }
+    }
+    return
+}"#;
+
+    // Act
+    let result = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        result
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E2018" | "E4023") && d.span.is_some()),
+        "the back edge can reuse the borrowed value after the write: {result:?}"
+    );
+}
+
+/// RFC-009a：仅可达且令牌已出生的路径能使赋值与后继使用冲突。
+#[test]
+fn test_returned_borrow_branch_returns_before_later_read() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+probe: (side: Bool) -> Void = {
+    mut p = Point(1, 2)
+    r = get_x(&p)
+    if side { p.x = 9; return }
+    v = r
+    return
+}"#;
+
+    // Act
+    let result = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        result.is_empty(),
+        "no live borrow on the write path: {result:?}"
+    );
+}
+
+/// RFC-009a：仅可达且令牌已出生的路径能使赋值与后继使用冲突。
+#[test]
+fn test_returned_borrow_branch_write_before_own_borrow() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+probe: (side: Bool) -> Void = {
+    mut p = Point(1, 2)
+    r = if side { get_x(&p) } else { p.x = 9; get_x(&p) }
+    v = r
+    return
+}"#;
+
+    // Act
+    let result = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        result.is_empty(),
+        "no live borrow on the write path: {result:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_same_field_invalidates() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+main: () -> Void = {
+    mut p = Point(1, 2)
+    r = get_x(&p)
+    p.x = 9
+    v = r
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "overlapping live borrow or escape must be rejected with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_sibling_field_survives() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+main: () -> Void = {
+    mut p = Point(1, 2)
+    r = get_x(&p)
+    p.y = 9
+    v = r
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "a disjoint or dead borrow must not block the write: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_root_overwrite_invalidates() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+main: () -> Void = {
+    mut p = Point(1, 2)
+    r = get_x(&p)
+    p = Point(3, 4)
+    v = r
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "overlapping live borrow or escape must be rejected with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_named_arguments_follow_declaration() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get: (other: &Point, p: &Point) -> &Int = (other, p) => &p.x
+main: () -> Void = {
+    mut p = Point(1, 2)
+    q = Point(4, 5)
+    r = get(p = &p, other = &q)
+    p.x = 9
+    v = r
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "overlapping live borrow or escape must be rejected with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_by_value_parameter_escapes() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: Point) -> &Int = (p) => &p.x
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "overlapping live borrow or escape must be rejected with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_write_after_last_use_is_legal() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &Point) -> &Int = (p) => &p.x
+main: () -> Void = {
+    mut p = Point(1, 2)
+    r = get_x(&p)
+    val = r
+    p.x = 9
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "a disjoint or dead borrow must not block the write: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_returned_borrow_parent_overwrite_invalidates() {
+    // Arrange
+    let source = r#"Pair: Type = { a: Int, b: Int }
+Outer: Type = { tag: Int, inner: Pair }
+get_x: (p: &Pair) -> &Int = (p) => &p.a
+main: () -> Void = {
+    mut p = Outer(0, Pair(1, 2))
+    r = get_x(&p.inner)
+    p.inner = Pair(3, 4)
+    v = r
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "overlapping live borrow or escape must be rejected with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_typed_drop_bound_calldyn_local_registered() {
+    // Arrange: 局部 lambda 的 CallDyn 结果绑定给具名局部 kept，所有权层应为其作用域出口登记类型化 Drop 事实。
+    // 条款：RFC-009 §3.2「Drop 与释放」——拥有资源的值在其作用域正常结束时执行一次 Drop（含动态调用产生的值）。
+    fn plan_for(source: &str) -> crate::frontend::core::sema::layers::ownership::ReleasePlan {
+        let tokens = crate::frontend::core::lexer::tokenize(source)
+            .expect("typed Drop probe source must tokenize");
+        let parsed = crate::frontend::core::parser::parse_with_probe(
+            &tokens,
+            &crate::frontend::core::sema::probe::SemanticProbe,
+        );
+        assert!(
+            !parsed.has_errors,
+            "typed Drop probe source must parse: {:?}",
+            parsed.errors
+        );
+        let mut checker =
+            crate::frontend::core::sema::checker::TypeChecker::new("typed_drop_calldyn_owner");
+        let result = checker.check_module(
+            &parsed.module,
+            &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&parsed.module),
+        );
+        assert!(
+            result.diagnostics.is_empty(),
+            "typed Drop probe source must typecheck: {:?}",
+            result.diagnostics
+        );
+        result.release_plan
+    }
+
+    let source = r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = self,
+            drop = self,
+        }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = { return ProbeHandle(self.value) }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { return }
+        main: () -> Void = {
+            make_fn = () => { return ProbeHandle(1) }
+            kept = make_fn()
+            return
+        }
+    "#;
+
+    // Act
+    let plan = plan_for(source);
+    let kept_drops: Vec<&crate::frontend::core::sema::layers::ownership::TypedDrop> = plan
+        .typed_drops
+        .values()
+        .flatten()
+        .filter(|drop| drop.var == "kept")
+        .collect();
+
+    // Assert
+    assert_eq!(
+        kept_drops.len(),
+        1,
+        "typed_drops must register exactly one typed Drop for local kept: typed={:?}, generic={:?}",
+        plan.typed_drops,
+        plan.drops
+    );
+    assert_eq!(
+        kept_drops[0].ty.type_name(),
+        "ProbeHandle",
+        "typed Drop fact for kept must carry concrete result type ProbeHandle: {:?}",
+        kept_drops[0].ty
+    );
+    assert!(
+        !crate::frontend::core::types::substitute::contains_type_vars(&kept_drops[0].ty),
+        "typed Drop fact for kept must not contain unresolved TypeVars: {:?}",
+        kept_drops[0].ty
+    );
+}
+
 #[test]
 fn test_check_ownership_entry_proves_valid_module() {
     // Arrange: 带 if 的合法模块——经证明管线入口 check_ownership 检查

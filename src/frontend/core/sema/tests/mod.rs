@@ -63,5 +63,6 @@ mod signature;
 mod smt_untranslatable;
 mod std_type_identity;
 mod task_safe;
+mod task_safe_calls;
 mod types;
 mod witness_fields;

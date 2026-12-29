@@ -26,7 +26,6 @@ module
     Load v5 <- %2
     Ret v5
     Drop %1
-    Ret v5
   fn countdown(Int(64)) -> Int(64)
     slot[0] n : Int(64) @depth1
     slot[1] i : Int(64) @depth1
@@ -58,7 +57,6 @@ module
     Load v7 <- %2
     Ret v7
     Drop %1
-    Ret v7
   fn main() -> Void
     locals_total=3
     values_total=18

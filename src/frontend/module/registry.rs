@@ -305,24 +305,29 @@ impl ModuleRegistry {
         None
     }
 
-    /// std 模块导出的**类型名 → 提供模块键**（导入面的 std 基线，D-5 ④）。
-    ///
-    /// std 的类型名在每个单元都可见（与 `TypeChecker::new` 注入全部 std 方法
-    /// 绑定同源），故它们不是「导入」而是**基线**。按（类型名，模块键）升序返回：
-    /// 两个 std 模块导出同名类型时由建表侧 first-wins，升序保证同输入同结果。
+    /// 已声明的全部 std 类型（含原生名义类型）及其定义单元，按类型名、模块键排序。
+    /// 装配具体作用域时用 `std_type_origins_in` 限定 native 声明的可见性。
     pub fn std_type_origins(&self) -> Vec<(String, String)> {
+        self.std_type_origins_in(|_| true)
+    }
+
+    /// 嵌入的 std 声明属于公共基线；原生句柄只对定义单元和实际导入它的单元可见。
+    /// 否则同名的历史原生签名和用户注解会在没有导入时被重新解释。
+    pub(crate) fn std_type_origins_in(
+        &self,
+        visible: impl Fn(&str) -> bool,
+    ) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
         for (path, module) in &self.modules {
             if module.source != ModuleSource::Std {
                 continue;
             }
             for (name, export) in &module.exports {
-                // 类型身份「凡有模块且经 TypeDefinition 声明的类型一律携带模块」：
-                // 判据是**有声明**（mono_type 来自 yx 声明），不是 kind==Type。
-                // 幻名与类型族导出（std 的 File / Error / IsTrue / Assert）同样是
-                // ExportKind::Type，但 mono_type=None——它们不构成类型身份，
-                // 不进本基线（保持平路径）。
-                if export.kind == ExportKind::Type && export.mono_type.is_some() {
+                // 幻名与类型族没有声明体，不构成名义身份。
+                if export.kind == ExportKind::Type
+                    && export.mono_type.is_some()
+                    && (module.is_yx_defined_export(name) || visible(path))
+                {
                     out.push((name.clone(), path.clone()));
                 }
             }
@@ -351,25 +356,18 @@ impl ModuleRegistry {
             }
         }
 
-        // 尝试分割路径：最后一部分是导出名，前面是模块路径
-        if let Some(dot_pos) = full_path.rfind('.') {
-            let module_path = &full_path[..dot_pos];
-            let export_name = &full_path[dot_pos + 1..];
-
-            if let Some(module) = self.modules.get(module_path) {
-                if let Some(export) = module.get_export(export_name) {
-                    return Ok(export);
-                }
-                return Err(ModuleError::ExportNotFound {
+        if let Some((module, export_name)) = self.split_qualified(full_path) {
+            return module
+                .get_export(export_name)
+                .ok_or_else(|| ModuleError::ExportNotFound {
                     name: export_name.to_string(),
-                    module_path: module_path.to_string(),
+                    module_path: module.path.clone(),
                     available: module
                         .export_names()
                         .into_iter()
                         .map(String::from)
                         .collect(),
                 });
-            }
         }
 
         Err(ModuleError::NotFound {
@@ -465,23 +463,24 @@ impl ModuleRegistry {
         }
     }
 
-    /// 限定名 → (所属已注册模块, 叶子名) 的唯一拆名基底（issue #494）。
-    ///
-    /// 「按末点拆名 → 查模块表」此前在 is_native_name / is_yx_std_export /
-    /// is_native_fn_export / lower 侧 qualified_export_is_code 四处各写一份
-    /// （`rfind` 与 `rsplit_once` 两种写法并存，语义等价：都取**最后一个**点）；
-    /// 收敛后经本基底，不得再各写一份。
-    ///
-    /// 与 [`Self::resolve_export`] 语义**不同、不可互替**：后者先试「整名即模块
-    /// 路径」的命名空间分支（命中时返回该模块的第一个导出），本基底只按末点
-    /// 拆名查所属模块——模块不存在（含无点裸名）即 `None`。
+    /// 从限定投影查找所属模块和导出键。优先匹配直接模块；只有完整投影与真实
+    /// native 导出一致，才把末两段当作 `Type.method` 查找。整名即模块的
+    /// 命名空间分支只在 `resolve_export` 处理。
     fn split_qualified<'a>(
-        &'a self,
+        &self,
         qualified: &'a str,
-    ) -> Option<(&'a ModuleInfo, &'a str)> {
-        let (module_path, leaf) = qualified.rsplit_once('.')?;
-        let module = self.modules.get(module_path)?;
-        Some((module, leaf))
+    ) -> Option<(&ModuleInfo, &'a str)> {
+        let (prefix, leaf) = qualified.rsplit_once('.')?;
+        if let Some(module) = self.modules.get(prefix) {
+            return Some((module, leaf));
+        }
+        // 原生静态方法是所属模块中已经登记的 `Type.method` 项，不是独立模块。
+        let (parent, _) = prefix.rsplit_once('.')?;
+        let module = self.modules.get(parent)?;
+        let member = &qualified[parent.len() + 1..];
+        let export = module.get_export(member)?;
+        (module.source == ModuleSource::Std && export.full_path == qualified)
+            .then_some((module, member))
     }
 
     /// 限定名导出是否**纯 yx 实现**（导出粒度，#493）。
@@ -571,6 +570,7 @@ impl ModuleRegistry {
                 mono_type: None,
                 type_params: None,
                 param_names: None,
+                type_param_bounds: None,
                 borrow_summary: None,
                 type_payload: None,
                 definition_span: None, // std 虚拟模块无源码定义位置（4.6.1）
@@ -650,6 +650,7 @@ impl ModuleRegistry {
                         mono_type: None,
                         type_params: None,
                         param_names: None,
+                        type_param_bounds: None,
                         borrow_summary: None,
                         type_payload: None,
                         definition_span: None, // std 虚拟模块无源码定义位置（4.6.1）
@@ -724,6 +725,7 @@ mod tests {
             mono_type: Some(MonoType::Int(64)),
             type_params: None,
             param_names: None,
+            type_param_bounds: None,
             borrow_summary: None,
             type_payload: None,
             definition_span: None,

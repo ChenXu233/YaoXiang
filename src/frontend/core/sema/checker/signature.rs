@@ -487,6 +487,25 @@ impl TypeChecker {
         }
     }
 
+    /// 签名收集与注解校验必须对同一层的类型形参给出相同分类。
+    pub(super) fn classify_signature_params(
+        &self,
+        signature: &[crate::ast::Param],
+    ) -> Vec<crate::ast::GenericParam> {
+        classify_generic_params(
+            signature,
+            // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
+            // 约束求解在实例化点查接口实现登记表
+            &|name| {
+                crate::frontend::core::sema::probe::is_trait_bound_name(name, |x| {
+                    self.env.has_trait(x)
+                })
+            },
+            // const 参数可接受的类型名：唯一权威在 L3 的探针
+            &crate::frontend::core::sema::probe::SemanticProbe,
+        )
+    }
+
     fn collect_assign_fn_signature(
         &mut self,
         stmt: &crate::ast::Stmt,
@@ -540,18 +559,7 @@ impl TypeChecker {
             None => (Vec::new(), Vec::new()),
         };
         let method_type = type_annotation.as_ref();
-        let generic_params = classify_generic_params(
-            &signature,
-            // RFC-011b: 运算符接口名也是合法约束名（T: Add）——
-            // 约束求解在实例化点查接口实现登记表
-            &|name| {
-                crate::frontend::core::sema::probe::is_trait_bound_name(name, |x| {
-                    self.env.has_trait(x)
-                })
-            },
-            // const 参数可接受的类型名：唯一权威在 L3 的探针
-            &crate::frontend::core::sema::probe::SemanticProbe,
-        );
+        let generic_params = self.classify_signature_params(&signature);
         // 处理统一函数语法
         // 方法绑定使用 method_type，普通函数使用 type_annotation
         let (param_types, return_type) = if let Some(meth_ty) = method_type {
@@ -686,6 +694,49 @@ impl TypeChecker {
             type_generic_params.len(),
         );
         let const_binders: Vec<ConstVarDef> = resolved_const.const_binders;
+
+        // 在同一次签名解析、替换 T 为新变量之前保留约束和形参模板。
+        if type_name.is_none()
+            && type_generic_params
+                .iter()
+                .any(|p| !p.constraints.is_empty())
+        {
+            let parameters =
+                crate::frontend::core::sema::inference::call_bounds::lower_type_param_bounds(
+                    &generic_params,
+                    |ty| self.mono_from_annotation(ty),
+                );
+            if parameters.iter().any(|(_, bounds)| {
+                bounds
+                    .iter()
+                    .any(super::super::task_safe::is_task_safe_bound)
+            }) {
+                let value_params = if let (Some(ann), MonoType::Fn { params, .. }) =
+                    (type_annotation.as_ref(), &return_type)
+                {
+                    let names: Vec<_> = ann
+                        .runtime_value_params()
+                        .into_iter()
+                        .filter(|p| !parameters.iter().any(|(n, _)| n == &p.name))
+                        .map(|p| p.name)
+                        .collect();
+                    if names.len() == params.len() {
+                        names.into_iter().zip(params.iter().cloned()).collect()
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    Vec::new()
+                };
+                self.declared_fn_bounds.insert(
+                    name.clone(),
+                    crate::frontend::module::FunctionTypeBounds {
+                        parameters,
+                        value_params,
+                    },
+                );
+            }
+        }
 
         let (final_param_types, final_return_type) =
             if !type_generic_params.is_empty() && param_types.len() >= type_generic_params.len() {

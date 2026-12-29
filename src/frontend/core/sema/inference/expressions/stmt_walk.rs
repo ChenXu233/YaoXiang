@@ -176,12 +176,14 @@ impl<'a> ExpressionInferrer<'a> {
 
         let element_type = self.iteration_element_type(&iter_ty);
 
+        let aliases = super::super::call_bounds::AliasJoin::begin(self.call_bounds.as_deref());
         self.loop_depth += 1;
 
         self.scope.enter_block();
         let result = self
             .try_add_var(var.to_string(), PolyType::mono(element_type), span, var_mut)
             .and_then(|_| self.infer_block(body, true, None));
+        aliases.finish_loop(self.call_bounds.as_deref_mut(), body);
 
         // 退出循环作用域时，将内部变量提升到外层，避免变量丢失
         self.promote_loop_vars_to_parent_scope();
@@ -205,9 +207,11 @@ impl<'a> ExpressionInferrer<'a> {
             );
         }
 
+        let mut aliases = super::super::call_bounds::AliasJoin::begin(self.call_bounds.as_deref());
         self.scope.enter_block();
         let then_result = self.infer_block(then_branch, true, None);
         self.scope.exit_block();
+        aliases.branch(self.call_bounds.as_deref_mut(), then_branch);
         let _then_ty = then_result?;
 
         for (else_if_cond, else_if_block) in else_if_branches {
@@ -222,17 +226,21 @@ impl<'a> ExpressionInferrer<'a> {
             self.scope.enter_block();
             let else_if_result = self.infer_block(else_if_block, true, None);
             self.scope.exit_block();
+            aliases.branch(self.call_bounds.as_deref_mut(), else_if_block);
             let _ = else_if_result?;
         }
 
-        if let Some(else_block) = else_branch {
+        let result = if let Some(else_block) = else_branch {
             self.scope.enter_block();
             let else_result = self.infer_block(else_block, true, None);
             self.scope.exit_block();
+            aliases.branch(self.call_bounds.as_deref_mut(), else_block);
             else_result
         } else {
             Ok(MonoType::Void)
-        }
+        };
+        aliases.finish(self.call_bounds.as_deref_mut(), else_branch.is_none());
+        result
     }
     /// 推断语句的类型
     ///
@@ -240,6 +248,16 @@ impl<'a> ExpressionInferrer<'a> {
     /// 表达式语句取表达式类型；赋值语句为 `Void`；`return` 为 `Never`（规则②）；
     /// 控制流语句取其块值。
     pub fn infer_stmt(
+        &mut self,
+        stmt: &crate::ast::Stmt,
+    ) -> Result<MonoType> {
+        let outer = self.scope.replace_stmt_key(stmt.span.start.offset);
+        let result = self.infer_stmt_inner(stmt);
+        self.scope.replace_stmt_key(outer);
+        result
+    }
+
+    fn infer_stmt_inner(
         &mut self,
         stmt: &crate::ast::Stmt,
     ) -> Result<MonoType> {
@@ -283,6 +301,16 @@ impl<'a> ExpressionInferrer<'a> {
                         // #313：注册后仍需推断 lambda 体（Lambda 臂带 enter_fn/参数/
                         // 函数边界语义）——此前直接 return，spawn 体/循环体内嵌套
                         // lambda 的体从未被类型检查。注册类型来自注解，保持不变。
+                        if let Some(bounds) = self.call_bounds.as_deref_mut() {
+                            bounds.bind_value(
+                                &name,
+                                *stmt_span,
+                                v,
+                                *is_mut,
+                                self.scope,
+                                self.module_namespaces,
+                            );
+                        }
                         let _ = self.infer_expr(v)?;
                         return Ok(MonoType::Void);
                     }
@@ -388,9 +416,22 @@ impl<'a> ExpressionInferrer<'a> {
                             gamma.kill(&name);
                         }
                         self.assign_var(&name, init_ty, *stmt_span, true)?;
+                        if let (Some(bounds), Some(v)) = (self.call_bounds.as_deref_mut(), value) {
+                            bounds.reassign(&name, v, self.scope, self.module_namespaces);
+                        }
                         return Ok(MonoType::Void);
                     }
                     BindingAction::Declare => {}
+                }
+                if let (Some(bounds), Some(v)) = (self.call_bounds.as_deref_mut(), value) {
+                    bounds.bind_value(
+                        &name,
+                        *stmt_span,
+                        v,
+                        *is_mut,
+                        self.scope,
+                        self.module_namespaces,
+                    );
                 }
                 self.try_add_var(name.clone(), PolyType::mono(init_ty), *stmt_span, *is_mut)?;
                 Ok(MonoType::Void)

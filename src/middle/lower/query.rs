@@ -1408,10 +1408,11 @@ impl AstToIrGenerator {
                 }
                 None
             }
-            ast::Expr::Tuple(items, _) => {
-                let elems = vec![MonoType::Void; items.len()];
-                Some(MonoType::make_tuple(elems))
-            }
+            ast::Expr::Tuple(items, _) => items
+                .iter()
+                .map(|item| self.expr_value_type(item))
+                .collect::<Option<Vec<_>>>()
+                .map(MonoType::make_tuple),
             ast::Expr::Dict(_, _) => Some(MonoType::make_dict(MonoType::Void, MonoType::Void)),
             _ => None,
         }

@@ -52,6 +52,9 @@ impl<'a> ExpressionInferrer<'a> {
                         // 撞名时保持旧覆写行为，见 assign_var 文档
                         let enforce = self.scope.var_in_local_scopes(var_name);
                         self.assign_var(var_name, right_ty, *span, enforce)?;
+                        if let Some(bounds) = self.call_bounds.as_deref_mut() {
+                            bounds.reassign(var_name, right, self.scope, self.module_namespaces);
+                        }
                     }
                     return Ok(MonoType::Void);
                 }
@@ -193,10 +196,13 @@ impl<'a> ExpressionInferrer<'a> {
                     .build());
                 }
 
+                let aliases =
+                    super::super::call_bounds::AliasJoin::begin(self.call_bounds.as_deref());
                 self.loop_depth += 1;
 
                 self.scope.enter_block();
                 let result = self.infer_block(body, true, None);
+                aliases.finish_loop(self.call_bounds.as_deref_mut(), body);
                 // 退出循环作用域时，将内部变量提升到外层，避免变量丢失
                 self.promote_loop_vars_to_parent_scope();
 
@@ -274,7 +280,7 @@ impl<'a> ExpressionInferrer<'a> {
                 plan_id,
                 ..
             } => {
-                let ty = self.infer_lambda(params, body, None)?;
+                let ty = self.infer_lambda(*plan_id, params, body, None)?;
                 self.record_lambda_result_type(*plan_id, &ty);
                 Ok(ty)
             }
@@ -321,7 +327,7 @@ impl<'a> ExpressionInferrer<'a> {
             }
 
             // spawn 块：spawn { ... }
-            crate::ast::Expr::Spawn { body, .. } => {
+            crate::ast::Expr::Spawn { body, span } => {
                 // `spawn {}` 引入**新的函数边界**：块内 `return` 退出的是 spawn 体
                 // 而非外层函数（运行时已验证：`r = spawn { return 3 + 4 }` 得 r == 7）。
                 //
@@ -338,7 +344,13 @@ impl<'a> ExpressionInferrer<'a> {
                 // return 退出的是 spawn 体）——外层守卫事实不入体，体内自产事实随体亡。
                 let saved_gamma_barrier =
                     self.gamma.as_deref_mut().map(|gamma| gamma.enter_barrier());
+                if let Some(bounds) = self.call_bounds.as_deref_mut() {
+                    bounds.enter(crate::ast::PlanId::UNPLANNED, self.scope, None);
+                }
                 let result = self.infer_block(body, true, None);
+                if let Some(bounds) = self.call_bounds.as_deref_mut() {
+                    bounds.leave_task(*span, result.is_ok(), None);
+                }
                 if let (Some(gamma), Some(saved)) = (self.gamma.as_deref_mut(), saved_gamma_barrier)
                 {
                     gamma.restore_barrier(saved);
@@ -426,10 +438,25 @@ impl<'a> ExpressionInferrer<'a> {
 
                 // 2. 进入循环作用域，注册迭代变量
                 // #311：spawn for 体是逐元素闭包执行，不是可 break/continue 的循环上下文
+                if let Some(bounds) = self.call_bounds.as_deref_mut() {
+                    bounds.enter(crate::ast::PlanId::UNPLANNED, self.scope, None);
+                }
                 self.scope.enter_block();
                 let body_ty = self
-                    .try_add_var(var.clone(), PolyType::mono(element_type), *span, *var_mut)
+                    .try_add_var(
+                        var.clone(),
+                        PolyType::mono(element_type.clone()),
+                        *span,
+                        *var_mut,
+                    )
                     .and_then(|_| self.infer_block(body, true, None));
+                if let Some(bounds) = self.call_bounds.as_deref_mut() {
+                    bounds.leave_task(
+                        *span,
+                        body_ty.is_ok(),
+                        Some((iterable.span(), element_type)),
+                    );
+                }
 
                 self.promote_loop_vars_to_parent_scope();
 
@@ -467,6 +494,16 @@ impl<'a> ExpressionInferrer<'a> {
             let ctor_value = self
                 .type_ctor_value_type(name)
                 .filter(|_| Self::is_self_type_mirror(name, &poly.body));
+            if let Some(bounds) = self.call_bounds.as_deref_mut() {
+                bounds.record_reference(
+                    name,
+                    *span,
+                    self.scope,
+                    &poly.body,
+                    self.module_aliases,
+                    self.native_signatures,
+                );
+            }
             self.scope.record_reference(name, *span, def_span);
             // #321 W1003：命中监视集的导入名记为已使用
             self.note_import_use(name);
@@ -758,6 +795,17 @@ impl<'a> ExpressionInferrer<'a> {
             }
             _ => resolved,
         };
+        // 不透明类型以定义方 TypeRef 作为静态命名空间。只查询该名义头下已登记的
+        // native 函数；这里不是实例方法调用，不向形参列表添加接收者。
+        if let MonoType::TypeRef(name) = &resolved {
+            if !name.module().is_empty() {
+                if let Some(key) = self.receiver_method_key(obj, name, field) {
+                    if let Some(signature) = self.native_signatures.get(&key.project()) {
+                        return Ok(signature.clone());
+                    }
+                }
+            }
+        }
         if let Some(ns_path) = namespace_path {
             let full_path = format!("{}.{}", ns_path, field);
             if let Some(sig) = self.native_signatures.get(&full_path).cloned() {

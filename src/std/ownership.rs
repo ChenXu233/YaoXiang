@@ -1,7 +1,6 @@
 //! `std.ownership` 的 LocalShared/AtomicShared/Weak native ABI。
 //!
-//! 这里只登记值空间 native 入口与签名。通用类型契约、TaskSafe 派生和普通
-//! Call/CallDyn 降级由 C1A/D1 接入；本模块不注册伪造的前端类型族。
+//! 声明共享句柄并导出其原生方法。普通调用与隐式 Dup/Drop 共用这些目标与签名。
 
 use crate::backends::common::ownership::{
     atomic_shared_downgrade, atomic_shared_drop, atomic_shared_dup, atomic_shared_get,
@@ -10,10 +9,9 @@ use crate::backends::common::ownership::{
 };
 use crate::backends::common::RuntimeValue;
 use crate::backends::ExecutorError;
-use crate::frontend::core::types::TraitImplementation;
+use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::{TaskSafeAccess, TaskSafeContract, TaskSafeOwner};
 use crate::std::{NativeContext, NativeExport, StdModule};
-use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct OwnershipModule;
@@ -23,37 +21,28 @@ impl StdModule for OwnershipModule {
         "std.ownership"
     }
 
-    fn task_safe_contracts(&self) -> Vec<(TraitImplementation, TaskSafeContract)> {
+    fn task_safe_contracts(&self) -> Vec<(Nominal, TaskSafeContract)> {
+        let identity =
+            |name| Nominal::item(self.module_path(), name).expect("valid ownership type");
         vec![
+            (identity("LocalShared"), TaskSafeContract::LocalOnly),
             (
-                TraitImplementation {
-                    trait_name: "TaskSafe".to_string(),
-                    for_type_name: "std.ownership.LocalShared".to_string(),
-                    methods: HashMap::new(),
-                },
-                TaskSafeContract::LocalOnly,
-            ),
-            (
-                TraitImplementation {
-                    trait_name: "TaskSafe".to_string(),
-                    for_type_name: "std.ownership.AtomicShared".to_string(),
-                    methods: HashMap::new(),
-                },
+                identity("AtomicShared"),
                 TaskSafeContract::AtomicShared {
                     access: TaskSafeAccess::ReadOnly,
                 },
             ),
             (
-                TraitImplementation {
-                    trait_name: "TaskSafe".to_string(),
-                    for_type_name: "std.ownership.Weak".to_string(),
-                    methods: HashMap::new(),
-                },
+                identity("Weak"),
                 TaskSafeContract::Weak {
                     owner: TaskSafeOwner::AtomicShared,
                 },
             ),
         ]
+    }
+
+    fn native_handles(&self) -> &'static [(&'static str, &'static str)] {
+        &[("LocalShared", "T"), ("AtomicShared", "T"), ("Weak", "S")]
     }
 
     fn exports(&self) -> Vec<NativeExport> {
@@ -69,7 +58,8 @@ impl StdModule for OwnershipModule {
                 "std.ownership.LocalShared.dup",
                 "(T: Type)(shared: &LocalShared(T)) -> LocalShared(T)",
                 native_local_shared_dup
-            ),
+            )
+            .with_step(crate::std::CallStep::Retain { atomic: false }),
             export!(
                 "LocalShared.get",
                 "std.ownership.LocalShared.get",
@@ -81,7 +71,8 @@ impl StdModule for OwnershipModule {
                 "std.ownership.LocalShared.drop",
                 "(T: Type)(shared: LocalShared(T)) -> Void",
                 native_local_shared_drop
-            ),
+            )
+            .with_step(crate::std::CallStep::Release { atomic: false }),
             export!(
                 "LocalShared.downgrade",
                 "std.ownership.LocalShared.downgrade",
@@ -99,7 +90,8 @@ impl StdModule for OwnershipModule {
                 "std.ownership.AtomicShared.dup",
                 "(T: Type)(shared: &AtomicShared(T)) -> AtomicShared(T)",
                 native_atomic_shared_dup
-            ),
+            )
+            .with_step(crate::std::CallStep::Retain { atomic: true }),
             export!(
                 "AtomicShared.get",
                 "std.ownership.AtomicShared.get",
@@ -111,7 +103,8 @@ impl StdModule for OwnershipModule {
                 "std.ownership.AtomicShared.drop",
                 "(T: Type)(shared: AtomicShared(T)) -> Void",
                 native_atomic_shared_drop
-            ),
+            )
+            .with_step(crate::std::CallStep::Release { atomic: true }),
             export!(
                 "AtomicShared.downgrade",
                 "std.ownership.AtomicShared.downgrade",
@@ -123,7 +116,8 @@ impl StdModule for OwnershipModule {
                 "std.ownership.Weak.dup",
                 "(S: Type)(weak: &Weak(S)) -> Weak(S)",
                 native_weak_dup
-            ),
+            )
+            .with_step(crate::std::CallStep::RetainWeak),
             export!(
                 "Weak.upgrade",
                 "std.ownership.Weak.upgrade",
@@ -135,7 +129,8 @@ impl StdModule for OwnershipModule {
                 "std.ownership.Weak.drop",
                 "(S: Type)(weak: Weak(S)) -> Void",
                 native_weak_drop
-            ),
+            )
+            .with_step(crate::std::CallStep::ReleaseWeak),
         ]
     }
 }

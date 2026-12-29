@@ -20,7 +20,6 @@ module
     value v1: Int(64) @block0
     Load v1 <- %0
     Ret v1
-    Ret
   fn apply_twice(Fn { params: [Int(64)], return_type: Int(64) }, Int(64)) -> Int(64)
     slot[0] h : Int(64) @depth1
     slot[1] x : Int(64) @depth1

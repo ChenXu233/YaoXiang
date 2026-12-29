@@ -2,6 +2,7 @@
 //!
 //! 核心 trait 系统：数据结构 + 标准库初始化 + trait 满足性检查 + 自动派生。
 
+use crate::frontend::core::types::eval::dependent_types::{CallContract, CallStep, StepFailure};
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::mono::MonoType;
 use std::collections::HashMap;
@@ -26,29 +27,75 @@ pub struct TraitMethodSignature {
 pub struct TraitMethodImplementation {
     pub target: Option<String>,
     pub signature: MonoType,
+    pub contract: Option<CallContract>,
     pub span: Option<crate::util::span::Span>,
 }
 
 impl TraitMethodImplementation {
+    pub fn proves_lifecycle(
+        &self,
+        operation: &str,
+    ) -> bool {
+        let (Some(name), Some(proof)) = (self.target.as_deref(), &self.contract) else {
+            return false;
+        };
+        proof.covers(name, &self.signature)
+            && match operation {
+                "Dup" => proves_copy_steps(proof.steps()),
+                "Drop" => true,
+                _ => false,
+            }
+    }
+
     pub fn signature_only(signature: MonoType) -> Self {
         Self {
             target: None,
+            contract: None,
             signature,
             span: None,
         }
     }
 
-    pub fn proven(
+    pub fn resolved(
         target: String,
         signature: MonoType,
+        contract: Option<CallContract>,
         span: crate::util::span::Span,
     ) -> Self {
         Self {
             target: Some(target),
+            contract,
             signature,
             span: Some(span),
         }
     }
+}
+
+/// RFC-011 §2.4：复制步骤更新计数或构造新所有者之后，不能再执行可能溢出的算术。
+fn proves_copy_steps(steps: &[CallStep]) -> bool {
+    let mut updated = false;
+    for step in steps {
+        if !step.is_copy_step() {
+            return false;
+        }
+        if updated
+            && step
+                .failures()
+                .contains(&StepFailure::ArithmeticBeforeWrite)
+        {
+            return false;
+        }
+        if matches!(
+            step,
+            CallStep::AdjustCounter { .. }
+                | CallStep::Retain { .. }
+                | CallStep::RetainWeak
+                | CallStep::Construct(_)
+        ) {
+            updated = true;
+        }
+    }
+    true
 }
 
 /// Trait 定义
@@ -77,6 +124,8 @@ pub type TraitBounds = Vec<TraitBound>;
 /// 名字猜测同步或本地语义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskSafeContract {
+    /// 由运行时隔离快照复制载荷；不意味着允许对原对象并发读取。
+    Isolated { arity: usize },
     /// 该句柄只能留在创建它的任务域。
     LocalOnly,
     /// 该句柄的载荷必须 TaskSafe，并且访问契约必须满足指定模式。
@@ -110,7 +159,7 @@ pub struct TraitImplementation {
 pub struct TraitTable {
     traits: HashMap<String, TraitDefinition>,
     implementations: HashMap<(String, String), TraitImplementation>,
-    task_safe_contracts: HashMap<(String, String), TaskSafeContract>,
+    task_safe_contracts: HashMap<Nominal, TaskSafeContract>,
 }
 
 impl TraitTable {
@@ -127,13 +176,12 @@ impl TraitTable {
             MonoType::Float(_) => "Float".to_string(),
             MonoType::Bool => "Bool".to_string(),
             MonoType::Char => "Char".to_string(),
-            MonoType::Generic { name, args } if name == "String" => "String".to_string(),
-            MonoType::Generic { name, args } if name == "Bytes" => "Bytes".to_string(),
             MonoType::Void => "Void".to_string(),
             MonoType::Never => "Never".to_string(),
-            // 实现按名义类型头登记；实例实参属于方法签名替换，不属于实现表键。
-            MonoType::Generic { name, .. } => name.bare().to_string(),
-            _ => ty.type_name(),
+            // 实现按定义模块的名义头登记；显示用的裸名不能用作跨模块身份。
+            _ => ty
+                .nominal_head()
+                .map_or_else(|| ty.type_name(), Nominal::project),
         }
     }
 
@@ -193,50 +241,28 @@ impl TraitTable {
         true
     }
 
-    /// 登记一条 TaskSafe 实现及其公开能力契约。
-    ///
-    /// 实现记录仍进入既有 TraitTable；契约元数据与实现记录由这一个写入口
-    /// 同步登记，避免消费者读取一份脱离 TraitImplementation 的平行名称表。
-    pub fn add_task_safe_impl(
+    /// 条件能力和否定事实都不是无条件的 trait 实现。
+    /// 仅结构证明入口可消费这些策略，并检查实例的实际载荷。
+    pub fn add_task_safe_contract(
         &mut self,
-        impl_: TraitImplementation,
+        name: Nominal,
         contract: TaskSafeContract,
     ) -> bool {
-        if impl_.trait_name != "TaskSafe" {
-            return false;
+        match self.task_safe_contracts.entry(name) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(contract);
+                true
+            }
+            std::collections::hash_map::Entry::Occupied(_) => false,
         }
-        let key = (impl_.trait_name.clone(), impl_.for_type_name.clone());
-        if self.implementations.contains_key(&key) || self.task_safe_contracts.contains_key(&key) {
-            return false;
-        }
-        self.implementations.insert(key.clone(), impl_);
-        self.task_safe_contracts.insert(key, contract);
-        true
     }
 
-    /// 读取已登记类型头的 TaskSafe 契约。
-    ///
-    /// 限定名优先，随后才使用既有裸名 key 归一；未知类型返回 None，调用方必须
-    /// 将其保守处理为 Unproven。
+    /// 已解析的名义身份必须精确命中，禁止用另一个模块的同名策略兜底。
     pub fn task_safe_contract_for(
         &self,
-        ty: &MonoType,
+        name: &Nominal,
     ) -> Option<&TaskSafeContract> {
-        let qualified = match ty {
-            MonoType::Generic { name, .. } if !name.module().is_empty() => Some(name.project()),
-            _ => None,
-        };
-        let bare = Self::trait_key(ty);
-        qualified
-            .into_iter()
-            .chain(std::iter::once(bare))
-            .find_map(|for_type| {
-                let key = ("TaskSafe".to_string(), for_type);
-                self.implementations
-                    .contains_key(&key)
-                    .then(|| self.task_safe_contracts.get(&key))
-                    .flatten()
-            })
+        self.task_safe_contracts.get(name)
     }
 
     pub fn get_method_impl(
@@ -281,6 +307,15 @@ impl TraitTable {
     ) -> impl Iterator<Item = (&(String, String), &TraitImplementation)> {
         self.implementations.iter()
     }
+    /// 在声明模块完成重载选择之后，给选中的实际目标绑定执行证据。
+    pub(in crate::frontend) fn resolved_methods_mut(
+        &mut self
+    ) -> impl Iterator<Item = &mut TraitMethodImplementation> {
+        self.implementations
+            .values_mut()
+            .flat_map(|implementation| implementation.methods.values_mut())
+            .filter(|method| method.target.is_some())
+    }
 
     // ---- trait 满足性检查 ----
 
@@ -293,8 +328,11 @@ impl TraitTable {
         trait_name: &str,
         ty: &MonoType,
     ) -> bool {
-        // 已注册实现
-        if self.has_impl(trait_name, &Self::trait_key(ty)) {
+        // 本表没有类型环境，不能以空聚合、枚举或不完整的载荷证明跨任务能力。
+        if trait_name == "TaskSafe" {
+            return false;
+        }
+        if self.implementation_for(trait_name, ty).is_some() {
             return true;
         }
 
@@ -306,9 +344,8 @@ impl TraitTable {
             | MonoType::Char
             | MonoType::Void => false,
 
-            MonoType::Generic { name, .. } if name == "String" || name == "Bytes" => false,
-            // 元组：所有元素都满足 → 元组满足（原 MonoType::Tuple 语义迁移）
-            MonoType::Generic { name, args } if name == "Tuple" => {
+            // 内建元组按分量派生；同名库类型不能复用内建元组的语义。
+            MonoType::Generic { name, args } if name.module().is_empty() && name == "Tuple" => {
                 args.iter().all(|e| self.satisfies(trait_name, e))
             }
             // 结构体：所有字段都满足
@@ -323,10 +360,7 @@ impl TraitTable {
             // &T（不可变引用令牌）：Dup 和 Clone 都满足
             MonoType::Ref { mutable: false, .. } => matches!(trait_name, "Clone" | "Dup"),
 
-            // TypeRef：查表
-            MonoType::TypeRef(name) => self.has_impl(trait_name, name.bare()),
-
-            // List、Dict、Set、Option、Result、Fn、&mut T、其他：不自动满足
+            // TypeRef 已按完整身份查过；其他形态不自动满足。
             _ => false,
         }
     }
@@ -652,6 +686,12 @@ impl TraitTable {
     }
 
     fn init_primitive_impls(&mut self) {
+        // 与原生值边界的逐节点快照契约对应。只有登记的内建身份可递归派生。
+        for (name, arity) in [("Vec", 1), ("Dict", 2), ("Arc", 1)] {
+            let identity = Nominal::flat(name).expect("builtin type identity");
+            assert!(self.add_task_safe_contract(identity, TaskSafeContract::Isolated { arity }));
+        }
+
         let clone_fn = || -> HashMap<String, TraitMethodImplementation> {
             HashMap::from([(
                 "clone".to_string(),
@@ -813,7 +853,12 @@ impl TraitTable {
             methods: debug_fn(),
         });
 
-        // Arc: Dup 由公开 trait 表登记；ownership/lowering 不按表示名猜复制语义。
+        // 显式复制与隐式复制分别登记，一个契约不蕴含另一个。
+        self.add_impl(TraitImplementation {
+            trait_name: "Clone".to_string(),
+            for_type_name: "Arc".to_string(),
+            methods: clone_fn(),
+        });
         self.add_impl(TraitImplementation {
             trait_name: "Dup".to_string(),
             for_type_name: "Arc".to_string(),

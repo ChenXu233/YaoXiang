@@ -1,5 +1,12 @@
 use super::*;
 
+/// 嵌套声明同时继承合法的编译期名字与声明中的类型约束。
+#[derive(Clone, Copy, Default)]
+struct AnnotationScope<'a> {
+    names: &'a [String],
+    parameters: &'a [(String, Vec<MonoType>)],
+}
+
 impl TypeChecker {
     /// 名是否是「返回 `Type` 的函数」（精化谓词 / 证明函数）或是内置谓词 `Terminates`。
     ///
@@ -30,7 +37,7 @@ impl TypeChecker {
         &mut self,
         stmt: &crate::ast::Stmt,
     ) {
-        self.check_annotation_type_names_with(stmt, &[]);
+        self.check_annotation_type_names_with(stmt, AnnotationScope::default());
     }
 
     /// `check_annotation_type_names` 的带继承参数版（B6）。
@@ -40,7 +47,7 @@ impl TypeChecker {
     fn check_annotation_type_names_with(
         &mut self,
         stmt: &crate::ast::Stmt,
-        inherited: &[String],
+        inherited: AnnotationScope<'_>,
     ) {
         use crate::ast::{StmtKind, Type as T};
 
@@ -126,7 +133,7 @@ impl TypeChecker {
             // 类型参数（`A: Type` 形态）直接计入；值参数则看其名是否在**签名注解或
             // 类型定义体的类型位**被引用（`(N: Int) -> (n: N) -> Int` 的内层 `N`；
             // `SafeArray: (T: Type, N: Int) -> Type = { data: Array(T, N) }` 的 `N`）。
-            let mut names: Vec<String> = inherited.to_vec();
+            let mut names: Vec<String> = inherited.names.to_vec();
             for p in &params {
                 let Some(ty) = p.ty.as_ref() else { continue };
                 if matches!(ty, T::MetaType { .. }) || referenced.contains(&p.name) {
@@ -136,19 +143,30 @@ impl TypeChecker {
             names
         };
 
+        let mut declared = inherited.parameters.to_vec();
+        if !params.is_empty() {
+            let classified = self.classify_signature_params(&params);
+            declared.extend(
+                crate::frontend::core::sema::inference::call_bounds::lower_type_param_bounds(
+                    &classified,
+                    |ty| self.mono_from_annotation(ty),
+                ),
+            );
+        }
+
         // 各层形参注解（`A: Type` 形态的类型参数位自身不引用类型，跳过）
         for p in &params {
             if let Some(ty) = p.ty.as_ref() {
                 if !matches!(ty, T::MetaType { .. }) {
                     self.check_type_names_in(ty, &generic_names);
-                    self.check_type_bounds_in(ty);
+                    self.check_type_bounds_in(ty, &declared);
                 }
             }
         }
         // 顶层注解（含函数返回位）
         if let Some(ty) = type_annotation {
             self.check_type_names_in(ty, &generic_names);
-            self.check_type_bounds_in(ty);
+            self.check_type_bounds_in(ty, &declared);
         }
         // 类型定义体（字段类型就是 #372 的另一半）。
         //
@@ -167,16 +185,20 @@ impl TypeChecker {
         //
         // 此前只扫 module.items，函数体内的错拼完全逃逸
         // （`main = { g: (a: BogusType) -> Int = ... }` 编译通过）。
-        let mut nested_inherited = inherited.to_vec();
-        nested_inherited.extend(generic_names.iter().cloned());
-        self.check_nested_annotations(stmt, &nested_inherited);
+        self.check_nested_annotations(
+            stmt,
+            AnnotationScope {
+                names: &generic_names,
+                parameters: &declared,
+            },
+        );
     }
 
     /// 下钻语句的嵌套作用域校验注解（B6）。只下钻承载函数体/块的位置。
     fn check_nested_annotations(
         &mut self,
         stmt: &crate::ast::Stmt,
-        inherited: &[String],
+        inherited: AnnotationScope<'_>,
     ) {
         use crate::ast::StmtKind;
         match &stmt.kind {
@@ -215,7 +237,7 @@ impl TypeChecker {
     fn check_nested_annotations_in_expr(
         &mut self,
         expr: &crate::ast::Expr,
-        inherited: &[String],
+        inherited: AnnotationScope<'_>,
     ) {
         use crate::ast::Expr;
         match expr {
@@ -264,7 +286,7 @@ impl TypeChecker {
             Expr::Lambda { params, body, .. } => {
                 for param in params {
                     if let Some(param_ty) = param.ty.as_ref() {
-                        self.check_type_bounds_in(param_ty);
+                        self.check_type_bounds_in(param_ty, inherited.parameters);
                     }
                 }
                 for s in &body.stmts {
@@ -338,6 +360,7 @@ impl TypeChecker {
     fn check_type_bounds_in(
         &mut self,
         ty: &crate::ast::Type,
+        parameters: &[(String, Vec<MonoType>)],
     ) {
         use crate::ast::{BindingKind, Type as T, TypeBodyItem};
         match ty {
@@ -361,6 +384,17 @@ impl TypeChecker {
                         }
                         let arg_mono = self.mono_from_annotation(arg);
                         for bound in param_bounds {
+                            if crate::frontend::core::sema::task_safe::is_task_safe_bound(bound) {
+                                if let Some(diagnostic) =
+                                    crate::frontend::core::sema::task_safe::check_with_bounds(
+                                        &arg_mono, &self.env, parameters,
+                                    )
+                                    .diagnostic(&arg_mono, *name_span)
+                                {
+                                    self.add_error(diagnostic);
+                                }
+                                continue;
+                            }
                             if self.type_param_bound_status(&arg_mono, bound) != Some(false) {
                                 continue;
                             }
@@ -376,7 +410,7 @@ impl TypeChecker {
                     }
                 }
                 for arg in args {
-                    self.check_type_bounds_in(arg);
+                    self.check_type_bounds_in(arg, parameters);
                 }
             }
             T::Fn {
@@ -385,26 +419,28 @@ impl TypeChecker {
             } => {
                 for param in params {
                     if let Some(param_ty) = param.ty.as_ref() {
-                        self.check_type_bounds_in(param_ty);
+                        self.check_type_bounds_in(param_ty, parameters);
                     }
                 }
-                self.check_type_bounds_in(return_type);
+                self.check_type_bounds_in(return_type, parameters);
             }
             T::Tuple(items) => {
                 for item in items {
-                    self.check_type_bounds_in(item);
+                    self.check_type_bounds_in(item, parameters);
                 }
             }
             T::MetaType { args, .. } => {
                 for arg in args {
-                    self.check_type_bounds_in(arg);
+                    self.check_type_bounds_in(arg, parameters);
                 }
             }
             T::Struct { body } => {
                 for item in body {
                     match item {
-                        TypeBodyItem::Field(field) => self.check_type_bounds_in(&field.ty),
-                        TypeBodyItem::Expr(inner) => self.check_type_bounds_in(inner),
+                        TypeBodyItem::Field(field) => {
+                            self.check_type_bounds_in(&field.ty, parameters)
+                        }
+                        TypeBodyItem::Expr(inner) => self.check_type_bounds_in(inner, parameters),
                         TypeBodyItem::Binding(binding) => {
                             if let BindingKind::Anonymous {
                                 params,
@@ -414,10 +450,10 @@ impl TypeChecker {
                             {
                                 for param in params {
                                     if let Some(param_ty) = param.ty.as_ref() {
-                                        self.check_type_bounds_in(param_ty);
+                                        self.check_type_bounds_in(param_ty, parameters);
                                     }
                                 }
-                                self.check_type_bounds_in(return_type);
+                                self.check_type_bounds_in(return_type, parameters);
                             }
                         }
                         TypeBodyItem::Interface(_) => {}
@@ -426,13 +462,13 @@ impl TypeChecker {
             }
             T::NamedStruct { fields, .. } => {
                 for field in fields {
-                    self.check_type_bounds_in(&field.ty);
+                    self.check_type_bounds_in(&field.ty, parameters);
                 }
             }
-            T::Ptr(inner) | T::Paren(inner) => self.check_type_bounds_in(inner),
-            T::NamedParen { inner, .. } => self.check_type_bounds_in(inner),
-            T::Ref { inner, .. } => self.check_type_bounds_in(inner),
-            T::Literal { base_type, .. } => self.check_type_bounds_in(base_type),
+            T::Ptr(inner) | T::Paren(inner) => self.check_type_bounds_in(inner, parameters),
+            T::NamedParen { inner, .. } => self.check_type_bounds_in(inner, parameters),
+            T::Ref { inner, .. } => self.check_type_bounds_in(inner, parameters),
+            T::Literal { base_type, .. } => self.check_type_bounds_in(base_type, parameters),
             T::Name { .. } | T::ConstExpr(_) => {}
         }
     }

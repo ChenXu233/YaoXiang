@@ -96,7 +96,6 @@ module
     Load v3 <- %1
     Gt v1 <- v2, v3
     Ret v1
-    Ret
   fn __make_adder_l0(Int(64)) -> Int(64)
     slot[0] n : Int(64) @depth1
     slot[1] x : Int(64) @depth1
@@ -110,6 +109,5 @@ module
     Load v3 <- %1
     Add v1 <- v2, v3
     Ret v1
-    Ret
   init (locals=0)
     Call %0 <- string("main") [] (def=d7)

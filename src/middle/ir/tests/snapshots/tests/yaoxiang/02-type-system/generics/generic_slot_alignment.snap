@@ -35,7 +35,6 @@ module
     StoreField v6.1 <- v7 (type=None, name=Some("n"))
     Load v8 <- %2
     Ret v8
-    Ret v8
   fn count(Ref { mutable: false, inner: Generic { name: "Box", args: [TypeRef("A")] } }) -> Int(64)
     generic_params: ["A"]
     slot[0] b : Int(64) @depth1
@@ -45,7 +44,6 @@ module
     value v1: Ref { mutable: false, inner: Generic { name: "Box", args: [TypeRef("A")] } } @block0
     Load v1 <- %0
     LoadField v0 <- v1.1
-    Ret v0
     Ret v0
   fn apply_to(Ref { mutable: false, inner: Generic { name: "Vec", args: [TypeRef("T")] } }, Fn { params: [TypeRef("T")], return_type: TypeRef("R") }) -> Generic { name: "Vec", args: [TypeRef("R")] }
     generic_params: ["T", "R"]
@@ -57,7 +55,6 @@ module
     value v0: Generic { name: "Vec", args: [TypeRef("R")] } @block0
     AllocArray %0 size=int(0), elem=int(1)
     Load v0 <- %0
-    Ret v0
     Ret v0
   fn main() -> Void
     slot[0] z : Generic { name: "Box", args: [Int(64)] } @depth1

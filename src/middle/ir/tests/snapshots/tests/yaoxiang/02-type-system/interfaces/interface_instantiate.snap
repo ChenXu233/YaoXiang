@@ -10,13 +10,11 @@ module
     value v0: Generic { name: "String", args: [] } @block0
     Load v0 <- string("Woof")
     Ret v0
-    Ret v0
   fn Dog.age(Ref { mutable: false, inner: TypeRef("Dog") }) -> Int(64)
     locals_total=2
     values_total=1
     value v0: Int(64) @block0
     Load v0 <- int(3)
-    Ret v0
     Ret v0
   fn main() -> Void
     slot[0] d : Struct(StructType { name: "Dog", fields: [("name", Generic { name: "String", args: [] })], methods: {}, interfaces: ["Animal"] }) @depth1

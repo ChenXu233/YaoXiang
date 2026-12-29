@@ -27,7 +27,6 @@ module
     StoreIndex %0[v7] <- v6
     Load v8 <- %0
     Ret v8
-    Ret v8
   fn main() -> Void
     locals_total=4
     values_total=158

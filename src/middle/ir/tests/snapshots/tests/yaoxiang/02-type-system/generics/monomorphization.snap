@@ -8,7 +8,6 @@ module
     value v1: Int(64) @block0
     Load v1 <- %0
     Ret v1
-    Ret
   fn add_pair(TypeRef("T"), TypeRef("T")) -> TypeRef("T")
     generic_params: ["T"]
     slot[0] a : Int(64) @depth1
@@ -19,7 +18,6 @@ module
     value v1: TypeRef("T") @block0
     Load v1 <- %0
     Ret v1
-    Ret
   fn double_identity(TypeRef("T")) -> TypeRef("T")
     generic_params: ["T"]
     slot[0] x : Int(64) @depth1
@@ -31,7 +29,6 @@ module
     Load v2 <- %0
     Call v1 <- string("identity") [v2] (def=d0)
     Ret v1
-    Ret
   fn main() -> Void
     slot[0] x : Int(64) @depth1
     slot[1] s : Generic { name: "String", args: [] } @depth1

@@ -14,7 +14,6 @@ module
     value v1: Int(64) @block0
     Load v1 <- int(9)
     Ret v1
-    Ret
   fn lambda_block() -> Void
     locals_total=1
     values_total=1

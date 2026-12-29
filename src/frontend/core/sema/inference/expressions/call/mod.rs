@@ -312,6 +312,17 @@ impl<'a> ExpressionInferrer<'a> {
             }
         }
 
+        if let Some(bounds) = self.call_bounds.as_deref_mut() {
+            bounds.record_call(
+                func,
+                self.scope,
+                self.module_namespaces,
+                &explicit_type_args,
+                (args, &arg_types),
+                (named_args, &named_types),
+            )?;
+        }
+
         // 重载解析
         if let Some(ty) = self.try_overload_resolution(func, &arg_types)? {
             return Ok(ty);

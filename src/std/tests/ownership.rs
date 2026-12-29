@@ -334,9 +334,21 @@ fn test_ownership_module_discovered_from_same_exports() {
     // Assert
     assert_eq!(
         info.exports.len(),
-        expected.len(),
-        "发现面必须与 exports 的导出数量一致"
+        expected.len() + 3,
+        "发现面必须精确包含所有 native 方法与三个声明类型"
     );
+    for name in ["LocalShared", "AtomicShared", "Weak"] {
+        let ty = info.get_export(name).expect("shared handle declaration");
+        assert_eq!(
+            ty.kind,
+            crate::frontend::module::ExportKind::Type,
+            "{name} must be a type"
+        );
+        assert!(
+            ty.type_payload.is_some(),
+            "{name} must supply its public contracts"
+        );
+    }
     for export in expected {
         let discovered = info
             .exports

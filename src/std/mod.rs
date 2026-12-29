@@ -47,9 +47,10 @@ use std::sync::MutexGuard;
 use crate::backends::common::{Handle, Heap, HeapValue, RuntimeValue};
 use crate::backends::interpreter::ffi::FfiRegistry;
 use crate::backends::ExecutorError;
-pub use crate::frontend::core::types::eval::dependent_types::{Effect, EffectSpec};
+pub use crate::frontend::core::types::eval::dependent_types::{CallStep, Effect, EffectSpec};
 use crate::frontend::core::types::identity::DefPath;
-use crate::frontend::core::types::{TaskSafeContract, TraitImplementation};
+use crate::frontend::core::types::identity::Nominal;
+use crate::frontend::core::types::TaskSafeContract;
 use crate::frontend::module::{Export, ExportKind, ModuleInfo, ModuleSource};
 
 /// Type alias for native function call signature
@@ -197,9 +198,19 @@ pub struct NativeExport {
     pub signature: &'static str,
     /// Native handler function (optional, for FFI registration)
     pub handler: Option<NativeHandler>,
+    /// 原生行为由处理函数的声明提供，裸签名不蕴含任何保证。
+    pub runtime_step: Option<CallStep>,
 }
 
 impl NativeExport {
+    pub fn with_step(
+        mut self,
+        step: CallStep,
+    ) -> Self {
+        self.runtime_step = Some(step);
+        self
+    }
+
     /// Create a new native export with a handler.
     pub const fn new(
         name: &'static str,
@@ -212,6 +223,7 @@ impl NativeExport {
             native_name,
             signature,
             handler: Some(handler),
+            runtime_step: None,
         }
     }
 
@@ -226,6 +238,7 @@ impl NativeExport {
             native_name,
             signature,
             handler: None,
+            runtime_step: None,
         }
     }
 }
@@ -272,8 +285,13 @@ pub trait StdModule {
     /// Returns all exports declared by this module.
     fn exports(&self) -> Vec<NativeExport>;
 
+    /// 具有已审计原生 Dup / Drop 实现的单参数不透明句柄（名称、类型参数）。
+    fn native_handles(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     /// 导出类型宇宙的跨任务能力事实；默认无能力契约。
-    fn task_safe_contracts(&self) -> Vec<(TraitImplementation, TaskSafeContract)> {
+    fn task_safe_contracts(&self) -> Vec<(Nominal, TaskSafeContract)> {
         vec![]
     }
 
@@ -284,7 +302,14 @@ pub trait StdModule {
 
     /// 声明本模块 native 符号的效应。默认空。
     fn effect_specs(&self) -> Vec<crate::frontend::core::types::eval::dependent_types::EffectSpec> {
-        vec![]
+        self.exports()
+            .into_iter()
+            .filter_map(|export| {
+                export
+                    .runtime_step
+                    .map(|step| EffectSpec::runtime(export.native_name, step))
+            })
+            .collect()
     }
 
     /// Registers this module's functions into the FFI registry.
@@ -341,6 +366,7 @@ pub trait StdModule {
                 mono_type: None,
                 type_params: None,
                 param_names: None,
+                type_param_bounds: None,
                 borrow_summary: None,
                 type_payload: None,
                 definition_span: None, // native std 导出无源码定义位置（4.6.1）
@@ -361,6 +387,7 @@ pub trait StdModule {
                 mono_type: None,
                 type_params: None,
                 param_names: None,
+                type_param_bounds: None,
                 borrow_summary: None,
                 type_payload: None,
                 definition_span: None, // native std 导出无源码定义位置（4.6.1）
@@ -371,7 +398,116 @@ pub trait StdModule {
             });
         }
 
+        let handles = self.native_handles();
+        if !handles.is_empty() {
+            let effects = self.effect_specs();
+            for &(name, parameter) in handles {
+                let ty = native_handle_export(&module, name, parameter, &effects);
+                module.add_export(ty);
+            }
+        }
         module
+    }
+}
+
+/// RFC-009 §3.2/§3.3：公开名义类型及其生命周期调用均从该模块的真实导出取证。
+/// 类型模板使用声明参数；方法签名则交给与普通 native 调用相同的解析器绑定。
+fn native_handle_export(
+    module: &ModuleInfo,
+    name: &str,
+    parameter: &str,
+    effects: &[EffectSpec],
+) -> Export {
+    use crate::frontend::core::sema::{
+        parse_signature, GenericTypeDef, InterfaceImplEntry, TypeEnvironment,
+    };
+    use crate::frontend::core::types::TraitImplementation;
+    use crate::frontend::core::types::{MonoType, PolyType, TraitMethodImplementation, TypeVar};
+    use crate::frontend::module::TypeDefPayload;
+    use crate::util::content_hash::ContentHash;
+    use crate::util::span::Span;
+
+    let identity =
+        Nominal::item(&module.path, name).expect("native handle must have a nominal identity");
+    let body = MonoType::Generic {
+        name: identity.clone(),
+        args: vec![MonoType::TypeRef(
+            Nominal::flat(parameter).expect("native type parameter"),
+        )],
+    };
+    let mut interface_impls = Vec::new();
+    let mut trait_implementations = Vec::new();
+    // 只需要签名解析器的局部求解器；不可在注册 std 时再次构造带 std 的环境。
+    let mut env = TypeEnvironment::default();
+    for (interface, method) in [("Dup", "dup"), ("Drop", "drop")] {
+        let key = DefPath::method("", name, method).project();
+        let export = module
+            .get_export(&key)
+            .filter(|e| e.kind == ExportKind::Function)
+            .unwrap_or_else(|| panic!("missing native lifecycle function: {key}"));
+        let signature = parse_signature(&export.signature, &mut env)
+            .unwrap_or_else(|d| panic!("invalid native signature for {key}: {}", d.message));
+        let signature = crate::frontend::core::types::substitute::resolve_nominal_identities(
+            &signature,
+            &|written| (written == name).then(|| identity.clone()),
+        );
+        let contract = effects
+            .iter()
+            .find(|spec| spec.name == export.full_path)
+            .and_then(|spec| spec.runtime_contract(&signature));
+        let implementation = TraitMethodImplementation::resolved(
+            export.full_path.clone(),
+            signature,
+            contract,
+            Span::dummy(),
+        );
+        trait_implementations.push(TraitImplementation {
+            trait_name: interface.to_string(),
+            for_type_name: identity.project(),
+            methods: [(method.to_string(), implementation)].into_iter().collect(),
+        });
+        interface_impls.push((
+            interface.to_string(),
+            InterfaceImplEntry {
+                impl_type: name.to_string(),
+                args: vec![body.clone()],
+                methods: vec![method.to_string()],
+                native: true,
+            },
+        ));
+    }
+    let type_def = GenericTypeDef {
+        poly: PolyType {
+            type_binders: vec![TypeVar::new(0)],
+            const_binders: Vec::new(),
+            body,
+        },
+        type_param_names: vec![parameter.to_string()],
+        type_param_bounds: vec![Vec::new()],
+    };
+    Export {
+        name: name.to_string(),
+        full_path: identity.project(),
+        kind: ExportKind::Type,
+        signature: format!("({parameter}: Type) -> Type"),
+        mono_type: Some(MonoType::TypeRef(identity)),
+        type_payload: Some(TypeDefPayload {
+            type_def: Some(type_def),
+            sum_variants: Vec::new(),
+            interface_impls,
+            trait_implementations,
+            record_model: None,
+            signature_hash: ContentHash::of_text(""),
+        }),
+        type_params: None,
+        param_names: None,
+        type_param_bounds: None,
+        borrow_summary: None,
+        definition_span: None,
+        predicate_def: None,
+        proof_fn_params: None,
+        const_binders: Vec::new(),
+        call_site_params: Vec::new(),
     }
 }
 
@@ -437,7 +573,7 @@ pub fn register_all(
     weak::WeakModule.register_ffi(registry);
     assert::AssertModule.register_ffi(registry);
     assert::AssertModule.register_type_families(dep_env);
-    for spec in assert::AssertModule.effect_specs() {
+    for spec in standard_effect_specs() {
         dep_env.register_effect_spec(spec);
     }
     // Register built-in generic functions (replacing hardcoded interpreter special cases)
@@ -455,6 +591,15 @@ pub fn register_all(
             "Native.rs was not resolved at compile time. This is a compiler bug.".to_string(),
         ))
     });
+}
+
+/// 解释器与类型检查器使用同一组已声明的普通函数效应。
+pub fn standard_effect_specs() -> impl Iterator<Item = EffectSpec> {
+    assert::AssertModule
+        .effect_specs()
+        .into_iter()
+        .chain(io::IoModule.effect_specs())
+        .chain(ownership::OwnershipModule.effect_specs())
 }
 
 /// Get ModuleInfo for all std modules.

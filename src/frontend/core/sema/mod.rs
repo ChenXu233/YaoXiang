@@ -207,18 +207,6 @@ pub fn add_native_function_types(
     use crate::frontend::module::ExportKind;
 
     let registry = ModuleRegistry::with_std();
-    // std **已声明**类型名 → 模块键：native 签名串里的 `Result(T, E)` /
-    // `Json` / `Spanned` 必须与注解侧解析到同一身份，否则「按规范写的调用」
-    // 会在 unify 处被判异（std 声明类型在单文件也带模块身份）。幻名
-    // （File / Error）与类型族不在此表，保持平路径。
-    let std_declared = registry.std_type_origins();
-    let resolve_std_identity = |written: &str| -> Option<Nominal> {
-        std_declared
-            .iter()
-            .find(|(name, _)| name == written)
-            .and_then(|(name, module)| Nominal::item(module, name))
-    };
-
     // 裸名歧义短名的唯一生产端（issue #577，用户裁决乙案）：先枚举
     // 「≥2 个 Std 单元同时导出同一 Function/Constant 名」的交集合。这些短名
     // 没有权威赢家——lower 侧 short_to_qualified_map 按注册表 HashMap 迭代序
@@ -260,6 +248,15 @@ pub fn add_native_function_types(
     for submodule_name in registry.std_submodule_names() {
         let module_path = DefPath::item("std", &submodule_name).project();
         if let Some(module) = registry.get(&module_path) {
+            // 嵌入 std 声明跨单元可见；不透明原生头只限定本单元的签名。
+            // 其他模块中同名的历史幻名不属于这个声明，仍然使用平路径。
+            let std_declared = registry.std_type_origins_in(|path| path == module_path);
+            let resolve_std_identity = |written: &str| -> Option<Nominal> {
+                std_declared
+                    .iter()
+                    .find(|(name, _)| name == written)
+                    .and_then(|(name, module)| Nominal::item(module, name))
+            };
             for export in module.exports.values() {
                 // 使用签名字符串解析出正确的函数类型
                 let fn_ty = match export.kind {
@@ -279,7 +276,13 @@ pub fn add_native_function_types(
                     _ => continue,
                 };
 
-                let bare_is_ambiguous = ambiguous.contains_key(&export.name);
+                // 句柄方法只通过其声明类型解析，不能让同名局部类型命中裸 `Type.method`。
+                let scoped_method = export.name.split_once('.').is_some_and(|(owner, _)| {
+                    module
+                        .get_export(owner)
+                        .is_some_and(|e| e.kind == ExportKind::Type && e.type_payload.is_some())
+                });
+                let bare_is_ambiguous = scoped_method || ambiguous.contains_key(&export.name);
 
                 // 注册完全限定名
                 env.native_signatures
@@ -406,9 +409,9 @@ pub fn add_native_function_types(
 /// 添加标准库 traits 到环境
 pub fn add_std_traits(env: &mut environment::TypeEnvironment) {
     env.trait_table = crate::frontend::core::types::TraitTable::with_std();
-    for (implementation, contract) in crate::std::ownership::OwnershipModule.task_safe_contracts() {
+    for (identity, contract) in crate::std::ownership::OwnershipModule.task_safe_contracts() {
         assert!(
-            env.trait_table.add_task_safe_impl(implementation, contract),
+            env.trait_table.add_task_safe_contract(identity, contract),
             "重复或非法的 std.ownership TaskSafe 契约登记"
         );
     }

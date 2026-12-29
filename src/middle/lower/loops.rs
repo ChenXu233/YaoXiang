@@ -111,6 +111,15 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
+        // 捕获外层赋值身份；条件和循环体都可能进入嵌套的语句。
+        let point = self.current_plan_id;
+        let owner_slot = match &result_reg {
+            Operand::Local(slot) if self.release_plan.overwrite_drops.contains_key(&point) => {
+                self.set_ownership_flag(*slot, false, instructions);
+                Some(*slot)
+            }
+            _ => None,
+        };
         // #409（while/for 同款）：先给值寄存器写 Void（等价于 block_value_ty 的「空块 ⇒ Void」
         // 分支），此后凡体尾产出值即覆写它。该初值同时覆盖两种情形：
         //   1. 条件首次即为假（零迭代）；
@@ -150,10 +159,20 @@ impl AstToIrGenerator {
             span: self.cur_span,
         }); // Placeholder
 
-        // Body：尾表达式直接写入值寄存器（RFC-010a 规则① / spec §2.9：所有块的
-        // 值由尾表达式给出）。#409 之前此处传 None 丢掉体值，并在出口无条件覆写
-        // 成 Void，与类型侧 block_value_ty 的判据分叉。
-        self.generate_block_ir(body, Some(result_reg), instructions, constants)?;
+        if let Some(slot) = owner_slot {
+            // 先求完整的新值。continue、break 和 return 都绕过覆盖点。
+            let next = self.next_temp_reg();
+            self.generate_block_ir(body, Some(next.clone()), instructions, constants)?;
+            self.emit_overwrite_drops(point, instructions)?;
+            instructions.push(Instruction::Move {
+                dst: result_reg,
+                src: next,
+                span: self.cur_span,
+            });
+            self.set_ownership_flag(slot, true, instructions);
+        } else {
+            self.generate_block_ir(body, Some(result_reg), instructions, constants)?;
+        }
 
         // Jump back to start
         instructions.push(Instruction::Jmp {

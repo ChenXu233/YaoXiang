@@ -36,7 +36,6 @@ module
     Load v0 <- %1
     Ret v0
     Drop %1
-    Ret v0
   fn main() -> Void
     slot[0] p : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[1] q : Struct(StructType { name: "Point", fields: [("x", Int(64)), ("y", Int(64))], methods: {}, interfaces: [] }) @depth1
@@ -50,7 +49,7 @@ module
     slot[9] n2 : Struct(StructType { name: "Named", fields: [("name", Generic { name: "String", args: [] }), ("id", Int(64))], methods: {}, interfaces: [] }) @depth1
     slot[10] w : Struct(StructType { name: "Window", fields: [("view", Ref { mutable: false, inner: TypeRef("Point") })], methods: {}, interfaces: [] }) @depth1
     slot[11] w2 : Struct(StructType { name: "Window", fields: [("view", Ref { mutable: false, inner: TypeRef("Point") })], methods: {}, interfaces: [] }) @depth1
-    slot[12] t : Generic { name: "Tuple", args: [Void, Void] } @depth1
+    slot[12] t : Generic { name: "Tuple", args: [Int(64), Int(64)] } @depth1
     slot[13] t2 : Generic { name: "Tuple", args: [Int(64), Int(64)] } @depth1
     locals_total=17
     values_total=109

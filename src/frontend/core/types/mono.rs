@@ -1124,7 +1124,7 @@ impl MonoType {
     ///
     /// 无兜底臂：新增 `MonoType` 变体时编译器在此指路——承载新名义头的变体必须
     /// 先登记，`render_with` 的显示臂与 [`Self::for_each_nominal`] 才会一致。
-    fn nominal_head(&self) -> Option<&Nominal> {
+    pub(super) fn nominal_head(&self) -> Option<&Nominal> {
         match self {
             MonoType::Struct(s) => Some(&s.identity),
             MonoType::Enum(e) => Some(&e.name),

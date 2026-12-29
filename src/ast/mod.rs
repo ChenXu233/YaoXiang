@@ -810,6 +810,42 @@ pub struct Block {
     pub span: Span,
 }
 
+/// RFC-010a：只有显式返回或所有分支都返回的完整条件式，才排除落回路径。
+/// 语义检查用它收窄后续守卫，降级用它排除没有值的合流边。
+pub fn block_diverges(stmts: &[Stmt]) -> bool {
+    let Some(last) = stmts.last() else {
+        return false;
+    };
+    let (then_branch, else_if_branches, else_branch) = match &last.kind {
+        StmtKind::Return(_) => return true,
+        StmtKind::If {
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => (then_branch, else_if_branches, else_branch),
+        StmtKind::Expr(expr) => match expr.as_ref() {
+            Expr::Return(..) => return true,
+            Expr::Block(block) => return block_diverges(&block.stmts),
+            Expr::If {
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => (then_branch, else_if_branches, else_branch),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    else_branch
+        .as_ref()
+        .is_some_and(|body| block_diverges(&body.stmts))
+        && block_diverges(&then_branch.stmts)
+        && else_if_branches
+            .iter()
+            .all(|(_, body)| block_diverges(&body.stmts))
+}
+
 /// Function parameter（形参：名字与类型同栖）
 ///
 /// 三类使用点共用同一个结构（RFC-039 6.8.1）：lambda 头、函数签名的

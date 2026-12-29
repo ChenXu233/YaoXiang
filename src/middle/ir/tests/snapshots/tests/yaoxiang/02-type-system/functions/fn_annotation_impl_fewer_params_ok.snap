@@ -6,7 +6,6 @@ module
     value v1: Int(64) @block0
     Load v1 <- int(1)
     Ret v1
-    Ret
   fn main() -> Void
     locals_total=3
     values_total=6

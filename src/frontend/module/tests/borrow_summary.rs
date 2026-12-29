@@ -23,6 +23,45 @@ fn module_from_source(source: &str) -> crate::frontend::module::ModuleInfo {
     )
 }
 
+/// RFC-009a §返回来源：按值形参自身属于被调者，不得作为返回借用的根。
+#[test]
+fn test_borrow_summary_rejects_by_value_parameter_as_origin() {
+    // Arrange
+    let info =
+        module_from_source("Point: Type = { x: Int }\nleak: (p: Point) -> &Int = (p) => &p.x");
+
+    // Act
+    let summary = info
+        .exports
+        .get("leak")
+        .and_then(|export| export.borrow_summary.as_ref());
+
+    // Assert
+    assert!(
+        matches!(summary, Some(FunctionBorrowSummary::LocalEscape { owner, .. }) if owner == "p"),
+        "a by-value parameter dies at function exit, got {summary:?}"
+    );
+}
+
+/// RFC-009a §返回来源：具名字段的每层投影使用所属声明的索引。
+#[test]
+fn test_borrow_summary_field_projection_respects_nested_indices() {
+    // Arrange
+    let info = module_from_source("Pair: Type = { first: Int, second: Int }\nOuter: Type = { tag: Int, pair: Pair }\nget: (p: &Outer) -> &Int = (p) => &p.pair.second");
+
+    // Act
+    let summary = info
+        .exports
+        .get("get")
+        .and_then(|export| export.borrow_summary.as_ref());
+
+    // Assert
+    assert!(
+        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![1, 1])),
+        "nested fields must carry both indices, got {summary:?}"
+    );
+}
+
 #[test]
 fn test_borrow_summary_direct_field_projection_records_index() {
     // Arrange
@@ -65,6 +104,96 @@ fn test_borrow_summary_direct_parameter_survives_registry_export() {
     assert!(
         matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(Vec::new())),
         "direct parameter summary must survive registry export: {summary:?}"
+    );
+}
+
+#[test]
+fn test_borrow_summary_identical_branch_paths() {
+    // Arrange
+    let info = module_from_source("Point: Type = { x: Int, y: Int }\nget: (p: &Point, side: Bool, q: Point) -> &Int = { if side { &p.y } else { &p.y } }");
+
+    // Act
+    let summary = info
+        .exports
+        .get("get")
+        .and_then(|export| export.borrow_summary.as_ref());
+
+    // Assert
+    assert!(
+        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![1])),
+        "every reachable exit must contribute its origin, got {summary:?}"
+    );
+}
+
+#[test]
+fn test_borrow_summary_early_exit_matches_tail() {
+    // Arrange
+    let info = module_from_source("Point: Type = { x: Int, y: Int }\nget: (p: &Point, side: Bool, q: Point) -> &Int = { if side { return &p.y }; return &p.y }");
+
+    // Act
+    let summary = info
+        .exports
+        .get("get")
+        .and_then(|export| export.borrow_summary.as_ref());
+
+    // Assert
+    assert!(
+        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![1])),
+        "every reachable exit must contribute its origin, got {summary:?}"
+    );
+}
+
+#[test]
+fn test_borrow_summary_loop_exit_matches_tail() {
+    // Arrange
+    let info = module_from_source("Point: Type = { x: Int, y: Int }\nget: (p: &Point, side: Bool, q: Point) -> &Int = { while side { return &p.y }; return &p.y }");
+
+    // Act
+    let summary = info
+        .exports
+        .get("get")
+        .and_then(|export| export.borrow_summary.as_ref());
+
+    // Assert
+    assert!(
+        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![1])),
+        "every reachable exit must contribute its origin, got {summary:?}"
+    );
+}
+
+#[test]
+fn test_borrow_summary_different_branch_paths() {
+    // Arrange
+    let info = module_from_source("Point: Type = { x: Int, y: Int }\nget: (p: &Point, side: Bool, q: Point) -> &Int = { if side { &p.x } else { &p.y } }");
+
+    // Act
+    let summary = info
+        .exports
+        .get("get")
+        .and_then(|export| export.borrow_summary.as_ref());
+
+    // Assert
+    assert!(
+        matches!(summary, Some(FunctionBorrowSummary::Unproven { .. })),
+        "every reachable exit must contribute its origin, got {summary:?}"
+    );
+}
+
+#[test]
+fn test_borrow_summary_local_exit_precedes_good_tail() {
+    // Arrange
+    let info = module_from_source("Point: Type = { x: Int, y: Int }\nget: (p: &Point, side: Bool, q: Point) -> &Int = { if side { return &q.y }; return &p.y }");
+
+    // Act
+    let summary = info
+        .exports
+        .get("get")
+        .and_then(|export| export.borrow_summary.as_ref());
+
+    // Assert
+    assert!(
+        matches!(summary, Some(FunctionBorrowSummary::LocalEscape { owner, .. }) if owner == "q"),
+        "every reachable exit must contribute its origin, got {summary:?}"
     );
 }
 

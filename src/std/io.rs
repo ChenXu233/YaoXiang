@@ -58,7 +58,8 @@ impl StdModule for IoModule {
                 "std.io.println",
                 "(...args) -> ()",
                 native_println
-            ),
+            )
+            .with_step(crate::std::CallStep::Output),
             #[cfg(not(target_arch = "wasm32"))]
             export!(
                 "read_line",

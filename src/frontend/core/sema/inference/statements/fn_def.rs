@@ -717,6 +717,54 @@ impl StatementChecker {
         }
         Ok(())
     }
+    /// 为未注解绑定补全推断确定的返回位（非拒绝式，不新增诊断）。
+    ///
+    /// 未注解分支在体检查前注册的返回位是自由 `TypeVar` 且不设置
+    /// `expected_return_type`，体尾 `return` 与尾表达式均不与它统一。这里收集体
+    /// 检查已算出的载荷与尾值，先在克隆 solver 沙箱试统一——全部相容且结果不含
+    /// 未解 TypeVar 时才提交真实 solver 并按声明键回写 `type_ledger`/`scope` 中的
+    /// 函数类型；不一致或仍含变量时直接不写回，维持原有类型与诊断不变。
+    fn bind_inferred_return_type(
+        &mut self,
+        name: &str,
+        decl_stmt_key: usize,
+        fn_type: MonoType,
+        mut candidates: Vec<MonoType>,
+        tail_ty: Option<MonoType>,
+    ) {
+        let MonoType::Fn { return_type, .. } = &fn_type else {
+            return;
+        };
+        if let Some(tail) = tail_ty {
+            candidates.push(tail);
+        }
+        candidates.retain(|ty| *ty != MonoType::Never);
+        if candidates.is_empty() {
+            return;
+        }
+        let mut trial = self.solver.clone();
+        for ty in &candidates {
+            if trial.unify(return_type, ty).is_err() {
+                return;
+            }
+        }
+        let resolved_ret = trial.resolve_type(return_type);
+        if resolved_ret == MonoType::Never
+            || crate::frontend::core::types::substitute::contains_type_vars(&resolved_ret)
+        {
+            return;
+        }
+        if self.solver.unify(return_type, &resolved_ret).is_err() {
+            return;
+        }
+        let resolved_fn_type = self.solver.resolve_type(&fn_type);
+        self.scope.update_var_type_at_declaration(
+            name,
+            decl_stmt_key,
+            PolyType::mono(resolved_fn_type),
+        );
+    }
+
     /// 检查函数语句
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_fn_stmt(
@@ -728,6 +776,7 @@ impl StatementChecker {
         expression_body: Option<&Expr>,
         _span: crate::util::span::Span,
         name_span: crate::util::span::Span,
+        plan_id: crate::ast::PlanId,
     ) -> Result<(), Box<Diagnostic>> {
         // 签名形参的唯一来源：注解里的 Type::Fn 链（6.5.2：不再有并行形参表）
         let signature = type_annotation
@@ -790,6 +839,47 @@ impl StatementChecker {
             .iter()
             .filter(|p| matches!(p.kind, crate::ast::GenericParamKind::Type))
             .collect();
+
+        // RFC-011：若首层全部是声明分类器确认的类型参数，parser 为括号
+        // 返回值合成的外层不是运行时闭包。按同一声明中的值层检查作者的 lambda。
+        let value_layer = match (type_annotation, body_stmts) {
+            (
+                Some(crate::ast::Type::Fn {
+                    params: outer,
+                    return_type,
+                }),
+                [only],
+            ) if self.call_bounds.functions.contains_key(name)
+                && !outer.is_empty()
+                && outer
+                    .iter()
+                    .all(|p| type_generic_params.iter().any(|g| g.name == p.name)) =>
+            {
+                match (return_type.as_ref(), &only.kind) {
+                    (crate::ast::Type::Paren(inner), crate::ast::StmtKind::Expr(expr)) => {
+                        match (inner.as_ref(), expr.as_ref()) {
+                            (
+                                crate::ast::Type::Fn {
+                                    params: declared, ..
+                                },
+                                Expr::Lambda {
+                                    params, body, span, ..
+                                },
+                            ) if *span == _span => Some((
+                                params.as_slice(),
+                                body.stmts.as_slice(),
+                                declared.as_slice(),
+                            )),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let (params, body_stmts) =
+            value_layer.map_or((params, body_stmts), |(params, body, _)| (params, body));
 
         // === 函数 const 泛型判定（量词事实） ===
         // 判定不在这里发生：唯一分类器由唯一解析源 `ast::resolve_param_quantities`
@@ -927,6 +1017,7 @@ impl StatementChecker {
         // 类型参数名 → 新鲜类型变量（与签名同一批变量）：函数体值位置引用
         // 类型参数（如 `Result(T, E).err(e)` 的 T/E）以此为解析依据。
         let mut value_sig: Option<(Vec<MonoType>, MonoType)> = None;
+        let mut inferred_fn_binding: Option<(usize, MonoType)> = None;
         let mut type_param_vars: std::collections::HashMap<String, MonoType> =
             std::collections::HashMap::new();
         if let Some(type_ann) = type_annotation {
@@ -1098,8 +1189,14 @@ impl StatementChecker {
                 params: param_types,
                 return_type: Box::new(self.solver.new_var()),
             };
-            self.scope
-                .add_var(name.to_string(), PolyType::mono(fn_type), false, name_span);
+            let decl_stmt_key = self.scope.current_stmt_key();
+            self.scope.add_var(
+                name.to_string(),
+                PolyType::mono(fn_type.clone()),
+                false,
+                name_span,
+            );
+            inferred_fn_binding = Some((decl_stmt_key, fn_type));
         }
 
         // Result 错误类型（用于 `?` 运算符检查）——取值级返回类型的 E 位
@@ -1141,6 +1238,9 @@ impl StatementChecker {
         // 多出的实现形参没有声明位（例如柯里声明配多形参实现头——那是既有缺口，
         // 见提交信息的登记：绑定路径未接通，本批不扩面）。
         let declared_value_params: Option<Vec<Param>> = type_annotation.map(|ann| {
+            if let Some((_, _, declared)) = value_layer {
+                return declared.iter().take(params.len()).cloned().collect();
+            }
             let cls = crate::ast::ParamClassifier {
                 is_const_param_type: &|n| {
                     crate::frontend::core::sema::probe::is_const_param_type_name(n)
@@ -1191,6 +1291,14 @@ impl StatementChecker {
             std::collections::HashMap::new()
         };
 
+        let declared_bounds =
+            crate::frontend::core::sema::inference::call_bounds::lower_type_param_bounds(
+                &generic_params,
+                |ty| self.mono_from_annotation(ty),
+            );
+        self.call_bounds
+            .enter(plan_id, &self.scope, Some(declared_bounds));
+        let saved_inferred_returns = std::mem::take(&mut self.inferred_return_types);
         let out = self.check_fn_def_with_subst(
             name,
             &params,
@@ -1201,6 +1309,22 @@ impl StatementChecker {
             declared_value_params.as_deref(),
             &type_param_vars,
         );
+        self.call_bounds.leave(out.is_ok(), Some((name, name_span)));
+        let inferred_returns =
+            std::mem::replace(&mut self.inferred_return_types, saved_inferred_returns);
+
+        if out.is_ok() {
+            if let Some((decl_stmt_key, fn_type)) = inferred_fn_binding {
+                let tail_ty = self.body_value_ty(body_stmts, expression_body);
+                self.bind_inferred_return_type(
+                    name,
+                    decl_stmt_key,
+                    fn_type,
+                    inferred_returns,
+                    tail_ty,
+                );
+            }
+        }
 
         // Clear expected return type after function body checking
         self.expected_return_type = None;

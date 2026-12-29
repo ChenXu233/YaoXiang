@@ -18,7 +18,6 @@ module
     Load v3 <- %1
     Add v1 <- v2, v3
     Ret v1
-    Ret
   fn main() -> Void
     locals_total=3
     values_total=14

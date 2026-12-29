@@ -167,10 +167,10 @@ impl ImportFace {
                 face.namespace_types.insert(module_path.clone(), type_names);
             }
         }
-        // ④ std 类型基线：std 的类型名在每个单元都可见（与 `TypeChecker::new`
-        //    注入全部 std 方法绑定同源）。排序后再插入 ⇒ 同输入同结果，
-        //    且不复活已判歧义的名字。
-        for (type_name, module_key) in registry.std_type_origins() {
+        // ④ 嵌入 std 类型为公共基线；原生声明按整模块导入范围补入，
+        // 花括号按项导入由上面的显式来源登记。不得复活已判歧义的名字。
+        let visible = |path: &str| face.namespaces.values().any(|module| module == path);
+        for (type_name, module_key) in registry.std_type_origins_in(visible) {
             if face.types.contains_key(&type_name) || face.conflicted.contains(&type_name) {
                 continue;
             }

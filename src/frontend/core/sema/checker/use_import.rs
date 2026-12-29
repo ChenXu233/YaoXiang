@@ -157,7 +157,19 @@ impl TypeChecker {
                     None => ty,
                 };
                 let poly = PolyType::mono(ty);
-                self.env.add_type(register_name.clone(), poly.clone());
+                // 不透明声明没有 Struct/Enum 实体可供 TypeTable 推断；别名也使用定义方身份。
+                match &poly.body {
+                    MonoType::TypeRef(id)
+                        if !id.module().is_empty() && id.project() == export.full_path =>
+                    {
+                        self.env.add_type_with_identity(
+                            register_name.clone(),
+                            poly.clone(),
+                            id.clone(),
+                        );
+                    }
+                    _ => self.env.add_type(register_name.clone(), poly.clone()),
+                }
                 // 定义名同源镜像：IR/构造 arity 按定义名查（B.4 §五.4）。
                 if let Some(model) = export
                     .type_payload

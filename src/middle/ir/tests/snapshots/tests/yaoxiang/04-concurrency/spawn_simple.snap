@@ -14,6 +14,7 @@ module
     Spawn %1 <- [] plan(groups=[], deps=[], resources=[])
     Load v0 <- %0
     Move %1 <- v0
+    Drop %0
     Load v3 <- %1
     Load v4 <- int(42)
     Eq v2 <- v3, v4

@@ -245,6 +245,5 @@ module
     value v1: Int(64) @block0
     Load v1 <- %0
     Ret v1
-    Ret
   init (locals=0)
     Call %0 <- string("main") [] (def=d7)

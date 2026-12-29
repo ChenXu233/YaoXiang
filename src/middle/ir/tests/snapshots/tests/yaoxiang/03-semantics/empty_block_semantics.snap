@@ -22,7 +22,6 @@ module
     value v1: Int(64) @block0
     Load v1 <- int(7)
     Ret v1
-    Ret
   fn run_noop() -> Void
     locals_total=1
     values_total=1

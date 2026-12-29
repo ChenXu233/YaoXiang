@@ -279,8 +279,8 @@ pub struct AstToIrGenerator {
     pub(super) release_plan: ReleasePlan,
     /// 当前语句的释放边界；return 与 `?` 的提前 Ret 在发指令前消费它。
     pub(super) current_plan_id: PlanId,
-    /// 契约局部绑定（作用域深度, 名字）→ owning 标志槽；仅新 Drop 契约使用。
-    pub(super) ownership_flags: HashMap<(usize, String), usize>,
+    /// 每个词法槽位独立持有状态，包含循环零迭代时的未初始化分支。
+    ownership_flags: lifecycle::OwnershipFlags,
     pub(super) owned_move_values: HashSet<(crate::middle::ir::ir::FrameId, u32)>,
     /// 函数入口统一初始化 false，避免未走到的声明分支留下 Void 条件。
     pub(super) ownership_flag_inits: Vec<Instruction>,

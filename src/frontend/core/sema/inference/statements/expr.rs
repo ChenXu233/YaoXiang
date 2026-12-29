@@ -24,6 +24,14 @@ impl StatementChecker {
                     .get_var_info(name)
                     .map(|info| (info.poly.clone(), info.definition_span));
                 if let Some((poly, def_span)) = resolved {
+                    self.call_bounds.record_reference(
+                        name,
+                        *span,
+                        &self.scope,
+                        &poly.body,
+                        Some(&self.module_aliases),
+                        &self.native_signatures,
+                    );
                     self.scope.record_reference(name, *span, def_span);
                     // #321 W1003：命中监视集的导入名记为已使用
                     self.note_import_use(name);
@@ -72,6 +80,12 @@ impl StatementChecker {
                 if matches!(op, BinOp::Assign) {
                     if let Expr::Var(var_name, _) = left.as_ref() {
                         self.assign_var(var_name, right_ty, *span, true)?;
+                        self.call_bounds.reassign(
+                            var_name,
+                            right,
+                            &self.scope,
+                            Some(&self.module_namespaces),
+                        );
                     }
                     return Ok(MonoType::Void);
                 }
@@ -269,6 +283,7 @@ impl StatementChecker {
                     ));
                 }
 
+                let aliases = super::super::call_bounds::AliasJoin::begin(Some(&self.call_bounds));
                 self.scope.enter_block();
                 // #311：进入可 break/continue 的循环上下文
                 self.loop_depth += 1;
@@ -284,6 +299,7 @@ impl StatementChecker {
                         self.collect_error(*e);
                     }
                 }
+                aliases.finish_loop(Some(&mut self.call_bounds), body);
                 self.loop_depth -= 1;
                 self.scope.exit_block();
                 match first_err {

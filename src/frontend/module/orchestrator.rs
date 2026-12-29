@@ -1109,8 +1109,8 @@ pub(crate) fn extract_module_info(
     let predicate_defs =
         crate::frontend::core::sema::predicate_resolver::collect_predicate_defs(ast);
     checker.collect_signatures(ast, namespace, &predicate_defs);
-    // Registry 面也只能导出已完成既有签名证明的 Dup/Drop 契约。
-    checker.finalize_interface_instantiations();
+    // 定义侧完成方法选择与普通调用事实的封装，调用方不读取实现体。
+    checker.finalize_callable_contracts(ast);
     // #397：无标注顶层绑定也要进导出面——收割推断出的具体类型。
     // 此前这类绑定既不在签名表也无标注可读，导出面直接丢弃，
     // 导入方访问时报误导性的「成员未找到」。
@@ -1217,6 +1217,9 @@ pub(crate) fn extract_module_info(
                             &fn_type_params,
                             Some(*name_span),
                         );
+                        if matches!(export.kind, ExportKind::Function) {
+                            export.type_param_bounds = checker.function_type_bounds(name).cloned();
+                        }
                         if matches!(export.kind, ExportKind::Function)
                             && matches!(export.mono_type.as_ref(), Some(MonoType::Fn { return_type, .. }) if matches!(return_type.as_ref(), MonoType::Ref { .. }))
                         {
@@ -1307,6 +1310,7 @@ fn make_export(
         mono_type: Some(ty),
         type_params,
         param_names: None,
+        type_param_bounds: None,
         borrow_summary: None,
         type_payload: None,
         definition_span,

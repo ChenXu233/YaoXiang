@@ -641,16 +641,145 @@ pub enum Effect {
     GammaAssume { predicate_arg: usize },
 }
 
+/// RFC-011 §2.4：普通调用的可观察步骤。一个闭合序列是有限执行的结构证据。
+/// 仅表示无隐式错误返回的步骤；分配失败为致命错误，不能被当作可恢复成功。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallStep {
+    /// 有限的局部调用；随后的步骤已经展开被调者，不重复计算。
+    Invoke(String),
+    /// 读取一个无资源的标量或常量。
+    Scalar,
+    /// 固定宽度算术，整数溢出由普通表达式报告，不产生隐式 Result。
+    Arithmetic,
+    /// 有界的计数调整。前序算术成功才写入，不分配、不同步。
+    AdjustCounter {
+        target: String,
+        delta: i128,
+    },
+    /// 一次记录分配和按声明布局填充字段；不共享写回。
+    Construct(String),
+    /// 原生计数操作。登记表插入可分配，移除末个所有者还须结算载荷。
+    /// 非法输入在修改计数前拒绝；成功后不暴露部分更新的句柄。
+    Retain {
+        atomic: bool,
+    },
+    Release {
+        atomic: bool,
+    },
+    /// 弱句柄沿用所属控制块的同步方式，不获取或释放强持有权。
+    RetainWeak,
+    ReleaseWeak,
+    /// 按输出长度分配和写入，可能等待输出锁；失败沿宿主 I/O 的致命错误通道。
+    Output,
+}
+
+/// 每一步的失败发生点；不把普通运行时错误改造成隐式的 Result 返回。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepFailure {
+    ArithmeticBeforeWrite,
+    InvalidHandleBeforeUpdate,
+    FatalAllocation,
+    FatalOutput,
+}
+
+impl CallStep {
+    pub fn failures(&self) -> &'static [StepFailure] {
+        match self {
+            Self::Invoke(_) | Self::Scalar | Self::AdjustCounter { .. } => &[],
+            Self::Arithmetic => &[StepFailure::ArithmeticBeforeWrite],
+            Self::Construct(_) => &[StepFailure::FatalAllocation],
+            Self::Retain { .. } | Self::RetainWeak => &[
+                StepFailure::InvalidHandleBeforeUpdate,
+                StepFailure::FatalAllocation,
+            ],
+            Self::Release { .. } | Self::ReleaseWeak => &[StepFailure::InvalidHandleBeforeUpdate],
+            Self::Output => &[StepFailure::FatalAllocation, StepFailure::FatalOutput],
+        }
+    }
+
+    /// RFC-009 §1.2：可预期的复制步骤不含业务输出或释放其他持有者。
+    pub fn is_copy_step(&self) -> bool {
+        matches!(
+            self,
+            Self::Invoke(_)
+                | Self::Scalar
+                | Self::Arithmetic
+                | Self::AdjustCounter { .. }
+                | Self::Construct(_)
+                | Self::Retain { .. }
+                | Self::RetainWeak
+        )
+    }
+}
+
+/// 调用证明绑定定义目标和完整签名；导出后只能读取、不能替换其中的步骤。
+#[derive(Debug, Clone)]
+pub struct CallContract {
+    target: String,
+    signature: MonoType,
+    steps: Vec<CallStep>,
+}
+
+impl CallContract {
+    pub(in crate::frontend) fn new(
+        target: &str,
+        signature: &MonoType,
+        steps: Vec<CallStep>,
+    ) -> Self {
+        Self {
+            target: target.to_owned(),
+            signature: signature.clone(),
+            steps,
+        }
+    }
+
+    pub fn steps(&self) -> &[CallStep] {
+        &self.steps
+    }
+
+    pub(in crate::frontend::core::types) fn covers(
+        &self,
+        target: &str,
+        signature: &MonoType,
+    ) -> bool {
+        !target.is_empty() && target == self.target && signature == &self.signature
+    }
+}
+
 /// 一个 native 符号的效应声明。
 #[derive(Debug, Clone)]
 pub struct EffectSpec {
     pub name: &'static str,
+    /// 静态假设与运行时保证互不蕴含。未登记的原生行为保持未知。
+    pub runtime_step: Option<CallStep>,
     pub effects: Vec<Effect>,
     /// 返回类型中的证明令牌是否擦除
     pub erase_proof_return: bool,
 }
 
 impl EffectSpec {
+    /// 可信原生声明与普通函数共享目标和签名的封装。
+    pub fn runtime_contract(
+        &self,
+        signature: &MonoType,
+    ) -> Option<CallContract> {
+        Some(CallContract::new(
+            self.name,
+            signature,
+            vec![self.runtime_step.clone()?],
+        ))
+    }
+
+    pub fn runtime(
+        name: &'static str,
+        step: CallStep,
+    ) -> Self {
+        Self {
+            runtime_step: Some(step),
+            ..Self::new(name, Vec::new(), false)
+        }
+    }
+
     pub fn new(
         name: &'static str,
         effects: Vec<Effect>,
@@ -659,6 +788,7 @@ impl EffectSpec {
         Self {
             name,
             effects,
+            runtime_step: None,
             erase_proof_return,
         }
     }

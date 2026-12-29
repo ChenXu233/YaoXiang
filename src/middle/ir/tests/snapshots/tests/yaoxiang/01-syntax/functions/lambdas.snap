@@ -93,7 +93,6 @@ module
     Load v3 <- int(2)
     Mul v1 <- v2, v3
     Ret v1
-    Ret
   fn add(Int(64), Int(64)) -> Void
     slot[0] a : Int(64) @depth2
     slot[1] b : Int(64) @depth2
@@ -109,32 +108,26 @@ module
     Load v3 <- %1
     Add v1 <- v2, v3
     Ret v1
-    Ret
   fn max(Int(64), Int(64)) -> Void
     slot[0] a : Int(64) @depth2
     slot[1] b : Int(64) @depth2
     locals_total=5
-    values_total=7
-    value v0: TypeRef("?") @block2
+    values_total=6
+    value v0: TypeRef("?") @block0
     value v1: Bool @block0
     value v2: TypeRef("?") @block0
     value v3: TypeRef("?") @block0
     value v4: TypeRef("?") @block1
-    value v5: TypeRef("?") @block3
-    value v6: TypeRef("?") @block4
+    value v5: TypeRef("?") @block2
     Load %0 <- arg%0
     Load %1 <- arg%1
     Load v2 <- %0
     Load v3 <- %1
     Gt v1 <- v2, v3
-    JmpIfNot v1 -> instr(10)
+    JmpIfNot v1 -> instr(8)
     Load v4 <- %0
     Ret v4
-    Move v0 <- v4
-    Jmp -> instr(13)
     Load v5 <- %1
     Ret v5
-    Move v6 <- v5
-    Ret v6
   init (locals=0)
     Call %0 <- string("main") [] (def=d4)

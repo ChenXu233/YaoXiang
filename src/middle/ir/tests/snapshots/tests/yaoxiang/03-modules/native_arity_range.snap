@@ -21,7 +21,6 @@ module
     Load v4 <- int(7)
     CreateVariant v3 <- Option::0 v4
     Ret v3
-    Ret v3
   init (locals=27)
     islot[26] v : Int(64) @depth1
     Load %0 <- string("a")

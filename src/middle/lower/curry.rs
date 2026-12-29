@@ -316,48 +316,7 @@ impl AstToIrGenerator {
 
         let return_type: MonoType = layer.return_type.clone().into();
 
-        // RFC-010a 规则①：尾表达式给出函数值。沿用共用的 `generate_tail_stmt_ir`，
-        // 否则 `f: (a: Int) -> (b: Int) -> Int = { a + b }` 返回 Void；
-        // 取值不以注解为条件（#343 根因一）。
-        let last_idx = body.len().checked_sub(1);
-        let mut tail_handled = false;
-        for (i, stmt) in body.iter().enumerate() {
-            // 语句边界设定当前 span，供本条语句的所有指令构造就地捕获
-            frame.set_cur_span(stmt.span);
-            if Some(i) == last_idx {
-                let result_reg = frame.next_temp_reg();
-                if frame.generate_tail_stmt_ir(
-                    stmt,
-                    result_reg.clone(),
-                    &mut instructions,
-                    constants,
-                )? {
-                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
-                    // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
-                    // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
-                    //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
-                    // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-                    instructions.push(Instruction::Ret {
-                        value: Some(result_reg.clone()),
-                        span: frame.cur_span,
-                    });
-                    frame.set_cur_span(stmt.span);
-                    tail_handled = true;
-                    break;
-                }
-            }
-            frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // Release: 语句边界消费释放计划（PlanId 键控）
-            frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-            frame.set_cur_span(stmt.span);
-        }
-        if !tail_handled {
-            instructions.push(Instruction::Ret {
-                value: None,
-                span: frame.cur_span,
-            });
-        }
+        frame.generate_callable_body_ir(body, &mut instructions, constants)?;
 
         // 同上——无注解参数占位而非丢弃
         let param_types = Self::curry_layer_param_types(layer);

@@ -1711,7 +1711,7 @@ mod enabled {
     fn assert_native_matches_vm(
         source: &str,
         stem: &str,
-    ) {
+    ) -> Vec<u8> {
         let (_vm_dir, source_path, _) = build(source, &format!("{stem}_vm"), false);
         let vm = Command::new(test_yx_bin())
             .arg("run")
@@ -1742,6 +1742,33 @@ mod enabled {
                 "native/VM stdout mismatch for {stem} (optimize={optimize})"
             );
         }
+        vm.stdout
+    }
+
+    /// RFC-011 §2.4：临时值与局部持有者在各自的生命周期终点各执行一次用户析构。
+    #[test]
+    fn test_native_user_drop_local_and_temporary_match_vm() {
+        // Arrange
+        let source = r#"use std.io
+Box: Type = { value: Int, Drop(Box), drop = drop_box }
+drop_box: (self: Box) -> Void = (self) => { io.println(self.value) }
+main: () -> Void = {
+    held = Box(5)
+    Box(7)
+    io.println(held.value)
+    return
+}
+main()
+"#;
+
+        // Act
+        let stdout = assert_native_matches_vm(source, "typed_drop");
+
+        // Assert
+        assert_eq!(
+            stdout, b"7\n5\n5\n",
+            "temporary must drop before the local is read and released"
+        );
     }
 
     #[test]
@@ -5422,6 +5449,58 @@ mod enabled {
 
         // Act / Assert
         assert_native_rc_balanced(source, "string_trim");
+    }
+
+    /// RFC-011 §2.4 / C1：VM 已支持的真实句柄在原生支持集之外必须定位到构造调用。
+    #[test]
+    fn test_native_shared_constructor_rejected_at_call_without_artifact() {
+        // Arrange
+        let dir = TempDir::new().expect("shared handle boundary fixture");
+        for owner in ["LocalShared", "AtomicShared"] {
+            let path = dir.path().join(format!("{owner}.yx"));
+            let text = format!("use std.ownership\nmain: () -> Void = {{\n    x = ownership.{owner}.new(7)\n    y = x\n    return\n}}\nmain()\n");
+            std::fs::write(&path, text).expect("write shared constructor fixture");
+
+            // Act
+            let vm = std::process::Command::new(test_yx_bin())
+                .current_dir(dir.path())
+                .arg("run")
+                .arg(&path)
+                .output()
+                .expect("execute shared VM fixture");
+            assert!(
+                vm.status.success(),
+                "{owner} must execute on the VM: {}",
+                String::from_utf8_lossy(&vm.stderr)
+            );
+            for level in ["O0", "O2"] {
+                let output = dir.path().join(format!("{owner}_{level}.exe"));
+                let native = std::process::Command::new(test_yx_bin())
+                    .current_dir(dir.path())
+                    .arg("build")
+                    .arg(&path)
+                    .args(["--emit", "exe", "--opt-level", level, "-o"])
+                    .arg(&output)
+                    .output()
+                    .expect("attempt native shared build");
+
+                // Assert
+                let error = String::from_utf8_lossy(&native.stderr);
+                assert!(
+                    !native.status.success(),
+                    "{owner} must not silently fall back at {level}"
+                );
+                assert!(
+                    error.contains(&format!("{owner}.new"))
+                        && error.contains(&format!("{}:3:", path.display())),
+                    "{level} must name the constructor and its location: {error}"
+                );
+                assert!(
+                    !output.exists(),
+                    "rejection must not leave an executable for {owner} at {level}"
+                );
+            }
+        }
     }
 
     #[test]

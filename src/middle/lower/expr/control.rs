@@ -37,108 +37,35 @@ impl AstToIrGenerator {
             self.next_temp_reg()
         };
 
-        // 1. 评估条件
-        let condition_reg = self.next_temp_reg();
-        self.generate_expr_ir(condition, condition_reg.clone(), instructions, constants)?;
-
-        // 2. 跳转到下一个分支的占位符 (JmpIfNot to next)
-        let jump_to_next_idx = instructions.len();
-        instructions.push(Instruction::JmpIfNot {
-            cond: condition_reg.clone(),
-            target: 0,
-            span: self.cur_span,
-        }); // 占位符
-
-        // 3. then 分支
-        let then_result_reg = self.next_temp_reg();
-        self.generate_block_ir(
-            then_branch,
-            Some(then_result_reg.clone()),
-            instructions,
-            constants,
-        )?;
-        instructions.push(Instruction::Move {
-            dst: value_reg.clone(),
-            src: then_result_reg.clone(),
-            span: self.cur_span,
-        });
-
-        // 4. 跳转到结束 (Jmp to end)
         let mut jumps_to_end = Vec::new();
-        let jmp_idx = instructions.len();
-        instructions.push(Instruction::Jmp {
-            target: 0,
-            span: self.cur_span,
-        }); // 占位符
-        jumps_to_end.push(jmp_idx);
-
-        // 5. 修复条件跳转
-        let len = instructions.len();
-        if let Instruction::JmpIfNot {
-            cond: _,
-            ref mut target,
-            span: _,
-        } = instructions[jump_to_next_idx]
-        {
-            *target = len;
-        }
-
-        // 6. else if 分支
-        for (else_if_condition, else_if_body) in else_if_branches.iter() {
-            let else_if_cond_reg = self.next_temp_reg();
-            self.generate_expr_ir(
-                else_if_condition,
-                else_if_cond_reg.clone(),
-                instructions,
-                constants,
-            )?;
-
-            let jump_idx = instructions.len();
+        let branches = std::iter::once((condition, then_branch)).chain(
+            else_if_branches
+                .iter()
+                .map(|(test, body)| (test.as_ref(), body.as_ref())),
+        );
+        for (test, body) in branches {
+            let cond = self.next_temp_reg();
+            self.generate_expr_ir(test, cond.clone(), instructions, constants)?;
+            let next = instructions.len();
             instructions.push(Instruction::JmpIfNot {
-                cond: else_if_cond_reg.clone(),
+                cond,
                 target: 0,
                 span: self.cur_span,
             });
-
-            let else_if_res = self.next_temp_reg();
-            self.generate_block_ir(
-                else_if_body,
-                Some(else_if_res.clone()),
-                instructions,
-                constants,
-            )?;
-            instructions.push(Instruction::Move {
-                dst: value_reg.clone(),
-                src: else_if_res.clone(),
-                span: self.cur_span,
-            });
-
-            let jmp_end_idx = instructions.len();
-            instructions.push(Instruction::Jmp {
-                target: 0,
-                span: self.cur_span,
-            });
-            jumps_to_end.push(jmp_end_idx);
+            if self.generate_branch_value(body, &value_reg, instructions, constants)? {
+                jumps_to_end.push(instructions.len());
+                instructions.push(Instruction::Jmp {
+                    target: 0,
+                    span: self.cur_span,
+                });
+            }
             let len = instructions.len();
-            if let Instruction::JmpIfNot {
-                cond: _,
-                ref mut target,
-                span: _,
-            } = instructions[jump_idx]
-            {
+            if let Instruction::JmpIfNot { target, .. } = &mut instructions[next] {
                 *target = len;
             }
         }
-
-        // 7. Else 分支
-        if let Some(else_body) = else_branch {
-            let else_res = self.next_temp_reg();
-            self.generate_block_ir(else_body, Some(else_res.clone()), instructions, constants)?;
-            instructions.push(Instruction::Move {
-                dst: value_reg.clone(),
-                src: else_res.clone(),
-                span: self.cur_span,
-            });
+        if let Some(body) = else_branch {
+            self.generate_branch_value(body, &value_reg, instructions, constants)?;
         }
 
         // 8. 修复所有跳转到结束的指令
@@ -166,6 +93,27 @@ impl AstToIrGenerator {
         Ok(())
     }
 
+    /// 只有落回的分支才有可供后继块接管的尾值。
+    fn generate_branch_value(
+        &mut self,
+        body: &ast::Block,
+        dst: &Operand,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<bool, Diagnostic> {
+        let src = self.next_temp_reg();
+        self.generate_block_ir(body, Some(src.clone()), instructions, constants)?;
+        if ast::block_diverges(&body.stmts) {
+            return Ok(false);
+        }
+        instructions.push(Instruction::Move {
+            dst: dst.clone(),
+            src,
+            span: self.cur_span,
+        });
+        Ok(true)
+    }
+
     pub(super) fn generate_return_expr_ir(
         &mut self,
         expr: &Option<Box<Expr>>,
@@ -173,21 +121,19 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
-        // 生成返回指令
-        if let Some(e) = expr {
+        // 子表达式可能经过多个语句边界；返回计划属于进入时的语句。
+        let plan = self.current_plan_id;
+        let value = if let Some(e) = expr {
             self.generate_expr_ir(e, result_reg.clone(), instructions, constants)?;
-            self.emit_early_release_drops(self.current_plan_id, instructions)?;
-            instructions.push(Instruction::Ret {
-                value: Some(result_reg.clone()),
-                span: self.cur_span,
-            });
+            Some(result_reg)
         } else {
-            self.emit_early_release_drops(self.current_plan_id, instructions)?;
-            instructions.push(Instruction::Ret {
-                value: None,
-                span: self.cur_span,
-            });
-        }
+            None
+        };
+        self.emit_early_release_drops(plan, instructions)?;
+        instructions.push(Instruction::Ret {
+            value,
+            span: self.cur_span,
+        });
         Ok(())
     }
 

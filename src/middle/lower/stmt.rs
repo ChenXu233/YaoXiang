@@ -603,49 +603,7 @@ impl AstToIrGenerator {
         // 生成指令序列
         let mut instructions = Vec::new();
 
-        // RFC-010a 规则①：尾表达式给出函数值。沿用共用的 `generate_tail_stmt_ir`
-        // （与 generate_function_ir / generate_block_ir 同一实现），
-        // 否则 `Point.getX: (&Point) -> Float = { self.x }` 返回 Void；
-        // 取值不以注解为条件——注解只决定检查，不决定求值（#343 根因一）。
-        let last_idx = body.len().checked_sub(1);
-        let mut tail_handled = false;
-        for (i, stmt) in body.iter().enumerate() {
-            // 语句边界设定当前 span，供本条语句的所有指令构造就地捕获
-            frame.set_cur_span(stmt.span);
-            if Some(i) == last_idx {
-                let result_reg = frame.next_temp_reg();
-                if frame.generate_tail_stmt_ir(
-                    stmt,
-                    result_reg.clone(),
-                    &mut instructions,
-                    constants,
-                )? {
-                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
-                    // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
-                    // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
-                    //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
-                    // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-                    instructions.push(Instruction::Ret {
-                        value: Some(result_reg.clone()),
-                        span: frame.cur_span,
-                    });
-                    frame.set_cur_span(stmt.span);
-                    tail_handled = true;
-                    break;
-                }
-            }
-            frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // Release: 语句边界消费释放计划（PlanId 键控）
-            frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-            frame.set_cur_span(stmt.span);
-        }
-        if !tail_handled {
-            instructions.push(Instruction::Ret {
-                value: None,
-                span: frame.cur_span,
-            });
-        }
+        frame.generate_callable_body_ir(body, &mut instructions, constants)?;
 
         // 退出作用域
         frame.exit_scope();
@@ -808,64 +766,7 @@ impl AstToIrGenerator {
             return Ok(None);
         }
 
-        // 生成语句 IR
-        // RFC-010a 规则①：函数体的值 = 尾表达式。尾位置判断复用
-        // `generate_tail_stmt_ir`（与 `generate_block_ir` 同一实现），
-        // 否则 `{ if c {5} else {6} }` 这类尾位置 `if` 的值会被丢弃（#344）。
-        //
-        // 取值**不以注解为条件**：注解只决定要不要*检查*（typecheck 侧负责），
-        // 不决定要不要*求值*。此前用 `return_type != Void` 挡在取值前，
-        // 导致无注解的 `f = { 5 }` / `f = () => { 5 }` 尾表达式被静默丢弃、
-        // 返回 Void（#343 根因一）。
-        let last_idx = body.len().checked_sub(1);
-        let mut tail_handled = false;
-        for (i, stmt) in body.iter().enumerate() {
-            // 语句边界设定当前 span，供本条语句的所有指令构造就地捕获
-            frame.set_cur_span(stmt.span);
-            if Some(i) == last_idx {
-                let result_reg = frame.next_temp_reg();
-                if frame.generate_tail_stmt_ir(
-                    stmt,
-                    result_reg.clone(),
-                    &mut instructions,
-                    constants,
-                )? {
-                    // 尾语句路径（PlanId 键控逐案核实项）：本条语句经
-                    // `generate_tail_stmt_ir` 提前返回，**必须**在同款语句边界上
-                    // 消费它的释放条目——漏这一处，尾语句的 Drop 就静默丢失
-                    //（实测红态里正是这一类：尾位置语句的计划键永不命中）。
-                    // 取值已完成（值在 result_reg），故 Drop 排在 Ret 之前。
-                    frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-                    instructions.push(Instruction::Ret {
-                        value: Some(result_reg.clone()),
-                        span: frame.cur_span,
-                    });
-                    frame.set_cur_span(stmt.span);
-                    tail_handled = true;
-                    break;
-                }
-            }
-            tlog!(
-                debug,
-                MSG::IrGenBeforeProcessStmt,
-                &frame.symbols.len().to_string()
-            );
-            frame.generate_local_stmt_ir(stmt, &mut instructions, constants)?;
-            // Release: 在语句边界消费释放计划并插入 Drop 指令
-            frame.emit_release_drops(stmt.plan_id, &mut instructions)?;
-            tlog!(
-                debug,
-                MSG::IrGenAfterProcessStmt,
-                &frame.symbols.len().to_string()
-            );
-            frame.set_cur_span(stmt.span);
-        }
-        if !tail_handled {
-            instructions.push(Instruction::Ret {
-                value: None,
-                span: frame.cur_span,
-            });
-        }
+        frame.generate_callable_body_ir(body, &mut instructions, constants)?;
 
         // 退出函数体作用域
         tlog!(
@@ -1270,11 +1171,24 @@ impl AstToIrGenerator {
                             return Ok(());
                         }
                     }
-                    if self
+                    let overwrite = self
                         .release_plan
                         .overwrite_drops
-                        .contains_key(&stmt.plan_id)
+                        .contains_key(&stmt.plan_id);
+                    if overwrite
+                        && matches!(expr, ast::Expr::While { .. })
+                        && !self.ownership_flags.contains_key(&var_idx)
                     {
+                        // 只有到达循环体的值出口才拥有结果，不能在零迭代路径标记存活。
+                        self.generate_expr_ir(
+                            expr,
+                            Operand::Local(var_idx),
+                            instructions,
+                            constants,
+                        )?;
+                        return Ok(());
+                    }
+                    if overwrite {
                         let result = self.next_temp_reg();
                         self.generate_expr_ir(expr, result.clone(), instructions, constants)?;
                         self.emit_overwrite_drops(stmt.plan_id, instructions)?;
@@ -1528,22 +1442,51 @@ impl AstToIrGenerator {
         Ok(())
     }
 
-    /// 生成代码块的 IR
-    ///
-    /// 当 `result_reg` 为 `Some(reg)` 时，表示块作为表达式使用：
-    /// 块中最后一条语句如果是表达式（`StmtKind::Expr`），
-    /// 其值直接写入 `reg` 作为块的返回值。
-    /// 块中没有 return 也没有尾部表达式时，`reg` 保持默认（Void）。
-    ///
-    /// 当 `result_reg` 为 `None` 时，块作为语句序列执行，不关心返回值。
-    /// 尾位置语句求值（RFC-010a 规则①）：把语句作为块值写入 `result_reg`。
-    ///
-    /// 返回 `true` 表示已处理（值已写入），调用方应跳过普通语句生成。
-    ///
-    /// 提取为共用方法是因为 `generate_block_ir`（块）与 `generate_function_ir`（函数体）
-    /// 各写了一套尾位置判断，两套不一致——函数体只认 `StmtKind::Expr`，
-    /// 导致 `f: () -> Int = { if c {5} else {6} }` 的 `if` 值被丢弃（#344）。
-    pub(in crate::middle) fn generate_tail_stmt_ir(
+    /// RFC-010a 规则①：函数、方法、闭包和柯里化内层使用相同的尾值与释放边界。
+    /// 仅落回路径补返回；显式返回已在自身的计划位置转交值并结算资源。
+    pub(super) fn generate_callable_body_ir(
+        &mut self,
+        body: &[ast::Stmt],
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        let mut value = None;
+        for (i, stmt) in body.iter().enumerate() {
+            self.set_cur_span(stmt.span);
+            if i + 1 == body.len() {
+                let result = self.next_temp_reg();
+                if self.generate_tail_stmt_ir(stmt, result.clone(), instructions, constants)? {
+                    value = Some(result);
+                }
+            }
+            if value.is_none() {
+                tlog!(
+                    debug,
+                    MSG::IrGenBeforeProcessStmt,
+                    &self.symbols.len().to_string()
+                );
+                self.generate_local_stmt_ir(stmt, instructions, constants)?;
+                tlog!(
+                    debug,
+                    MSG::IrGenAfterProcessStmt,
+                    &self.symbols.len().to_string()
+                );
+            }
+            self.emit_release_drops(stmt.plan_id, instructions)?;
+            self.set_cur_span(stmt.span);
+        }
+        if !ast::block_diverges(body) {
+            instructions.push(Instruction::Ret {
+                value,
+                span: self.cur_span,
+            });
+        }
+        Ok(())
+    }
+
+    /// 将末尾表达式或条件式直接写入结果槽。显式返回在此使用同一槽求值，
+    /// 但不会通过块出口再次转交；调用方按控制流决定是否存在落回边。
+    fn generate_tail_stmt_ir(
         &mut self,
         stmt: &ast::Stmt,
         result_reg: Operand,

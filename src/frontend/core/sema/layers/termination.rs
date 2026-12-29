@@ -775,7 +775,7 @@ impl<'a> TerminationChecker<'a> {
             {
                 if else_branch.is_none()
                     && else_if_branches.is_empty()
-                    && block_diverges(&then_branch.stmts)
+                    && crate::ast::block_diverges(&then_branch.stmts)
                 {
                     if let Some(g) = negate_guard(condition) {
                         self.path_guards.push(g);
@@ -2658,38 +2658,4 @@ pub(crate) fn negate_guard(
         op: UnOp::Not,
         expr: Box::new(inner),
     })
-}
-
-/// 语句块是否**必不回落**（控制流不会走到块后）。
-///
-/// 只识别两条形态——早返回惯用法（`return` 收尾）与两分支皆不落回的 `if`：
-///
-/// - `return` 的表示是 `StmtKind::Expr(Expr::Return)`（解析器如此产出，
-///   与 `check_stmt` 的观测一致）
-/// - 早期 `StmtKind::Return` 变体一并认（解析器不再产出，但零成本）
-///
-/// 判错的方向是安全的：漏认 → 少压一条守卫 → 证明更难、不会造出假假设。
-pub(in crate::frontend::core::sema) fn block_diverges(stmts: &[Stmt]) -> bool {
-    use crate::ast::{Expr, StmtKind};
-
-    let Some(last) = stmts.last() else {
-        return false;
-    };
-    match &last.kind {
-        StmtKind::Return(_) => true,
-        StmtKind::Expr(e) => matches!(e.as_ref(), Expr::Return(Some(_), _)),
-        StmtKind::If {
-            then_branch,
-            else_if_branches,
-            else_branch: Some(else_body),
-            ..
-        } => {
-            block_diverges(&then_branch.stmts)
-                && block_diverges(&else_body.stmts)
-                && else_if_branches
-                    .iter()
-                    .all(|(_, body)| block_diverges(&body.stmts))
-        }
-        _ => false,
-    }
 }

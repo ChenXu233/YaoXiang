@@ -37,6 +37,79 @@ fn test_trait_table_get_trait_returns_none_for_missing() {
     );
 }
 
+/// 病史：迁移句柄复制登记时只保留了 Dup，导致原本可用的 Clone 约束失效。
+#[test]
+fn test_trait_table_arc_preserves_both_copy_contracts() {
+    // Arrange
+    let table = TraitTable::with_std();
+    let handle = MonoType::Generic {
+        name: Nominal::flat("Arc").expect("builtin name"),
+        args: vec![MonoType::Int(64)],
+    };
+
+    // Act
+    let clone = table.satisfies("Clone", &handle);
+    let dup = table.satisfies("Dup", &handle);
+
+    // Assert
+    assert!(clone, "Arc must retain its explicit Clone capability");
+    assert!(dup, "Arc must still support implicit handle duplication");
+}
+
+/// RFC-011 §2.4：复制能力来自该名义类型自身的契约，不能从另一个模块借用。
+#[test]
+fn test_trait_table_foreign_type_cannot_inherit_builtin_dup() {
+    // Arrange
+    let table = TraitTable::with_std();
+    let name = Nominal::item("other", "Arc").expect("qualified fixture name");
+    let foreign = MonoType::Generic {
+        name: name.clone(),
+        args: vec![MonoType::Int(64)],
+    };
+
+    // Act
+    let applied = table.satisfies("Dup", &foreign);
+    let reference = table.satisfies("Dup", &MonoType::TypeRef(name));
+
+    // Assert
+    assert!(
+        !applied,
+        "other.Arc must not inherit the builtin Dup implementation"
+    );
+    assert!(
+        !reference,
+        "a qualified type reference must not fall back to its bare name"
+    );
+}
+
+/// RFC-011 §2.4：局部句柄为否定事实，原子句柄的载荷还必须独立证明。
+#[test]
+fn test_trait_table_task_safe_policy_is_not_an_unconditional_impl() {
+    // Arrange
+    let mut env = crate::frontend::core::sema::environment::TypeEnvironment::new();
+    crate::frontend::core::sema::add_std_traits(&mut env);
+    let table = &env.trait_table;
+
+    // Act
+    let exposed = table
+        .all_implementations()
+        .filter(|((name, _), _)| name == "TaskSafe")
+        .map(|((_, ty), _)| ty.as_str())
+        .collect::<Vec<_>>();
+
+    // Assert
+    for name in [
+        "std.ownership.LocalShared",
+        "std.ownership.AtomicShared",
+        "std.ownership.Weak",
+    ] {
+        assert!(
+            !exposed.contains(&name),
+            "{name} must not be advertised as unconditionally TaskSafe"
+        );
+    }
+}
+
 // ===== TraitTable 实现管理 =====
 
 #[test]
@@ -448,6 +521,12 @@ fn test_dup_contract_positions_candidate_keeps_bound_signature_and_target() {
             "(left: Int, right: Int, self: &Self) -> Self",
         )
         .expect("positions native signature must register");
+    checker
+        .dependent_type_env
+        .register_effect_spec(crate::std::EffectSpec::runtime(
+            "positioned_dup",
+            crate::std::CallStep::Scalar,
+        ));
     let native = checker
         .env()
         .get_native_signature("positioned_dup")

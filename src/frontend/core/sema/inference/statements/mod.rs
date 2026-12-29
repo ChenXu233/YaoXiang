@@ -55,6 +55,7 @@ macro_rules! apply_shared_inferrer_context {
         // #523：证明函数基类型表随委托传入——调用点剥精化与注册期同一判据
         // （strip_refined_with_proof_fns 单源）
         $inferrer.set_generic_fn_type_params(&$self.generic_fn_type_params);
+        $inferrer.call_bounds = Some(&mut $self.call_bounds);
         $inferrer.set_dep_env(&$self.dep_env);
         if let Some(gamma) = &mut $self.gamma {
             $inferrer.set_gamma(gamma);
@@ -200,6 +201,8 @@ pub struct StatementChecker {
     /// 区分。调用点要做正确的类型参数替换就必须知道**声明**了哪些名字。
     /// `PolyType.type_binders` 存的是 `TypeVar`（编号），拿不回名字，故单列。
     generic_fn_type_params: HashMap<String, Vec<String>>,
+    pub(in crate::frontend::core::sema) call_bounds:
+        crate::frontend::core::sema::inference::call_bounds::CallBounds,
     /// 类型定义表: type_name -> PolyType（**与 `TypeEnvironment.types` 同型**）
     ///
     /// 用途一：TypeRef → Struct 解析；用途二（6.9.3d）：判等判定点的 δ 展开表
@@ -306,6 +309,8 @@ pub struct StatementChecker {
     /// 此前用 `peek_expr_type` 事后重建类型，而它只识字面量与变量，
     /// `if` / `match` / 调用等其他形态一律返回 `None` → **静默跳过校验**（#354）。
     last_expr_stmt_ty: Option<MonoType>,
+    /// 当前函数体内已推断出的 `return` 载荷类型（按函数边界保存/隔离；仅作类型补全输入）。
+    inferred_return_types: Vec<MonoType>,
     /// 当前函数**返回类型注解**的位置（#353：尾表达式不符时指向注解而非表达式）。
     tail_annotation_span: Option<crate::util::span::Span>,
     /// RFC-014 §项目模式：vendor 根目录（`<project>/.yaoxiang/vendor`）。
@@ -367,6 +372,13 @@ impl StatementChecker {
     pub fn generic_fn_type_params_snapshot(&self) -> HashMap<String, Vec<String>> {
         self.generic_fn_type_params.clone()
     }
+    pub(in crate::frontend::core::sema) fn check_call_bounds(
+        &self,
+        env: &crate::frontend::core::sema::TypeEnvironment,
+    ) -> Vec<crate::util::diagnostic::Diagnostic> {
+        self.call_bounds.check(&self.solver, env)
+    }
+
     /// 创建新的语句检查器
     pub fn new(
         solver: &mut TypeConstraintSolver,
@@ -402,6 +414,7 @@ impl StatementChecker {
             method_bindings: HashMap::new(),
             import_face: crate::frontend::core::sema::import_face::ImportFace::default(),
             generic_fn_type_params: HashMap::new(),
+            call_bounds: Default::default(),
             type_defs: TypeTable::default(),
             type_identity_index: HashMap::new(),
             instantiation_requests: Vec::new(),
@@ -428,6 +441,7 @@ impl StatementChecker {
             body_imports: Vec::new(),
             import_sources: HashMap::new(),
             last_expr_stmt_ty: None,
+            inferred_return_types: Vec::new(),
             tail_annotation_span: None,
             vendor_root: None,
             semantic_imports: Vec::new(),

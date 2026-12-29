@@ -1,8 +1,7 @@
-//! 函数返回借用的最小来源摘要 — RFC-009 §2.2 / RFC-009a §所有者、返回来源与字段访问路径。
+//! 函数返回借用的来源摘要 — RFC-009 §2.2 / RFC-009a §所有者、返回来源与字段访问路径。
 //!
-//! 本切片只解释自由函数直接返回参数投影的形态：`&param` 或 `&param.field...`。
-//! 摘要只保存相对参数序号和字段路径，不携带 `BrandId`/CFG，因此可在调用点
-//! 替换为实际所有者。控制流、聚合与调用转发均明确返回 `Unproven`，不猜来源。
+//! 摘要只保存相对参数序号和字段路径。提前返回、循环和尾值必须证明同一投影；
+//! 不支持的转发或来源变化保留为 `Unproven`。
 
 use crate::ast::{Block, Expr, Param, StmtKind};
 use crate::frontend::core::types::eval::written_table::TypeTable;
@@ -17,63 +16,164 @@ enum Projection {
     Unsupported { reason: String, span: Span },
 }
 
-/// 识别单返回 `&param.field...`；不解析函数签名，调用方只对直接返回 `Ref` 的 Lambda 调用。
-pub fn summarize_single_shared_return(
-    params: &[Param],
-    body: &Block,
-) -> FunctionBorrowSummary {
-    summarize_single_shared_return_with_types(params, body, None, None)
-}
-
+/// 只从声明的借用形参及已经解析的字段路径导出来源。
 pub fn summarize_single_shared_return_with_types(
     params: &[Param],
     body: &Block,
     function_type: Option<&MonoType>,
     type_table: Option<&TypeTable>,
 ) -> FunctionBorrowSummary {
-    let Some(stmt) = body.stmts.as_slice().last() else {
-        return FunctionBorrowSummary::Unproven {
-            reason: "empty function body has no return origin".to_string(),
-            span: body.span,
-        };
-    };
-    let expr = match &stmt.kind {
-        StmtKind::Return(Some(expr)) => expr.as_ref(),
-        StmtKind::Expr(expr) => match expr.as_ref() {
-            Expr::Return(Some(inner), _) => inner.as_ref(),
-            other => other,
-        },
-        _ => {
-            return FunctionBorrowSummary::Unproven {
-                reason: "single return value is not a direct expression".to_string(),
-                span: stmt.span,
+    let mut result = None;
+    let mut record = |expr: Option<&Expr>, span| {
+        let exit =
+            match expr.map(|e| projection_of_return_expr(e, params, function_type, type_table)) {
+                Some(Projection::Param { index, path }) => {
+                    FunctionBorrowSummary::SharedParam(BorrowOrigin { param: index, path })
+                }
+                Some(Projection::Local { owner, span }) => {
+                    FunctionBorrowSummary::LocalEscape { owner, span }
+                }
+                Some(Projection::Unsupported { reason, span }) => {
+                    FunctionBorrowSummary::Unproven { reason, span }
+                }
+                None => FunctionBorrowSummary::Unproven {
+                    reason: "cannot determine the returned owner on this path".into(),
+                    span,
+                },
             };
-        }
-    };
-    let projection = projection_of_return_expr(expr, params, function_type, type_table);
-    if body.stmts.len() != 1 {
-        // 多个前置语句可能是控制流/重赋值：参数来源暂不闭合；但最终返回局部
-        // 所有者的投影无论前缀如何都必然逃逸，保留确定的反例。
-        return match projection {
-            Projection::Local { owner, span } => {
-                FunctionBorrowSummary::LocalEscape { owner, span }
-            }
+        // 确定的局部逃逸优先于未知；只有所有出口一致才能导出形参投影。
+        result = Some(match (result.take(), exit) {
+            (None, next) => next,
+            (Some(bad @ FunctionBorrowSummary::LocalEscape { .. }), _)
+            | (_, bad @ FunctionBorrowSummary::LocalEscape { .. })
+            | (Some(bad @ FunctionBorrowSummary::Unproven { .. }), _)
+            | (_, bad @ FunctionBorrowSummary::Unproven { .. }) => bad,
+            (Some(prev), next) if prev == next => prev,
             _ => FunctionBorrowSummary::Unproven {
-                reason:
-                    "multiple statements or control-flow returns are not supported by the first slice"
-                        .to_string(),
-                span: stmt.span,
+                reason: "reachable return paths disagree on borrow origin".into(),
+                span,
             },
-        };
+        });
+    };
+    visit_exits(body, true, &mut record);
+    result.unwrap_or_else(|| FunctionBorrowSummary::Unproven {
+        reason: "no closed borrow origin at function exit".into(),
+        span: body.span,
+    })
+}
+
+/// 只有处于返回位置的块才贡献隐式尾值。循环体只贡献显式返回，另保留零轮路径。
+fn visit_exits(
+    block: &Block,
+    tail: bool,
+    record: &mut impl FnMut(Option<&Expr>, Span),
+) {
+    if tail && block.stmts.is_empty() {
+        record(None, block.span);
     }
-    match projection {
-        Projection::Param { index, path } => {
-            FunctionBorrowSummary::SharedParam(BorrowOrigin { param: index, path })
+    for (i, stmt) in block.stmts.iter().enumerate() {
+        let value = tail && i + 1 == block.stmts.len();
+        match &stmt.kind {
+            StmtKind::Expr(expr) => visit_value(expr, value, record),
+            StmtKind::Return(Some(expr)) => visit_value(expr, true, record),
+            StmtKind::If {
+                condition,
+                then_branch,
+                else_if_branches,
+                else_branch,
+                ..
+            } => visit_branches(
+                condition,
+                then_branch,
+                else_if_branches,
+                else_branch.as_deref(),
+                value,
+                record,
+            ),
+            StmtKind::For { iterable, body, .. } if !value => {
+                visit_value(iterable, false, record);
+                visit_exits(body, false, record);
+            }
+            // 重新绑定可能使参数名不再代表入口处的所有者，不从最后一条语句猜来源。
+            _ => record(None, stmt.span),
         }
-        Projection::Local { owner, span } => FunctionBorrowSummary::LocalEscape { owner, span },
-        Projection::Unsupported { reason, span } => {
-            FunctionBorrowSummary::Unproven { reason, span }
+        if crate::ast::block_diverges(std::slice::from_ref(stmt)) {
+            break;
         }
+    }
+}
+
+fn visit_value(
+    expr: &Expr,
+    tail: bool,
+    record: &mut impl FnMut(Option<&Expr>, Span),
+) {
+    match expr {
+        Expr::Return(Some(value), _) => visit_value(value, true, record),
+        Expr::Block(block) => visit_exits(block, tail, record),
+        Expr::If {
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch,
+            ..
+        } => visit_branches(
+            condition,
+            then_branch,
+            else_if_branches,
+            else_branch.as_deref(),
+            tail,
+            record,
+        ),
+        Expr::While {
+            condition, body, ..
+        }
+        | Expr::For {
+            iterable: condition,
+            body,
+            ..
+        } if !tail => {
+            visit_value(condition, false, record);
+            visit_exits(body, false, record);
+        }
+        _ if tail => record(Some(expr), expr.span()),
+        Expr::Var(..) | Expr::Lit(..) | Expr::Lambda { .. } => {}
+        Expr::BinOp {
+            op, left, right, ..
+        } if *op != crate::ast::BinOp::Assign => {
+            visit_value(left, false, record);
+            visit_value(right, false, record);
+        }
+        Expr::FieldAccess { expr, .. } | Expr::UnOp { expr, .. } => {
+            visit_value(expr, false, record)
+        }
+        _ => record(None, expr.span()),
+    }
+}
+
+fn visit_branches(
+    condition: &Expr,
+    then_branch: &Block,
+    alternatives: &[(Box<Expr>, Box<Block>)],
+    fallback: Option<&Block>,
+    tail: bool,
+    record: &mut impl FnMut(Option<&Expr>, Span),
+) {
+    for (guard, branch) in std::iter::once((condition, then_branch))
+        .chain(alternatives.iter().map(|(g, b)| (g.as_ref(), b.as_ref())))
+    {
+        visit_value(guard, false, record);
+        if !matches!(guard, Expr::Lit(crate::ast::Literal::Bool(false), _)) {
+            visit_exits(branch, tail, record);
+        }
+        if matches!(guard, Expr::Lit(crate::ast::Literal::Bool(true), _)) {
+            return;
+        }
+    }
+    if let Some(block) = fallback {
+        visit_exits(block, tail, record);
+    } else if tail {
+        record(None, condition.span());
     }
 }
 
@@ -115,9 +215,27 @@ fn projection_of_expr(
 ) -> Projection {
     match expr {
         Expr::Var(name, span) => match params.iter().position(|param| param.name == *name) {
-            Some(index) => Projection::Param {
-                index,
-                path: AccessPath::root(),
+            Some(index) => match function_type {
+                Some(MonoType::Fn {
+                    params: signature, ..
+                }) => match signature.get(index) {
+                    Some(MonoType::Ref { mutable: false, .. }) => Projection::Param {
+                        index,
+                        path: AccessPath::root(),
+                    },
+                    Some(MonoType::Ref { mutable: true, .. }) | None => Projection::Unsupported {
+                        reason: "missing shared source parameter".to_string(),
+                        span: *span,
+                    },
+                    Some(_) => Projection::Local {
+                        owner: name.clone(),
+                        span: *span,
+                    },
+                },
+                _ => Projection::Unsupported {
+                    reason: "unresolved borrow parameter signature".to_string(),
+                    span: *span,
+                },
             },
             None => Projection::Local {
                 owner: name.clone(),
@@ -152,28 +270,6 @@ fn projection_of_expr(
     }
 }
 
-/// 调用实参是否为可解析到稳定所有者绑定的直接借用/字段投影。
-pub fn borrowed_owner_projection(expr: &Expr) -> Option<(String, AccessPath)> {
-    fn walk(expr: &Expr) -> Option<String> {
-        match expr {
-            Expr::Var(name, _) => Some(name.clone()),
-            Expr::FieldAccess { .. } => None,
-            _ => None,
-        }
-    }
-    let target = match expr {
-        Expr::Borrow {
-            mutable: false,
-            expr,
-            ..
-        } => expr.as_ref(),
-        Expr::Var(..) | Expr::FieldAccess { .. } => expr,
-        _ => return None,
-    };
-    let owner = walk(target)?;
-    Some((owner, AccessPath::root()))
-}
-
 fn field_index_at_path(
     function_type: Option<&MonoType>,
     type_table: Option<&TypeTable>,
@@ -185,27 +281,47 @@ fn field_index_at_path(
         return None;
     };
     let mut current = params.get(param)?.clone();
-    for index in &path.0 {
-        current = deref_field_type(&current, type_table)?
-            .get(*index)?
-            .ty
-            .clone();
+    let table = type_table?;
+    for &index in &path.0 {
+        current = resolved_fields(&current, table)?.get(index)?.ty.clone();
     }
-    deref_field_type(&current, type_table)?
-        .iter()
-        .position(|candidate| candidate.name == field)
+    resolve_field(&current, table, field).map(|(index, _)| index)
 }
 
-fn deref_field_type(
+pub(in crate::frontend::core::sema) fn resolve_field(
     ty: &MonoType,
-    type_table: Option<&TypeTable>,
+    table: &TypeTable,
+    field: &str,
+) -> Option<(usize, MonoType)> {
+    resolved_fields(ty, table)?
+        .into_iter()
+        .enumerate()
+        .find(|(_, member)| member.name == field)
+        .map(|(index, member)| (index, member.ty))
+}
+
+/// 被引用类型按声明身份展开；递归别名不产生字段证据。
+fn resolved_fields<'a>(
+    mut ty: &'a MonoType,
+    table: &'a TypeTable,
 ) -> Option<Vec<crate::frontend::core::types::mono::StructFieldInfo>> {
-    match ty {
-        MonoType::Ref { inner, .. } => deref_field_type(inner, type_table),
-        MonoType::Struct(structure) => Some(structure.instantiated_fields()),
-        MonoType::TypeRef(name) => type_table
-            .and_then(|table| table.get(name.bare()))
-            .and_then(|poly| deref_field_type(&poly.body, type_table)),
-        _ => None,
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        match ty {
+            MonoType::Ref { inner, .. } => ty = inner,
+            MonoType::TypeRef(name) => {
+                if !seen.insert(name.clone()) {
+                    return None;
+                }
+                let declaration = if name.module().is_empty() {
+                    table.get(name.bare())
+                } else {
+                    table.get_by_identity(name)
+                }?;
+                ty = &declaration.body;
+            }
+            MonoType::Struct(st) => return Some(st.instantiated_fields()),
+            _ => return None,
+        }
     }
 }

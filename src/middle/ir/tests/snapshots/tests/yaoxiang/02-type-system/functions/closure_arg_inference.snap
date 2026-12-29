@@ -15,7 +15,6 @@ module
     CallDyn v0 <- v2 [v1]
     Drop v2
     Ret v0
-    Ret v0
   fn pick(TypeRef("T"), Fn { params: [TypeRef("T")], return_type: TypeRef("T") }) -> TypeRef("T")
     generic_params: ["T"]
     slot[0] v : Int(64) @depth1
@@ -31,7 +30,6 @@ module
     Drop v1
     Drop v2
     Ret v0
-    Ret v0
   fn double(Int(64)) -> Int(64)
     slot[0] x : Int(64) @depth1
     locals_total=4
@@ -45,7 +43,6 @@ module
     Load v3 <- int(2)
     Mul v1 <- v2, v3
     Ret v1
-    Ret
   fn closure_0(Int(64)) -> Int(64)
     slot[0] x : Int(64) @depth1
     locals_total=4

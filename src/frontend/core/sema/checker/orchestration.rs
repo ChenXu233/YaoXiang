@@ -169,6 +169,19 @@ impl TypeChecker {
             }
         }
 
+        self.collect_declaration_bindings(module);
+    }
+
+    /// 函数签名就位后统一登记顶层值占位与类型体绑定，供导出和函数体检查共用。
+    fn collect_declaration_bindings(
+        &mut self,
+        module: &Module,
+    ) {
+        for stmt in &module.items {
+            let _module_span_guard = crate::util::diagnostic::push_current_span(stmt.span);
+            self.collect_value_binding_signature(stmt);
+        }
+
         // RFC-004: 函数签名就位后登记类型体绑定
         self.flush_pending_body_bindings();
     }
@@ -315,6 +328,7 @@ impl TypeChecker {
             import_watch: self.import_watch.clone(),
         });
         self.body_checker = Some(body_checker);
+        self.body_checker_mut().call_bounds.functions = self.declared_fn_bounds.clone();
 
         // 将环境中的变量同步到 body_checker。
         //
@@ -369,11 +383,6 @@ impl TypeChecker {
         module: &crate::ast::Module,
     ) {
         use crate::ast::{Expr, StmtKind};
-        // T3 占位先行：前向引用（`b = a + 1` 中 a 在后）名字可见，
-        // 且 init_body_checker 的占位同步依赖这一步
-        for stmt in &module.items {
-            self.collect_value_binding_signature(stmt);
-        }
         self.init_body_checker(false);
 
         // use 加工先行：块级 use 同一入口，模块别名进 body_checker 作用域
@@ -501,19 +510,10 @@ impl TypeChecker {
             self.collect_function_signature(stmt);
         }
 
-        // 第二遍（补）：收集顶层值绑定的类型（T3 前向引用）。
-        // 必须在函数签名之后（避免把函数当值绑定），且在函数体检查之前
-        // （使函数体内的引用能解析到后置绑定）。
-        for stmt in &module.items {
-            let _module_span_guard = crate::util::diagnostic::push_current_span(stmt.span);
-            self.collect_value_binding_signature(stmt);
-        }
-
-        // RFC-004: 函数签名就位后登记类型体绑定
-        self.flush_pending_body_bindings();
+        self.collect_declaration_bindings(module);
 
         // RFC-011a 阶段2: 接口实例化完整性检查（Self 替换 + 签名匹配 + 实现证明）
-        self.finalize_interface_instantiations();
+        self.finalize_callable_contracts(module);
 
         // B-01：接口实现登记完整后，校验本模块泛型应用的类型参数约束（E4001）。
         // 放在 finalize 之后：用户类型的接口实现条目此时才齐（提前判会误杀
@@ -723,6 +723,12 @@ impl TypeChecker {
                 diag.span = Some(e.span);
                 self.add_error(diag);
             }
+        }
+
+        if let Some(checker) = self.body_checker.as_ref() {
+            self.env
+                .errors
+                .extend_errors(checker.check_call_bounds(&self.env));
         }
 
         // 语义收集：遍历 AST 构建 SemanticDB

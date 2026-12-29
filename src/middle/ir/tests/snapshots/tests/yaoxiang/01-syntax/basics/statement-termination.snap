@@ -16,7 +16,6 @@ module
     Load v3 <- %1
     Add v1 <- v2, v3
     Ret v1
-    Ret
   fn main() -> Void
     slot[0] sum : Int(64) @depth1
     slot[1] r : Int(64) @depth1

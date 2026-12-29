@@ -22,7 +22,6 @@ module
     CreateVariant v5 <- Result::1 v6
     Drop v6
     Ret v5
-    Ret v5
   fn main() -> Void
     slot[0] ok_case : Generic { name: "Result", args: [Int(64), Generic { name: "String", args: [] }] } @depth1
     slot[1] err_case : Generic { name: "Result", args: [Int(64), Generic { name: "String", args: [] }] } @depth1

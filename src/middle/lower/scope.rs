@@ -768,7 +768,7 @@ struct SavedFrame {
     /// 当前帧的形参槽 / upvalue 声明类型（#600）；随帧边界整体保存/恢复。
     frame_slot_types: std::collections::HashMap<usize, MonoType>,
     frame_upvalue_types: std::collections::HashMap<usize, MonoType>,
-    ownership_flags: std::collections::HashMap<(usize, String), usize>,
+    ownership_flags: super::lifecycle::OwnershipFlags,
     ownership_flag_inits: Vec<Instruction>,
 }
 

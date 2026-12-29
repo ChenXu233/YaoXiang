@@ -13,6 +13,8 @@ use crate::ast::Quantity;
 use crate::frontend::core::sema::environment::{SumVariantDef, TypeEnvironment};
 use crate::frontend::core::types::identity::Nominal;
 use crate::frontend::core::types::{MonoType, TaskSafeContract, TaskSafeOwner};
+use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
+use crate::util::span::Span;
 
 /// 防失控闸；超限只报未知，不判安全。
 const MAX_TASK_SAFE_DEPTH: usize = 64;
@@ -28,6 +30,33 @@ pub enum TaskSafeVerdict {
     Unproven { reason: String },
 }
 
+pub(super) fn is_task_safe_bound(bound: &MonoType) -> bool {
+    matches!(bound, MonoType::TypeRef(n) if n.module().is_empty() && n.bare() == "TaskSafe")
+}
+
+impl TaskSafeVerdict {
+    /// 保留确定违反与证明缺失的区别，不走布尔 trait 查询。
+    pub(super) fn diagnostic(
+        &self,
+        ty: &MonoType,
+        span: Span,
+    ) -> Option<Diagnostic> {
+        match self {
+            Self::Safe => None,
+            Self::Unsafe { .. } => Some(
+                ErrorCodeDefinition::trait_bound_not_satisfied(&ty.type_name(), "TaskSafe")
+                    .at(span)
+                    .build(),
+            ),
+            Self::Unproven { reason } => Some(
+                ErrorCodeDefinition::unproven_general(&format!("{ty}: TaskSafe"), reason)
+                    .at(span)
+                    .build(),
+            ),
+        }
+    }
+}
+
 /// 对单份类型事实作 TaskSafe 三态判定。
 ///
 /// 递归只看可证明事实：原语与 String/Bytes；Struct 字段、Tuple 元素、Enum/和类型
@@ -40,8 +69,25 @@ pub fn check_task_safe(
     ty: &MonoType,
     env: &TypeEnvironment,
 ) -> TaskSafeVerdict {
-    let mut visiting = Vec::new();
-    check_in_mode(ty, env, "$", 0, &mut visiting, Evidence::TaskSafe)
+    check_with_bounds(ty, env, &[])
+}
+
+/// 声明中的类型参数遮蔽同名全局类型；TaskSafe 约束不蕴含只读访问。
+struct ProofContext<'a> {
+    parameters: &'a [(String, Vec<MonoType>)],
+    visiting: Vec<Nominal>,
+}
+
+pub(super) fn check_with_bounds(
+    ty: &MonoType,
+    env: &TypeEnvironment,
+    parameters: &[(String, Vec<MonoType>)],
+) -> TaskSafeVerdict {
+    let mut context = ProofContext {
+        parameters,
+        visiting: Vec::new(),
+    };
+    check_in_mode(ty, env, "$", 0, &mut context, Evidence::TaskSafe)
 }
 
 /// 同一次递归既判 TaskSafe 又判 AtomicShared 载荷所需的只读访问。
@@ -97,18 +143,12 @@ fn task_safe_contract_for<'a>(
     name: &Nominal,
     env: &'a TypeEnvironment,
 ) -> Option<&'a TaskSafeContract> {
-    let probe = |identity: Nominal| {
-        env.trait_table.task_safe_contract_for(&MonoType::Generic {
-            name: identity,
-            args: Vec::new(),
-        })
-    };
-    probe(name.clone()).or_else(|| {
-        name.module()
-            .is_empty()
-            .then(|| env.resolve_written(name.bare()))
-            .flatten()
-            .and_then(probe)
+    env.trait_table.task_safe_contract_for(name).or_else(|| {
+        if !name.module().is_empty() {
+            return None;
+        }
+        let resolved = env.resolve_written(name.bare())?;
+        env.trait_table.task_safe_contract_for(&resolved)
     })
 }
 
@@ -116,7 +156,7 @@ fn check_children<'a, I>(
     children: I,
     env: &TypeEnvironment,
     depth: usize,
-    visiting: &mut Vec<Nominal>,
+    context: &mut ProofContext<'_>,
     evidence: Evidence,
 ) -> TaskSafeVerdict
 where
@@ -126,7 +166,7 @@ where
     for (path, child) in children {
         verdict = merge_verdict(
             verdict,
-            check_in_mode(child, env, &path, depth + 1, visiting, evidence),
+            check_in_mode(child, env, &path, depth + 1, context, evidence),
         );
         if matches!(verdict, TaskSafeVerdict::Unsafe { .. }) {
             break;
@@ -140,7 +180,7 @@ fn check_in_mode(
     env: &TypeEnvironment,
     path: &str,
     depth: usize,
-    visiting: &mut Vec<Nominal>,
+    context: &mut ProofContext<'_>,
     evidence: Evidence,
 ) -> TaskSafeVerdict {
     if depth > MAX_TASK_SAFE_DEPTH {
@@ -160,10 +200,10 @@ fn check_in_mode(
         | MonoType::Char => safe(),
 
         MonoType::Literal { base_type, .. } => {
-            check_in_mode(base_type, env, path, depth + 1, visiting, evidence)
+            check_in_mode(base_type, env, path, depth + 1, context, evidence)
         }
         MonoType::Refined { base, .. } => {
-            check_in_mode(base, env, path, depth + 1, visiting, evidence)
+            check_in_mode(base, env, path, depth + 1, context, evidence)
         }
 
         MonoType::Struct(structure) => {
@@ -174,7 +214,7 @@ fn check_in_mode(
                 );
             }
             let tracked = !structure.identity.bare().is_empty();
-            if tracked && visiting.iter().any(|seen| seen == &structure.identity) {
+            if tracked && context.visiting.iter().any(|seen| seen == &structure.identity) {
                 return unproven_at(
                     path,
                     format!(
@@ -184,7 +224,7 @@ fn check_in_mode(
                 );
             }
             if tracked {
-                visiting.push(structure.identity.clone());
+                context.visiting.push(structure.identity.clone());
             }
             let fields = structure.instantiated_fields();
             let verdict = check_children(
@@ -194,11 +234,11 @@ fn check_in_mode(
                     .map(|field| (format!("{path}.{}", field.name), &field.ty)),
                 env,
                 depth,
-                visiting,
+                context,
                 Evidence::TaskSafe,
             );
             if tracked {
-                visiting.pop();
+                context.visiting.pop();
             }
             verdict
         }
@@ -213,7 +253,7 @@ fn check_in_mode(
                 env,
                 path,
                 depth,
-                visiting,
+                context,
                 evidence,
             ),
             None => unproven_at(
@@ -226,18 +266,25 @@ fn check_in_mode(
         },
 
         MonoType::Generic { name, args } => {
-            check_generic(name, args, env, path, depth, visiting, evidence)
+            check_generic(name, args, env, path, depth, context, evidence)
         }
 
         MonoType::TypeRef(name) => {
             if name.module().is_empty() {
+                if let Some((_, bounds)) = context.parameters.iter().rev().find(|(param, _)| param == name.bare()) {
+                    return if evidence == Evidence::TaskSafe && bounds.iter().any(is_task_safe_bound) {
+                        safe()
+                    } else {
+                        unproven_at(path, format!("type parameter {} lacks the required capability", name.bare()))
+                    };
+                }
                 if let Some(builtin) = MonoType::from_builtin_name(name.bare()) {
-                    return check_in_mode(&builtin, env, path, depth + 1, visiting, evidence);
+                    return check_in_mode(&builtin, env, path, depth + 1, context, evidence);
                 }
             }
             match env.get_type_by_nominal(name) {
                 Some(poly) => {
-                    check_in_mode(&poly.body, env, path, depth + 1, visiting, evidence)
+                    check_in_mode(&poly.body, env, path, depth + 1, context, evidence)
                 }
                 None => unproven_at(
                     path,
@@ -253,7 +300,7 @@ fn check_in_mode(
                 .map(|(index, item)| (format!("{path}[{index}]"), item)),
             env,
             depth,
-            visiting,
+            context,
             evidence,
         ),
 
@@ -281,7 +328,7 @@ fn check_generic(
     env: &TypeEnvironment,
     path: &str,
     depth: usize,
-    visiting: &mut Vec<Nominal>,
+    context: &mut ProofContext<'_>,
     evidence: Evidence,
 ) -> TaskSafeVerdict {
     if name.module().is_empty() {
@@ -294,7 +341,7 @@ fn check_generic(
                         .map(|(index, item)| (format!("{path}[{index}]"), item)),
                     env,
                     depth,
-                    visiting,
+                    context,
                     evidence,
                 );
             }
@@ -303,7 +350,7 @@ fn check_generic(
     }
 
     if let Some(contract) = task_safe_contract_for(name, env) {
-        return check_task_safe_contract(contract, args, env, path, depth, visiting, evidence);
+        return check_task_safe_contract(contract, args, env, path, depth, context, evidence);
     }
 
     if let Some(variants) = env.sum_type_by_nominal(name) {
@@ -316,7 +363,7 @@ fn check_generic(
             env,
             path,
             depth,
-            visiting,
+            context,
             evidence,
         );
     }
@@ -340,7 +387,7 @@ fn check_generic(
                 &def.type_param_names,
                 type_args,
             );
-            return check_in_mode(&body, env, path, depth + 1, visiting, Evidence::TaskSafe);
+            return check_in_mode(&body, env, path, depth + 1, context, Evidence::TaskSafe);
         }
 
         if args.is_empty() {
@@ -350,7 +397,7 @@ fn check_generic(
                     env,
                     path,
                     depth + 1,
-                    visiting,
+                    context,
                     Evidence::TaskSafe,
                 );
             }
@@ -370,20 +417,35 @@ fn check_task_safe_contract(
     env: &TypeEnvironment,
     path: &str,
     depth: usize,
-    visiting: &mut Vec<Nominal>,
+    context: &mut ProofContext<'_>,
     evidence: Evidence,
 ) -> TaskSafeVerdict {
     match (contract, evidence) {
+        (TaskSafeContract::Isolated { arity }, Evidence::TaskSafe) if args.len() == *arity => {
+            check_children(
+                args.iter()
+                    .enumerate()
+                    .map(|(i, ty)| (format!("{path}[{i}]"), ty)),
+                env,
+                depth,
+                context,
+                Evidence::TaskSafe,
+            )
+        }
+        (TaskSafeContract::Isolated { .. }, _) => unproven_at(
+            path,
+            "an isolation contract needs all payload types and does not prove shared read access",
+        ),
         (TaskSafeContract::LocalOnly, _) => unsafe_at(
             path,
             "registered local-only handle cannot cross a task boundary",
         ),
         (TaskSafeContract::AtomicShared { .. }, Evidence::ReadOnly) => safe(),
         (TaskSafeContract::AtomicShared { access }, Evidence::TaskSafe) => {
-            check_atomic_shared(args, *access, env, path, depth, visiting)
+            check_atomic_shared(args, *access, env, path, depth, context)
         }
         (TaskSafeContract::Weak { owner }, Evidence::TaskSafe) => {
-            check_weak(args, *owner, env, path, depth, visiting)
+            check_weak(args, *owner, env, path, depth, context)
         }
         (TaskSafeContract::Weak { .. }, Evidence::ReadOnly) => unproven_at(
             path,
@@ -398,7 +460,7 @@ fn check_atomic_shared(
     env: &TypeEnvironment,
     path: &str,
     depth: usize,
-    visiting: &mut Vec<Nominal>,
+    context: &mut ProofContext<'_>,
 ) -> TaskSafeVerdict {
     if args.len() != 1 {
         return unproven_at(
@@ -415,7 +477,7 @@ fn check_atomic_shared(
         env,
         &format!("{path}.payload"),
         depth + 1,
-        visiting,
+        context,
         Evidence::TaskSafe,
     );
     if !matches!(payload_verdict, TaskSafeVerdict::Safe) {
@@ -428,7 +490,10 @@ fn check_atomic_shared(
             env,
             &format!("{path}.access"),
             depth + 1,
-            &mut Vec::new(),
+            &mut ProofContext {
+                parameters: context.parameters,
+                visiting: Vec::new(),
+            },
             Evidence::ReadOnly,
         ),
     };
@@ -448,7 +513,7 @@ fn check_weak(
     env: &TypeEnvironment,
     path: &str,
     depth: usize,
-    visiting: &mut Vec<Nominal>,
+    context: &mut ProofContext<'_>,
 ) -> TaskSafeVerdict {
     if args.len() != 1 {
         return unproven_at(
@@ -469,7 +534,7 @@ fn check_weak(
             env,
             &format!("{path}.weak_target"),
             depth + 1,
-            visiting,
+            context,
             Evidence::TaskSafe,
         ),
         (TaskSafeOwner::AtomicShared, TaskSafeContract::LocalOnly) => unsafe_at(
@@ -505,7 +570,7 @@ fn check_sum_type(
     env: &TypeEnvironment,
     path: &str,
     depth: usize,
-    visiting: &mut Vec<Nominal>,
+    context: &mut ProofContext<'_>,
     evidence: Evidence,
 ) -> TaskSafeVerdict {
     let name = check.name;
@@ -526,7 +591,7 @@ fn check_sum_type(
         }
     }
     let tracked = !name.bare().is_empty();
-    if tracked && visiting.iter().any(|seen| seen == name) {
+    if tracked && context.visiting.iter().any(|seen| seen == name) {
         return unproven_at(
             path,
             format!(
@@ -536,7 +601,7 @@ fn check_sum_type(
         );
     }
     if tracked {
-        visiting.push(name.clone());
+        context.visiting.push(name.clone());
     }
 
     let param_names = declared
@@ -553,7 +618,7 @@ fn check_sum_type(
                     env,
                     &format!("{path}.{}[{index}]", variant.name),
                     depth + 1,
-                    visiting,
+                    context,
                     evidence,
                 ),
             );
@@ -564,7 +629,7 @@ fn check_sum_type(
     }
 
     if tracked {
-        visiting.pop();
+        context.visiting.pop();
     }
     verdict
 }

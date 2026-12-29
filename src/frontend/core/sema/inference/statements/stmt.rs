@@ -19,8 +19,16 @@ impl StatementChecker {
     ) -> Result<(), Box<Diagnostic>> {
         // #324：挂当前节点 span，walk 内诊断构造自动获得位置
         let _current_span = crate::util::diagnostic::push_current_span(stmt.span);
-        // 账本键：当前语句的 span（嵌套语句递归时逐层覆盖，#256）
-        self.scope.set_current_stmt(stmt.span);
+        let outer = self.scope.replace_stmt_key(stmt.span.start.offset);
+        let result = self.check_stmt_inner(stmt);
+        self.scope.replace_stmt_key(outer);
+        result
+    }
+
+    fn check_stmt_inner(
+        &mut self,
+        stmt: &Stmt,
+    ) -> Result<(), Box<Diagnostic>> {
         match &stmt.kind {
             crate::ast::StmtKind::Expr(expr) => {
                 // 记录本条表达式语句的类型——尾表达式校验要用（#354）。
@@ -166,6 +174,7 @@ impl StatementChecker {
                         value.as_deref(),
                         *stmt_span,
                         def_span,
+                        stmt.plan_id,
                     );
                 }
 
@@ -225,6 +234,7 @@ impl StatementChecker {
                     None,
                     *stmt_span,
                     def_span,
+                    stmt.plan_id,
                 );
                 result
             }
@@ -344,6 +354,7 @@ impl StatementChecker {
                     ));
                 }
                 let found = self.check_expr(expr)?;
+                self.inferred_return_types.push(found.clone());
                 // RFC-010a 规则②：return 值与最近函数边界的值级返回位统一
                 //（issue #501 形态 gb2——lambda 尾表达式糖使体末位是
                 // `Return(Lambda)`，尾校验按 Never 放行，载荷类型若不在此处
@@ -358,6 +369,7 @@ impl StatementChecker {
                             .build(),
                     ));
                 }
+                self.inferred_return_types.push(MonoType::Void);
                 Ok(())
             }
             // 类型定义是模块级概念（checker.rs pass1 只扫 module.items 注册）——
@@ -849,6 +861,14 @@ impl StatementChecker {
                     stmt_span,
                     initializer.is_some() && self.scope.var_in_local_scopes(name),
                 )?;
+                if let Some(value) = initializer {
+                    self.call_bounds.reassign(
+                        name,
+                        value,
+                        &self.scope,
+                        Some(&self.module_namespaces),
+                    );
+                }
                 return Ok(());
             }
             BindingAction::Declare => {
@@ -858,6 +878,16 @@ impl StatementChecker {
             }
         }
 
+        if let Some(value) = initializer {
+            self.call_bounds.bind_value(
+                name,
+                name_span,
+                value,
+                is_mut,
+                &self.scope,
+                Some(&self.module_namespaces),
+            );
+        }
         self.scope
             .add_var(name.to_string(), PolyType::mono(ty), is_mut, name_span);
         // D-6：绑定的**类型身份**（写出注解优先，其次构造器名）经导入面落表。
@@ -951,7 +981,8 @@ impl StatementChecker {
         // #311：进入可 break/continue 的循环上下文（语句级 for 由本 walker 递归走体）
         self.loop_depth += 1;
 
-        if self.collect_all_errors {
+        let aliases = super::super::call_bounds::AliasJoin::begin(Some(&self.call_bounds));
+        let result = if self.collect_all_errors {
             let mut first_err = None;
             for stmt in &body.stmts {
                 if let Err(e) = self.check_stmt(stmt) {
@@ -981,7 +1012,9 @@ impl StatementChecker {
                 Some(e) => Err(e),
                 None => Ok(()),
             }
-        }
+        };
+        aliases.finish_loop(Some(&mut self.call_bounds), body);
+        result
     }
     /// `if` 守卫事实的分解（6.9.4 P4 唯一收集点的配套判据）：合取逐项展开，
     /// 其余形态整条作为一个事实；不可转换的守卫（调用 / 字段访问等）不产值。
@@ -1073,9 +1106,11 @@ impl StatementChecker {
         // then/else-if 取自身守卫（合取逐项分解），else 取条件取反。
         // 不做 match / while / 早返回的收集（本批边界）；谓词守卫照常注入但
         // `const_equalities()` 只采用等式形态。
+        let mut aliases = super::super::call_bounds::AliasJoin::begin(Some(&self.call_bounds));
         self.gamma_push_guard(Self::guard_facts(condition));
         let then_result = self.check_block(then_branch);
         self.gamma_pop_guard();
+        aliases.branch(Some(&mut self.call_bounds), then_branch);
         then_result?;
         let mut branch_tys: Vec<MonoType> = vec![self.take_tail_ty()];
 
@@ -1094,6 +1129,7 @@ impl StatementChecker {
             self.gamma_push_guard(Self::guard_facts(else_if_cond));
             let else_if_result = self.check_block(else_if_block);
             self.gamma_pop_guard();
+            aliases.branch(Some(&mut self.call_bounds), else_if_block);
             else_if_result?;
             branch_tys.push(self.take_tail_ty());
         }
@@ -1106,6 +1142,7 @@ impl StatementChecker {
             );
             let else_result = self.check_block(else_block);
             self.gamma_pop_guard();
+            aliases.branch(Some(&mut self.call_bounds), else_block);
             else_result?;
             branch_tys.push(self.take_tail_ty());
             // 各分支类型必须互相兼容（取首个非 Never 分支为基准）
@@ -1138,6 +1175,7 @@ impl StatementChecker {
             MonoType::Void
         };
 
+        aliases.finish(Some(&mut self.call_bounds), else_branch.is_none());
         self.last_expr_stmt_ty = Some(if_ty);
         // 保留外层已记录的尾类型？不必——调用方（check_stmt）会以本语句的新类型覆盖，
         // 而 `saved_tail` 只在“if 不是末位语句”时才会被外层覆盖回去。

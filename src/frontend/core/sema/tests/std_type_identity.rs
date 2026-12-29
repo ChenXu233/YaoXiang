@@ -1,4 +1,5 @@
 //! std 声明类型的模块身份（类型身份 / 02-frontend §类型身份）
+//! RFC-009 §3.2/§3.3、RFC-011 §2.4：共享句柄按定义模块区分，Weak 升级保留持有者。
 //!
 //! 判据（类型身份：「凡有模块且经 TypeDefinition 声明的类型一律携带模块」）：
 //! - 已声明的 std 类型（`Result` / `Option` / `Iter` / `Json` / `Spanned` /
@@ -398,5 +399,238 @@ fn test_type_path_rejects_namespace_function_exports_and_accepts_types() {
             "Result",
         )),
         "正对照：命名空间类型导出 result.Result 必须解析为 std.result.Result"
+    );
+}
+
+#[test]
+fn test_ownership_constructors_resolve_public_generic_types() {
+    // Arrange
+    let source = "use std.ownership\nmake: () -> LocalShared(Int) = { return ownership.LocalShared.new(1) }\nmain: () -> Void = { a = make(); b = ownership.AtomicShared.new(2); return }\nmain()\n";
+
+    // Act
+    let checked = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        checked.diagnostics.is_empty(),
+        "both native constructors must resolve: {:?}",
+        checked.diagnostics
+    );
+    for ty in ["LocalShared", "AtomicShared", "Weak"] {
+        let id = Nominal::item("std.ownership", ty).expect("public type identity");
+        assert_eq!(
+            checked.type_identity_index.get(&id).map(String::as_str),
+            Some(ty),
+            "{ty} must belong to its defining module"
+        );
+    }
+}
+
+#[test]
+fn test_ownership_weak_upgrade_preserves_owner_type() {
+    // Arrange
+    let source = "use std.ownership\nmain: () -> Void = { x = ownership.LocalShared.new(1); w = ownership.LocalShared.downgrade(&x); back: Option(LocalShared(Int)) = ownership.Weak.upgrade(&w); return }\nmain()\n";
+
+    // Act
+    let result = check_probe_unit(source);
+
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "upgrade must return Option of its strong owner: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_ownership_upgrade_rejects_strong_handle() {
+    // Arrange
+    let source = "use std.ownership\nmain: () -> Void = { x = ownership.LocalShared.new(1); bad = ownership.Weak.upgrade(&x); return }\nmain()\n";
+
+    // Act
+    let errors = error_codes(&check_probe_unit(source));
+
+    // Assert
+    assert!(
+        errors.iter().any(|e| e == "E1002"),
+        "a resolved Weak.upgrade must reject a strong argument: {errors:?}"
+    );
+}
+
+#[test]
+fn test_ownership_native_static_methods_follow_imported_identity() {
+    // Arrange: each spelling must resolve the same exported type, including a module alias.
+    let sources = [
+        "use std.ownership.{LocalShared, AtomicShared, Weak}\nmain: () -> Void = { x = LocalShared.new(1); y = AtomicShared.new(2); z = AtomicShared.downgrade(&y); w = Weak.upgrade(&z); return }\nmain()\n",
+        "use std.ownership as own\nmain: () -> Void = { l = own.LocalShared.new(4); return }\nmain()\n",
+        "use std.{ownership}\nmain: () -> Void = { x = ownership.LocalShared.new(1); w = ownership.Weak.upgrade; return }\nmain()\n",
+        "use std.ownership\nmain: () -> Void = { x = ownership.AtomicShared.new(1); w = ownership.AtomicShared.downgrade(&x); back: Option(AtomicShared(Int)) = ownership.Weak.upgrade(&w); return }\nmain()\n",
+        "use std.ownership\nmain: () -> Void = { x = ownership.LocalShared.new(1); y = ownership.LocalShared.new(true); return }\nmain()\n",
+    ];
+    for source in sources {
+        // Act
+        let checked = check_probe_unit(source);
+        // Assert
+        assert!(
+            checked.diagnostics.is_empty(),
+            "{source} must resolve the original methods: {:?}",
+            checked.diagnostics
+        );
+    }
+}
+
+#[test]
+fn test_ownership_lifecycle_contracts_reference_registered_native_functions() {
+    // Arrange
+    let registry = ModuleRegistry::with_std();
+    let module = registry
+        .get("std.ownership")
+        .expect("native ownership module");
+    for owner in ["LocalShared", "AtomicShared", "Weak"] {
+        let export = module.get_export(owner).expect("public handle declaration");
+        let id = Nominal::item("std.ownership", owner).expect("public identity");
+        let meta = export
+            .type_payload
+            .as_ref()
+            .expect("handle must supply a public type payload");
+        let def = meta
+            .type_def
+            .as_ref()
+            .expect("public generic type definition");
+        assert!(
+            matches!(&def.poly.body, MonoType::Generic { name, args } if name == &id && args.len() == 1),
+            "{owner} must carry its qualified generic head"
+        );
+        for (interface, method) in [("Dup", "dup"), ("Drop", "drop")] {
+            // Act
+            let implementation = registry
+                .trait_implementation_for(interface, &def.poly.body)
+                .expect("implementation must resolve by nominal identity");
+            let entry = implementation
+                .methods
+                .get(method)
+                .expect("missing lifecycle method");
+            let expected = format!("std.ownership.{owner}.{method}");
+            // Assert: distinguish the actual FFI target from an unrelated same-named method.
+            assert_eq!(
+                implementation.for_type_name,
+                id.project(),
+                "{interface} requires its exact owner"
+            );
+            assert_eq!(
+                entry.target.as_deref(),
+                Some(expected.as_str()),
+                "{interface} must bind to {expected}"
+            );
+            assert!(
+                registry.is_native_fn_export(&expected),
+                "{expected} must resolve to the registered native function"
+            );
+            let MonoType::Fn {
+                params,
+                return_type,
+            } = &entry.signature
+            else {
+                panic!("{expected} must carry a function signature")
+            };
+            let [param] = params.as_slice() else {
+                panic!("{expected} takes exactly one argument")
+            };
+            let self_type = if method == "dup" {
+                let MonoType::Ref {
+                    mutable: false,
+                    inner,
+                } = param
+                else {
+                    panic!("Dup must borrow its input")
+                };
+                assert_eq!(
+                    inner, return_type,
+                    "Dup must return the same owner and parameter"
+                );
+                inner.as_ref()
+            } else {
+                assert_eq!(**return_type, MonoType::Void, "Drop must return Void");
+                param
+            };
+            assert!(
+                matches!(self_type, MonoType::Generic { name, args } if name == &id && args.len() == 1),
+                "{expected} must have the declared self type: {self_type:?}"
+            );
+            let unrelated = MonoType::Generic {
+                name: Nominal::item("other", owner).expect("distinct nominal"),
+                args: vec![MonoType::Int(64)],
+            };
+            assert!(
+                registry
+                    .trait_implementation_for(interface, &unrelated)
+                    .is_none(),
+                "an unrelated {owner} must not inherit the native implementation"
+            );
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_ownership_weak_does_not_rebind_legacy_weak() {
+    // Arrange
+    let mut checker = TypeChecker::new("shared_legacy_weak");
+    // Act
+    let sig = checker
+        .env()
+        .get_native_signature("std.weak.upgrade")
+        .expect("legacy Weak.upgrade");
+    // Assert
+    assert!(
+        matches!(sig, MonoType::Fn { params, .. } if matches!(params.as_slice(), [MonoType::Generic { name, .. }] if name.module().is_empty() && name.bare() == "Weak")),
+        "an unrelated native signature must preserve its original flat Weak head: {sig:?}"
+    );
+}
+
+#[test]
+fn test_ownership_binding_reuse_produces_implicit_lifecycle_calls() {
+    // Arrange
+    let source = "use std.ownership\nmain: () -> Void = { x = ownership.LocalShared.new(1); y = x; a = ownership.LocalShared.get(&x); b = ownership.LocalShared.get(&y); return }\nmain()\n";
+    // Act
+    let result = check_probe_unit(source);
+    // Assert
+    assert!(
+        result.diagnostics.is_empty(),
+        "reused handle must be accepted: {:?}",
+        result.diagnostics
+    );
+    let owner = Nominal::item("std.ownership", "LocalShared").expect("owner identity");
+    assert!(
+        result
+            .release_plan
+            .dups
+            .values()
+            .any(|t| matches!(t, MonoType::Generic { name, .. } if name == &owner)),
+        "a reused handle must produce a typed Dup: {:?}",
+        result.release_plan
+    );
+    assert!(
+        result
+            .release_plan
+            .typed_drops
+            .values()
+            .flatten()
+            .any(|d| d.var == "y"),
+        "the copied binding must receive a typed Drop: {:?}",
+        result.release_plan
+    );
+}
+
+#[test]
+fn test_ownership_upgrade_rejects_wrong_owner_annotation() {
+    // Arrange
+    let source = "use std.ownership\nmain: () -> Void = { x = ownership.AtomicShared.new(1); w = ownership.AtomicShared.downgrade(&x); back: Option(LocalShared(Int)) = ownership.Weak.upgrade(&w); return }\nmain()\n";
+    // Act
+    let errors = error_codes(&check_probe_unit(source));
+    // Assert
+    assert!(
+        errors.iter().any(|e| e == "E1002"),
+        "an atomic weak handle must not return a local owner: {errors:?}"
     );
 }

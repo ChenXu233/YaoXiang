@@ -49,7 +49,7 @@ const LIB_SOURCE: &str =
 const SUB_SOURCE: &str = "f: (N: Int) -> (n: N) -> Int = (n) => n\n";
 
 /// 用**生产导出构造点**把 yx 源码变成模块导出面（q=0 事实随导出携带）。
-fn module_from_source(
+pub(super) fn module_from_source(
     module_key: &str,
     source: &str,
 ) -> ModuleInfo {
@@ -99,6 +99,7 @@ fn lib_with_sub_module() -> ModuleInfo {
         mono_type: None,
         type_params: None,
         param_names: None,
+        type_param_bounds: None,
         borrow_summary: None,
         type_payload: None,
         definition_span: None,
@@ -112,7 +113,7 @@ fn lib_with_sub_module() -> ModuleInfo {
 
 /// 走真实入口检查流程：模块注册（多份注入）→ `use` 解析（process_use_stmt）
 /// → 三遍检查。
-fn check_entry_with_modules(
+pub(super) fn check_entry_with_modules(
     source: &str,
     modules: Vec<ModuleInfo>,
 ) -> TypeCheckResult {
@@ -151,6 +152,58 @@ fn codes_of(result: &TypeCheckResult) -> Vec<&str> {
 /// 整体导入 + 限定调用，实参 `y` 是运行期形参 ⇒ 恰一条 E1113，位置指向该实参。
 ///
 /// 与裸名形态（issue #539）同码同义：义务按 q=0 参数成立，限定名不豁免。
+#[test]
+fn test_returned_borrow_imports_use_signature_and_bound_arguments() {
+    // Arrange
+    let lib = module_from_source(
+        "origin",
+        "choose: (ignore: &Int, selected: &Int) -> &Int = (ignore, selected) => selected",
+    );
+    for (import, target) in [
+        ("use origin as m", "m.choose"),
+        ("use origin.{choose as read}", "read"),
+    ] {
+        let src = format!("{import}\nmain: () -> Void = {{ mut a = 1; b = 2; r = {target}(selected = &a, ignore = &b); a = 3; v = r; return }}\nmain()");
+
+        // Act
+        let result = check_entry_with_modules(&src, vec![lib.clone()]);
+
+        // Assert
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "E2018" && d.span.is_some()),
+            "the exported source must track a despite named argument order: {src} {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn test_returned_borrow_import_rejects_missing_signature_evidence() {
+    // Arrange
+    let mut lib = module_from_source("origin", "get: (p: &Int) -> &Int = (p) => p");
+    lib.exports
+        .get_mut("get")
+        .expect("get export")
+        .borrow_summary = None;
+    let src = "use origin as m\nmain: () -> Void = { a = 1; r = m.get(&a); return }\nmain()";
+
+    // Act
+    let result = check_entry_with_modules(src, vec![lib]);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.span.is_some()),
+        "missing exported origins must not silently pass: {:?}",
+        result.diagnostics
+    );
+}
+
 #[test]
 fn test_qualified_const_call_with_runtime_arg_reports_e1113() {
     // Arrange — 整体导入，调用在 y 可见的作用域内（Γ 等式屏障不隔断本帧形参）

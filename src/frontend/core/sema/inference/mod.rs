@@ -6,6 +6,7 @@
 // ✅ 核心模块
 // #452 / #454 / t12-F1：命名实参槽位绑定判据（唯一权威点，三处调用点共用）
 pub mod arg_binding;
+pub(super) mod call_bounds;
 pub mod call_ownership;
 pub mod expressions;
 pub mod scope;

@@ -51,6 +51,14 @@ pub enum ExportKind {
     Type,
 }
 
+/// 泛型函数的声明约束。类型形参按声明序保存；值形参的模板保留声明中的
+/// 类型引用，不依赖调用方重新分配的类型变量编号。
+#[derive(Debug, Clone)]
+pub struct FunctionTypeBounds {
+    pub parameters: Vec<(String, Vec<MonoType>)>,
+    pub value_params: Vec<(String, MonoType)>,
+}
+
 /// 模块导出项
 ///
 /// 描述一个模块导出的单个符号，包含名称、完整路径、类型和签名信息。
@@ -96,6 +104,8 @@ pub struct Export {
     ///    位置直扫什么也取不到（形参位是 `Ref(TypeRef)` 而非 `TypeVar`），
     ///    故它不能替代本字段，只能服务老路径。
     pub type_params: Option<Vec<String>>,
+    /// 需要调用点验证的泛型声明，未约束的函数不携带。
+    pub type_param_bounds: Option<FunctionTypeBounds>,
     /// 该导出函数的**声明期形参名**（按声明序），无参或未知为 None。
     ///
     /// 命名参数调用（`list.push(item = 9, list = v)`）必须按**名字**把实参

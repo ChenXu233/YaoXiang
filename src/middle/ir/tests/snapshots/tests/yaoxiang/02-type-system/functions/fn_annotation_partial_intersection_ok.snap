@@ -10,7 +10,6 @@ module
     Load %1 <- arg%1
     Load v1 <- %0
     Ret v1
-    Ret
   fn pick2(Int(64), Generic { name: "String", args: [] }) -> Int(64)
     slot[0] x : Int(64) @depth1
     slot[1] y : Int(64) @depth1
@@ -22,7 +21,6 @@ module
     Load %1 <- arg%1
     Load v1 <- %0
     Ret v1
-    Ret
   fn main() -> Void
     locals_total=4
     values_total=16

@@ -15,7 +15,6 @@ use crate::frontend::core::types::const_data::ConstVarDef;
 use crate::frontend::core::types::eval::const_eval::ConstGenericEval;
 use crate::frontend::core::types::ConstValue;
 use crate::frontend::core::types::MonoType;
-use crate::frontend::core::types::TraitTable;
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition, Result};
 use crate::util::span::Span;
 
@@ -30,7 +29,7 @@ pub struct ConstraintCheckError {
 
 /// 边界检查器
 pub struct BoundsChecker {
-    trait_table: TraitTable,
+    env: TypeEnvironment,
 }
 
 impl Default for BoundsChecker {
@@ -42,9 +41,9 @@ impl Default for BoundsChecker {
 impl BoundsChecker {
     /// 创建新的边界检查器
     pub fn new() -> Self {
-        Self {
-            trait_table: TraitTable::with_std(),
-        }
+        let mut env = TypeEnvironment::new();
+        crate::frontend::core::sema::add_std_traits(&mut env);
+        Self { env }
     }
 
     /// 检查特质边界
@@ -54,10 +53,20 @@ impl BoundsChecker {
         bounds: &[String],
     ) -> Result<()> {
         for bound in bounds {
-            if !self.trait_table.satisfies(bound, ty) {
+            if bound == "TaskSafe" {
+                let span = crate::util::diagnostic::current_span().unwrap_or_default();
+                if let Some(diag) =
+                    crate::frontend::core::sema::task_safe::check_task_safe(ty, &self.env)
+                        .diagnostic(ty, span)
+                {
+                    return Err(diag);
+                }
+                continue;
+            }
+            if !self.env.trait_table.satisfies(bound, ty) {
                 // 尝试自动派生（仅对结构体类型）
                 if let MonoType::Struct(s) = ty {
-                    if self.trait_table.can_auto_derive_for_monotype(bound, s) {
+                    if self.env.trait_table.can_auto_derive_for_monotype(bound, s) {
                         continue;
                     }
                 }

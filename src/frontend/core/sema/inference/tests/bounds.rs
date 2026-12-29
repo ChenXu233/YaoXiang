@@ -295,3 +295,30 @@ fn test_check_const_bounds_fast_path_proved() {
         "Int const arg should pass fast path and return Proved"
     );
 }
+
+/// RFC-011 §2.4：不经结构事实判定的 Fn 不得由布尔 trait 表代证。
+#[test]
+fn test_check_trait_bounds_unproven_task_safe() {
+    // Arrange
+    let _guard = crate::util::diagnostic::push_current_span(crate::util::span::Span::dummy());
+    let checker = BoundsChecker::new();
+    let ty = MonoType::Fn {
+        params: Vec::new(),
+        return_type: Box::new(MonoType::Void),
+    };
+    let bounds = vec!["TaskSafe".to_string()];
+
+    // Act
+    let missing = checker.check_trait_bounds(&ty, &bounds);
+    let proved = checker.check_trait_bounds(&MonoType::Int(64), &bounds);
+
+    // Assert
+    assert!(
+        matches!(missing, Err(ref diagnostic) if diagnostic.code == "E4023"),
+        "missing function environment must be unproven, got {missing:?}"
+    );
+    assert!(
+        proved.is_ok(),
+        "integer evidence should close the bound: {proved:?}"
+    );
+}

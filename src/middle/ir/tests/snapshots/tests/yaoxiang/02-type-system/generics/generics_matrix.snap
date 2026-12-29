@@ -27,7 +27,6 @@ module
     Drop v2
     Drop v5
     Ret v1
-    Ret
   fn identity(TypeRef("T")) -> TypeRef("T")
     generic_params: ["T"]
     slot[0] x : Int(64) @depth1
@@ -37,7 +36,6 @@ module
     value v1: TypeRef("T") @block0
     Load v1 <- %0
     Ret v1
-    Ret
   fn main() -> Void
     slot[0] e : Generic { name: "Entry", args: [Int(64), Generic { name: "String", args: [] }] } @depth1
     slot[1] e2 : Generic { name: "Entry", args: [Generic { name: "String", args: [] }, Bool] } @depth1

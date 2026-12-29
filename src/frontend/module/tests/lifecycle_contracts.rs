@@ -191,6 +191,102 @@ fn test_trait_contract_export_without_proof_has_no_callable_target() {
     );
 }
 
+/// RFC-011 §2.4：跨模块使用的证明必须属于被调用的目标。
+#[test]
+fn test_trait_contract_import_rejects_substituted_target() {
+    // Arrange
+    let mut info = valid_probe_info();
+    exported_method(&mut info, "Drop", "drop").target = Some("other.release".into());
+
+    // Act
+    let result = check_import(info, "ProbeHandle");
+
+    // Assert
+    assert_unproven_with_span(&result, "a different target cannot inherit proof");
+}
+
+/// RFC-011 §2.4：即使方法签名已通过，也不能从无限循环导出隐式调用证明。
+#[test]
+fn test_trait_contract_import_rejects_unproved_termination() {
+    // Arrange
+    let info =
+        export_probe(&valid_probe_source().replace("{ return }", "{ while true { 1 }; return }"));
+
+    // Act
+    let result = check_import(info, "ProbeHandle");
+
+    // Assert
+    assert_unproven_with_span(&result, "unproved termination");
+}
+
+/// RFC-011 §2.4：仅登记原生签名不能证明其运行时效果和失败语义。
+#[test]
+fn test_trait_contract_signature_only_native_target_is_unproven() {
+    // Arrange
+    let source = "Ticket: Type = { value: Int, Drop(Ticket), drop = release[0], }\nmain: () -> Void = { t = Ticket(1); return }\nmain()";
+    let tokens = tokenize(source).expect("native declaration must tokenize");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "native declaration must parse: {:?}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("native_signature_only");
+    checker
+        .env()
+        .add_native_signature("release", "(value: Self) -> Void")
+        .expect("ordinary signature");
+    let ty = checker
+        .env()
+        .get_native_signature("release")
+        .expect("native callable")
+        .clone();
+    checker.env().add_var(
+        "release".into(),
+        crate::frontend::core::types::PolyType::mono(ty),
+    );
+
+    // Act
+    let result = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+
+    // Assert
+    assert_unproven_with_span(&result, "native signature without execution contract");
+}
+
+/// RFC-011 §2.4：签名与目标存在，但证明缺失时，导入方不得自行恢复。
+#[test]
+fn test_trait_contract_import_rejects_missing_execution_evidence() {
+    // Arrange
+    let mut info = valid_probe_info();
+    exported_method(&mut info, "Dup", "dup").contract = None;
+
+    // Act
+    let result = check_import(info, "ProbeHandle");
+
+    // Assert
+    assert_unproven_with_span(&result, "missing execution evidence");
+}
+
+/// RFC-011 §2.4：名义身份未变也不能将同一证明用于另一份签名。
+#[test]
+fn test_trait_contract_import_rejects_substituted_signature() {
+    // Arrange
+    let mut info = valid_probe_info();
+    exported_method(&mut info, "Drop", "drop").signature = MonoType::Fn {
+        params: vec![generic_probe_type("probe_lib")],
+        return_type: Box::new(MonoType::Void),
+    };
+
+    // Act
+    let result = check_import(info, "ProbeHandle");
+
+    // Assert
+    assert_unproven_with_span(&result, "an altered receiver cannot inherit proof");
+}
+
 #[test]
 fn test_trait_contract_import_without_proof_is_unproven_with_span() {
     // Arrange
@@ -541,6 +637,7 @@ fn test_trait_contract_import_missing_proof_rejects_local_same_name_in_check_mod
             methods: std::collections::HashMap::from([(
                 "dup".to_string(),
                 TraitMethodImplementation {
+                    contract: None,
                     signature: MonoType::Fn {
                         params: vec![MonoType::Ref {
                             mutable: false,
@@ -605,6 +702,7 @@ fn test_trait_contract_generic_import_missing_proof_rejects_local_same_name() {
             methods: std::collections::HashMap::from([(
                 "dup".to_string(),
                 TraitMethodImplementation {
+                    contract: None,
                     signature: MonoType::Fn {
                         params: vec![MonoType::Ref {
                             mutable: false,

@@ -19,6 +19,7 @@ use crate::middle::ir::ir::{
 };
 use crate::middle::lower::AstToIrGenerator;
 use crate::util::span::Span;
+use std::collections::HashSet;
 
 const PROBE_CONTRACT: &str = r#"
     ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
@@ -401,6 +402,105 @@ fn candidate_values(count: usize) -> Vec<ValueInfo> {
             defining_block: 0,
         })
         .collect()
+}
+
+/// RFC-011 §2.4：普通声明也须验证被调者，签名匹配不能补出其终止证据。
+#[test]
+fn test_drop_contract_local_unproved_callee_is_rejected() {
+    // Arrange
+    let source = r#"Handle: Type = { value: Int, Drop(Handle), }
+unbounded: (n: Int) -> Void = { while true { n }; return }
+Handle.drop: (self: Handle) -> Void = { unbounded(self.value); return }
+main: () -> Void = { h = Handle(1); return }
+main()"#;
+
+    // Act
+    let result = typecheck_probe(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.span.is_some_and(|span| !span.is_dummy())),
+        "implicit Drop cannot inherit a signature-only callee proof: {:?}",
+        result.diagnostics
+    );
+}
+
+/// RFC-009 §1.2：普通输出不是复制资源的步骤，不能被隐式 Dup 隐藏。
+#[test]
+fn test_dup_contract_cannot_hide_output_in_helper() {
+    // Arrange
+    let source = r#"use std.io
+Ticket: Type = { value: Int, Dup(Ticket), }
+emit: (n: Int) -> Void = { io.println(n) }
+Ticket.dup: (self: &Ticket) -> Ticket = { emit(self.value); return Ticket(self.value) }
+main: () -> Void = { a = Ticket(1); b = a; return }
+main()"#;
+
+    // Act
+    let result = typecheck_probe(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.span.is_some_and(|s| !s.is_dummy())),
+        "a business effect is not evidence for implicit duplication: {:?}",
+        result.diagnostics
+    );
+}
+
+/// RFC-011 §2.4：未返回的局部值在作用域退出时析构，形成实际调用回边。
+#[test]
+fn test_drop_contract_rejects_implicit_self_recursion() {
+    // Arrange
+    let source = r#"Ticket: Type = { value: Int, Drop(Ticket), }
+Ticket.drop: (self: Ticket) -> Void = { again = Ticket(self.value); return }
+main: () -> Void = { t = Ticket(1); return }
+main()"#;
+
+    // Act
+    let result = typecheck_probe(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.span.is_some_and(|s| !s.is_dummy())),
+        "dropping the local calls the same unproved method: {:?}",
+        result.diagnostics
+    );
+}
+
+/// RFC-011 §2.4：资源更新之后发生普通算术错误时，不能让半份复制逃避结算。
+#[test]
+fn test_dup_contract_rejects_update_before_fallible_expression() {
+    // Arrange
+    let source = r#"mut holders = 1
+Ticket: Type = { value: Int, Dup(Ticket), }
+Ticket.dup: (self: &Ticket) -> Ticket = {
+    holders = holders + 1
+    return Ticket(self.value + 1)
+}
+main: () -> Void = { a = Ticket(9223372036854775807); b = a; return }
+main()"#;
+
+    // Act
+    let result = typecheck_probe(source);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.span.is_some_and(|s| !s.is_dummy())),
+        "checked addition can fail after updating holders: {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
@@ -1092,6 +1192,44 @@ fn test_discarded_branch_lowering_releases_only_unbound_results() {
 }
 
 #[test]
+fn test_if_return_branches_do_not_move_undefined_tail_values() {
+    // Arrange
+    let source = "max: (a: Int, b: Int) -> Int = {
+        if a > b { return a } else { return b }
+    }
+    main: () -> Void = { result = max(10, 20); return }
+    main()";
+
+    // Act
+    let module = compile_probe(source);
+    let instructions = all_function_instructions(&module, "max");
+    let defined = instructions
+        .iter()
+        .flat_map(|instruction| instruction.def_operands())
+        .filter_map(|operand| match operand {
+            Operand::Value(id) => Some(*id),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+    let dangling_moves = instructions
+        .iter()
+        .filter_map(|instruction| match instruction {
+            Instruction::Move {
+                src: Operand::Value(id),
+                ..
+            } if !defined.contains(id) => Some(*id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert!(
+        dangling_moves.is_empty(),
+        "return-terminating branches must not forward undefined tail values: {instructions:?}"
+    );
+}
+
+#[test]
 fn test_drop_lowering_bound_direct_call_releases_result_once() {
     // Arrange
     let source = format!(
@@ -1113,6 +1251,37 @@ fn test_drop_lowering_bound_direct_call_releases_result_once() {
         1,
         "binding a direct Call result must retain only its scope-exit Drop: {instructions:?}"
     );
+}
+
+#[test]
+fn test_drop_lowering_bound_calldyn_releases_at_scope_exit() {
+    // Arrange
+    let source = format!(
+        "{PROBE_CONTRACT}\n\
+         main: () -> Void = {{ make_fn = () => {{ return ProbeHandle(1) }}; kept = make_fn(); return }}"
+    );
+
+    // Act
+    let module = compile_probe(&source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Instruction::CallDyn { dst: Some(_), .. })),
+        "binding a local closure call result must produce a CallDyn instruction: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "ProbeHandle.drop"),
+        1,
+        "a bound CallDyn local must emit exactly one scope-exit user Drop: {instructions:?}"
+    );
+    crate::middle::ir::verify::verify_ssa(&module)
+        .expect("bound CallDyn scope-exit disposal must preserve strict SSA");
 }
 
 #[test]

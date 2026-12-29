@@ -113,6 +113,7 @@ pub fn embedded_std_module_info(
                         mono_type: Some(ty),
                         type_params: None,
                         param_names: None,
+                        type_param_bounds: None,
                         borrow_summary: None,
                         type_payload,
                         // embedded yx std 模块的定义文件是虚拟路径（`<std/…>`），
@@ -161,6 +162,7 @@ pub fn embedded_std_module_info(
                             mono_type: Some(ty),
                             type_params: fn_type_params.get(name).cloned(),
                             param_names,
+                            type_param_bounds: checker.function_type_bounds(name).cloned(),
                             borrow_summary: None,
                             type_payload: None,
                             definition_span: None, // 同上：std 无真实定义文件

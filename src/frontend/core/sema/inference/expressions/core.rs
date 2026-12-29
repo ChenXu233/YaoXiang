@@ -128,7 +128,7 @@ impl<'a> ExpressionInferrer<'a> {
                 plan_id,
                 ..
             } => {
-                let ty = self.infer_lambda(params, body, expected)?;
+                let ty = self.infer_lambda(*plan_id, params, body, expected)?;
                 self.record_lambda_result_type(*plan_id, &ty);
                 Ok(ty)
             }
@@ -214,6 +214,7 @@ impl<'a> ExpressionInferrer<'a> {
     /// return 检查以期望返回位为准。
     pub(super) fn infer_lambda(
         &mut self,
+        plan_id: crate::ast::PlanId,
         params: &[crate::ast::Param],
         body: &crate::ast::Block,
         expected: Option<&MonoType>,
@@ -228,6 +229,9 @@ impl<'a> ExpressionInferrer<'a> {
                 _ => None,
             });
 
+        if let Some(bounds) = self.call_bounds.as_deref_mut() {
+            bounds.enter(plan_id, self.scope, None);
+        }
         self.scope.enter_fn();
         // 6.9.4 P5 / T17(b)：lambda 体是**Γ 证据边界**。闭包体延迟执行，外层分支守卫
         // 的事实到调用时刻未必仍成立 ⇒ 体外事实不入体；体内自产的事实只在本体内可见
@@ -300,6 +304,9 @@ impl<'a> ExpressionInferrer<'a> {
         }
 
         self.scope.exit_fn();
+        if let Some(bounds) = self.call_bounds.as_deref_mut() {
+            bounds.leave(body_ty.is_ok(), None);
+        }
         let body_ty = body_ty?;
 
         // 返回的 Fn 形态与参数注册同源：期望位优先（Any 槽位同上退回），

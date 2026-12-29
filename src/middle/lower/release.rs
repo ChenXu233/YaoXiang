@@ -96,11 +96,8 @@ pub(in crate::middle) fn plan_value_releases(
     releases
 }
 
-/// 返回调用指令产生的 SSA 结果值编号与 span；非 `Call`/`CallDyn` 或无 SSA 结果时返回 `None`。
-///
-/// 候选识别与定义点释放放置共用这一入口，避免两处各自维护 `Call`/`CallDyn`
-/// 变体清单而出现一边收录、另一边漏插 `Drop` 的漂移。
-pub(in crate::middle) fn call_value_result(instruction: &Instruction) -> Option<(u32, Span)> {
+/// 候选判定和释放放置共享所有产生新持有者的 SSA 定义。
+pub(in crate::middle) fn owned_value_result(instruction: &Instruction) -> Option<(u32, Span)> {
     match instruction {
         Instruction::Call {
             dst: Some(Operand::Value(id)),
@@ -111,12 +108,22 @@ pub(in crate::middle) fn call_value_result(instruction: &Instruction) -> Option<
             dst: Some(Operand::Value(id)),
             span,
             ..
+        }
+        | Instruction::NewTuple {
+            dst: Operand::Value(id),
+            span,
+            ..
+        }
+        | Instruction::CreateStruct {
+            dst: Operand::Value(id),
+            span,
+            ..
         } => Some((id.0, *span)),
         _ => None,
     }
 }
 
-/// 为已经判定为未绑定、未使用的调用结果（`Call`/`CallDyn`）补定义点释放事实。
+/// 为未绑定且无实际使用者的拥有型结果补定义点释放。
 ///
 /// 候选集由 `lifecycle` 通过全函数操作数事实与接口证明产生；本函数只负责把
 /// 事实落在定义指令之后，不重新猜测类型或所有权。
@@ -127,7 +134,7 @@ pub(in crate::middle) fn plan_discarded_value_releases(
     let mut releases = Vec::new();
     for (block_index, block) in blocks.iter().enumerate() {
         for (offset, instruction) in block.instructions.iter().enumerate() {
-            let Some((value, span)) = call_value_result(instruction) else {
+            let Some((value, span)) = owned_value_result(instruction) else {
                 continue;
             };
             if discarded.contains(&value) {

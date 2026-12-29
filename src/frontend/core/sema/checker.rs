@@ -55,6 +55,8 @@ pub struct TypeChecker {
     /// 在签名收集阶段填充（`collect_signatures`），供 `embedded_std_module_info`
     /// 随导出暴露——跨模块单态化需要被调函数的声明名。
     declared_fn_type_params: HashMap<String, Vec<String>>,
+    /// 尚未用新鲜推断变量改写的声明模板，提供给当前单元与导出面。
+    declared_fn_bounds: HashMap<String, crate::frontend::module::FunctionTypeBounds>,
     /// 本模块函数的**调用点实参序列**形参名（函数名 → 声明序名字；非类型形参，
     /// q=0 保留）。
     ///
@@ -263,7 +265,7 @@ impl TypeChecker {
         // `AssertModule` 声明面）。生产 Γ 自本批起为 Some，效应未登记则
         // `dep_env.get_effect_spec("assert")` 恒 None——体断言事实永不注入（静默不动作）。
         // 此前只有直构测试手工建 dep_env，生产端从未接过这条线。
-        for spec in crate::std::assert::AssertModule.effect_specs() {
+        for spec in crate::std::standard_effect_specs() {
             dependent_type_env.register_effect_spec(spec);
         }
 
@@ -278,6 +280,7 @@ impl TypeChecker {
         Self {
             env,
             declared_fn_type_params: HashMap::new(),
+            declared_fn_bounds: HashMap::new(),
             declared_call_site_params,
             body_checker: None,
             vendor_root: None,
@@ -432,6 +435,14 @@ impl TypeChecker {
         env.add_const_function("fibonacci".to_string(), fibonacci);
     }
 
+    /// 返回声明期约束；不从已经实例化的函数类型反推。
+    pub fn function_type_bounds(
+        &self,
+        name: &str,
+    ) -> Option<&crate::frontend::module::FunctionTypeBounds> {
+        self.declared_fn_bounds.get(name)
+    }
+
     /// 获取环境引用
     /// 本模块声明的**函数类型参数名表**快照（名字 → 按声明序的参数名）。
     ///
@@ -560,6 +571,7 @@ pub(crate) fn extract_fn_body(value: Option<&crate::ast::Expr>) -> Option<&crate
 }
 
 mod annotations;
+mod call_contract;
 mod derive;
 mod interface;
 mod orchestration;

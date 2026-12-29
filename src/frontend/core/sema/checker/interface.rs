@@ -19,6 +19,12 @@ use super::*;
 
 use std::collections::HashSet;
 
+#[derive(Clone, Copy)]
+struct BoundSite<'a> {
+    span: crate::util::span::Span,
+    parameters: &'a [(String, Vec<MonoType>)],
+}
+
 /// RFC-011a: 类型体应用项 `Animal(Dog)` 的待决接口实例化。
 pub(super) struct PendingInterfaceInstantiation {
     pub(super) impl_type: String,
@@ -87,7 +93,7 @@ impl TypeChecker {
         &mut self,
         fallback_span: crate::util::span::Span,
     ) {
-        let mut roots: Vec<(MonoType, crate::util::span::Span)> = Vec::new();
+        let mut roots = Vec::new();
         let type_names: Vec<String> = self.type_definition_bodies.keys().cloned().collect();
         for name in type_names {
             if let Some(poly) = self.env.types.get(&name) {
@@ -96,16 +102,30 @@ impl TypeChecker {
                     .get(&name)
                     .copied()
                     .unwrap_or(fallback_span);
-                roots.push((poly.body.clone(), span));
+                let parameters: Vec<_> = self
+                    .env
+                    .generic_def(&name)
+                    .into_iter()
+                    .flat_map(|def| {
+                        def.type_param_names
+                            .iter()
+                            .cloned()
+                            .zip(def.type_param_bounds.iter().cloned())
+                    })
+                    .collect();
+                roots.push((poly.body.clone(), span, parameters));
             }
         }
         let mut diagnostics = Vec::new();
         let mut reported: HashSet<String> = HashSet::new();
-        for (root, span) in &roots {
+        for (root, span, parameters) in &roots {
             let mut visited: HashSet<Nominal> = HashSet::new();
             self.validate_bounds_in_type(
                 root,
-                *span,
+                BoundSite {
+                    span: *span,
+                    parameters,
+                },
                 &mut visited,
                 0,
                 &mut diagnostics,
@@ -120,7 +140,7 @@ impl TypeChecker {
     fn validate_bounds_in_type(
         &self,
         ty: &MonoType,
-        span: crate::util::span::Span,
+        site: BoundSite<'_>,
         visited: &mut HashSet<Nominal>,
         depth: usize,
         diagnostics: &mut Vec<Diagnostic>,
@@ -132,11 +152,11 @@ impl TypeChecker {
         }
         match ty {
             MonoType::Generic { name, args } => {
-                self.check_type_application_bounds(name, args, span, diagnostics, reported);
+                self.check_type_application_bounds(name, args, site, diagnostics, reported);
                 for arg in args {
                     self.validate_bounds_in_type(
                         arg,
-                        span,
+                        site,
                         visited,
                         depth + 1,
                         diagnostics,
@@ -154,7 +174,7 @@ impl TypeChecker {
                     self.check_type_application_bounds(
                         &structure.identity,
                         &structure.args,
-                        span,
+                        site,
                         diagnostics,
                         reported,
                     );
@@ -162,7 +182,7 @@ impl TypeChecker {
                 for field in structure.instantiated_fields() {
                     self.validate_bounds_in_type(
                         &field.ty,
-                        span,
+                        site,
                         visited,
                         depth + 1,
                         diagnostics,
@@ -174,7 +194,7 @@ impl TypeChecker {
                 for child in ty.type_children() {
                     self.validate_bounds_in_type(
                         child,
-                        span,
+                        site,
                         visited,
                         depth + 1,
                         diagnostics,
@@ -189,7 +209,7 @@ impl TypeChecker {
         &self,
         name: &Nominal,
         args: &[MonoType],
-        span: crate::util::span::Span,
+        site: BoundSite<'_>,
         diagnostics: &mut Vec<Diagnostic>,
         reported: &mut HashSet<String>,
     ) {
@@ -206,6 +226,19 @@ impl TypeChecker {
                 break;
             };
             for bound in bounds {
+                if crate::frontend::core::sema::task_safe::is_task_safe_bound(bound) {
+                    if let Some(diagnostic) =
+                        crate::frontend::core::sema::task_safe::check_with_bounds(
+                            arg,
+                            &self.env,
+                            site.parameters,
+                        )
+                        .diagnostic(arg, site.span)
+                    {
+                        diagnostics.push(diagnostic);
+                    }
+                    continue;
+                }
                 if self.type_param_bound_status(arg, bound) != Some(false) {
                     continue;
                 }
@@ -219,7 +252,7 @@ impl TypeChecker {
                 }
                 diagnostics.push(
                     ErrorCodeDefinition::trait_bound_not_satisfied(&head, &bound_name)
-                        .at(span)
+                        .at(site.span)
                         .build(),
                 );
             }
@@ -238,18 +271,6 @@ impl TypeChecker {
         bound: &MonoType,
     ) -> Option<bool> {
         let bound_name = Self::mono_head_name(bound).unwrap_or_else(|| bound.type_name());
-        // TaskSafe 的三态判定由能力事实入口负责。Safe/Unsafe 可以成为确定
-        // bound 结论，Unproven 必须保留为无法判定，不能让 TraitTable 的 bool
-        // satisfies 把缺证据折叠成 false 或猜成 true。
-        if bound_name == "TaskSafe" {
-            return match crate::frontend::core::sema::task_safe::check_task_safe(arg, &self.env) {
-                crate::frontend::core::sema::task_safe::TaskSafeVerdict::Safe => Some(true),
-                crate::frontend::core::sema::task_safe::TaskSafeVerdict::Unsafe { .. } => {
-                    Some(false)
-                }
-                crate::frontend::core::sema::task_safe::TaskSafeVerdict::Unproven { .. } => None,
-            };
-        }
         // 裸 TypeRef 有两种来源：未解出的类型参数（T）与尚未解析成 Struct 的
         // 已声明类型（NoAdd）。前者查不到声明表、必须跳过；后者要按声明体取
         // 名义头继续判定。判据 = 名字在 env.types 是否有声明。
@@ -680,9 +701,10 @@ impl TypeChecker {
                             });
                         callable_methods.insert(
                             member.clone(),
-                            crate::frontend::core::types::TraitMethodImplementation::proven(
+                            crate::frontend::core::types::TraitMethodImplementation::resolved(
                                 target,
                                 found.clone(),
+                                None,
                                 span,
                             ),
                         );
