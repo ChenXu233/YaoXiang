@@ -108,6 +108,27 @@ fn test_borrow_summary_direct_parameter_survives_registry_export() {
 }
 
 #[test]
+fn test_borrow_summary_inline_anonymous_method_exports() {
+    // Arrange
+    let info = module_from_source(
+        "Point: Type = { x: Int, get_x: ((self: &Point) -> &Int)[0] = (self) => &self.x, }",
+    );
+
+    // Act
+    let summary = info
+        .method_borrow_summaries
+        .values()
+        .next()
+        .map(|(summary, _)| summary);
+
+    // Assert
+    assert!(
+        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![0])),
+        "inline anonymous method summary must be exported: {summary:?}"
+    );
+}
+
+#[test]
 fn test_borrow_summary_identical_branch_paths() {
     // Arrange
     let info = module_from_source("Point: Type = { x: Int, y: Int }\nget: (p: &Point, side: Bool, q: Point) -> &Int = { if side { &p.y } else { &p.y } }");

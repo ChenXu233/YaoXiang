@@ -4805,6 +4805,69 @@ impl OwnershipChecker {
             }
             self.fn_borrow_summaries.insert(key, (summary, formals));
         }
+        // 类型体内联匿名方法：与语句级方法共用同一摘要判据，
+        // 否则调用点只能看到 Ref 返回却找不到来源，按 E4023 失败关闭。
+        for stmt in &module.items {
+            let StmtKind::TypeDefinition {
+                name,
+                definition: crate::ast::Type::Struct { body },
+                ..
+            } = &stmt.kind
+            else {
+                continue;
+            };
+            for item in body {
+                let crate::ast::TypeBodyItem::Binding(binding) = item else {
+                    continue;
+                };
+                let crate::ast::BindingKind::Anonymous { body: value, .. } = &binding.kind else {
+                    continue;
+                };
+                let Some((key, signature)) = method_binding(_env, name, &binding.name) else {
+                    continue;
+                };
+                let MonoType::Fn { return_type, .. } = signature else {
+                    continue;
+                };
+                if !matches!(return_type.as_ref(), MonoType::Ref { .. }) {
+                    continue;
+                }
+                let Some(method_summary) = summarize_method_declaration(
+                    signature,
+                    Some(value.as_ref()),
+                    stmt.span,
+                    &_env.types,
+                ) else {
+                    continue;
+                };
+                let (summary, formals) = (method_summary.summary, method_summary.formals);
+                match &summary {
+                    FunctionBorrowSummary::LocalEscape { owner, span } => {
+                        results.push(local_return_borrow_disproof(owner, *span));
+                    }
+                    FunctionBorrowSummary::Unproven { reason, span } => {
+                        results.push(unproven_provenance(reason, *span));
+                    }
+                    FunctionBorrowSummary::SharedParam(_) => {}
+                }
+                if !local_method_keys.insert(key.clone()) {
+                    let reason = "overloaded method has no unique borrow summary".to_string();
+                    results.push(unproven_provenance(&reason, stmt.span));
+                    self.fn_borrow_summaries.insert(
+                        key,
+                        (
+                            FunctionBorrowSummary::Unproven {
+                                reason,
+                                span: stmt.span,
+                            },
+                            Vec::new(),
+                        ),
+                    );
+                    continue;
+                }
+                self.fn_borrow_summaries.insert(key, (summary, formals));
+            }
+        }
         let mut merged_drops: HashMap<PlanId, Vec<String>> = HashMap::new();
         let mut merged_dups: HashMap<Span, MonoType> = HashMap::new();
         let mut merged_typed_drops: HashMap<PlanId, Vec<TypedDrop>> = HashMap::new();

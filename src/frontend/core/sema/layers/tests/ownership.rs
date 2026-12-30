@@ -2029,6 +2029,52 @@ bad: (p: &Point) -> &mut Int = (p) => &mut p.x"#;
 }
 
 #[test]
+fn test_inline_anonymous_method_returned_borrow_invalidates_overlapping_write() {
+    // Arrange: 类型体内联匿名方法的返回借用必须导出 self 字段来源，使重叠写入失效。
+    let source = r#"Point: Type = { x: Int, get_x: ((self: &Point) -> &Int)[0] = (self) => &self.x, }
+probe: () -> Void = {
+    mut p = Point(1)
+    r = p.get_x()
+    p.x = 9
+    val = r
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "writing a field while its inline-method returned borrow is live must be rejected: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_inline_anonymous_method_returned_borrow_write_after_last_use_is_legal() {
+    // Arrange: 内联匿名方法导出的返回借用释放后，写回 self 字段应当合法。
+    let source = r#"Point: Type = { x: Int, get_x: ((self: &Point) -> &Int)[0] = (self) => &self.x, }
+probe: () -> Void = {
+    mut p = Point(1)
+    r = p.get_x()
+    val = r
+    p.x = 9
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "an inline-method returned borrow must allow a write after its last use: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn test_returned_borrow_parent_overwrite_invalidates() {
     // Arrange
     let source = r#"Pair: Type = { a: Int, b: Int }
