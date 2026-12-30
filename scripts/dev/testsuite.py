@@ -6,8 +6,11 @@
     python scripts/dev/testsuite.py markers --check     # 双向守卫：标记 <-> #[test] <-> 独占助手
     python scripts/dev/testsuite.py markers --selftest  # 文法与扫描器的正反例自检
     python scripts/dev/testsuite.py plan [--json]       # 只打印计划（预算 / 每波成员与峰值 / 实际 jobs 与 threads）
+    python scripts/dev/testsuite.py run changed [options] # 默认/pre-commit：按变更文件映射受影响区块执行；未触及测试面直接跳过
     python scripts/dev/testsuite.py run fast            # 显式目标集按预算装箱；独占测试各占一波；装不下的逐条列出并计入跳过统计
     python scripts/dev/testsuite.py run full            # 显式目标集必须全部跑到；预算不足即报红并列出缺口
+    python scripts/dev/testsuite.py plan changed [opts] # 只打印变更映射后的计划
+    python scripts/dev/testsuite.py selftest            # 文法、扫描器与区块映射规则自检
 
 目标集是**显式**的（`EXPLICIT_TARGETS`：`--lib` + 四个 `tests/` 目标），不由标记 / `#[ignore]`
 的位置推导，也不用 `--all-targets`——`--all-targets` 会把 `[[bench]]`（criterion，
@@ -66,6 +69,40 @@ EXPLICIT_TARGETS: tuple[str, ...] = (
 DEFAULT_RESERVE = 2 * GIB  # 机器可用内存里留给 OS / 编辑器的保留量
 DEFAULT_TEST_PEAK = 128 * MIB  # 未标记测试的每线程峰值估计（装箱用）
 DEFAULT_BUILD_JOB_PEAK = 1024 * MIB  # 每个 rustc 作业的峰值估计
+
+# ---------------------------------------------------------------- 变更区块映射口径
+
+# 影响全仓构建或公共入口的文件：本地回退到完整 EXPLICIT_TARGETS（按预算装箱）。
+FULL_FALLBACK_EXACT: tuple[str, ...] = (
+    "Cargo.toml",
+    "Cargo.lock",
+    "build.rs",
+    ".cargo/config.toml",
+    "src/lib.rs",
+    "src/main.rs",
+)
+
+# 跨层共享模块：默认只跑自身区块并提示「全量由 CI 兜底」；传 --full-on-core 时回退全量。
+CORE_SHARED_PREFIXES: tuple[str, ...] = (
+    "src/ast/",
+    "src/util/",
+    "src/middle/ir/",
+)
+
+# 编辑某些 src/ 前缀时，顺带跑对应的独立测试目标。
+EXTRA_TARGETS_BY_SRC_PREFIX: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("src/formatter/", ("formatter_integration",)),
+    ("src/std/tests/", ("yx_runner",)),
+)
+
+# 语料 / 工程夹具目录 → 专用运行器目标。
+CORPUS_TARGETS: tuple[tuple[str, str], ...] = (
+    ("tests/yaoxiang/", "yx_runner"),
+    ("tests/yaoxiang-multifile/", "yx_multifile_runner"),
+)
+
+# 全部集成侧目标（修改 tests/common/ 等共享测试工具时触发）。
+INTEGRATION_TARGETS: tuple[str, ...] = tuple(t for t in EXPLICIT_TARGETS if t != "lib")
 
 
 class ToolError(Exception):
@@ -927,6 +964,253 @@ def cmd_markers_selftest(args) -> int:
 
 
 @dataclasses.dataclass
+class ScopeSelection:
+    """变更文件 / 手动 --scope 映射到待跑的测试目标与过滤前缀。
+
+    target_filters:
+      - key 在 EXPLICIT_TARGETS 中；
+      - value 为 None 表示整目标运行（不过滤）；
+      - value 为非空 tuple[str, ...] 表示只跑命中任一过滤前缀的测试。
+    """
+
+    full: bool = False
+    full_reason: str | None = None
+    target_filters: dict[str, tuple[str, ...] | None] = dataclasses.field(default_factory=dict)
+    core_hits: tuple[str, ...] = ()
+    input_paths: tuple[str, ...] = ()
+    manual_scopes: tuple[str, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.full and not self.target_filters
+
+
+def _collapse_prefixes(prefixes: set[str]) -> tuple[str, ...]:
+    """折叠被更宽前缀覆盖的子前缀（如同时有 a:: 与 a::b:: 时只留 a::）。"""
+    ordered = sorted(prefixes, key=lambda p: (len(p), p))
+    kept: list[str] = []
+    for prefix in ordered:
+        if any(prefix.startswith(existing) for existing in kept):
+            continue
+        kept.append(prefix)
+    return tuple(kept)
+
+
+def _add_target_filter(
+    raw: dict[str, set[str] | None], target: str, prefix: str | None
+) -> None:
+    if target not in EXPLICIT_TARGETS:
+        raise ToolError(f"未知测试目标 {target!r}（可选：{EXPLICIT_TARGETS}）")
+    if prefix is None:
+        raw[target] = None
+        return
+    if target in raw and raw[target] is None:
+        return
+    raw.setdefault(target, set()).add(prefix)
+
+
+def _src_lib_filter(rel_posix: str) -> str | None:
+    """将 src/ 下的 .rs 路径映射到 cargo test --lib 的模块前缀。
+
+    - 测试文件本身（位于 tests/ 子目录下）精确到文件模块，避免把整块无关测试带进来；
+    - src/tests/<name>.rs 必须带文件名（tests::<name>::），避免裸 tests:: 命中全仓；
+    - 其他实现文件退到父目录模块，覆盖同级 tests/ 目录。
+    """
+    parts = rel_posix.split("/")
+    if len(parts) < 2 or parts[0] != "src" or not parts[-1].endswith(".rs"):
+        return None
+    rest = parts[1:]
+    stem = rest[-1][: -len(".rs")]
+    dir_parts = rest[:-1]
+
+    if not dir_parts:
+        return None
+    if dir_parts == ["tests"]:
+        return None if stem == "mod" else f"tests::{stem}::"
+    if "tests" in dir_parts:
+        mod_parts = list(dir_parts) if stem in ("mod", "lib", "main") else list(dir_parts) + [stem]
+        return "::".join(mod_parts) + "::"
+    return "::".join(dir_parts) + "::"
+
+
+def resolve_scope_for_paths(
+    paths: list[str] | tuple[str, ...], *, full_on_core: bool = False
+) -> ScopeSelection:
+    """把仓库相对路径列表映射为待执行的测试目标与过滤前缀。"""
+    normalized = []
+    for raw in paths:
+        p = raw.replace("\\", "/").strip()
+        if p.startswith("./"):
+            p = p[2:]
+        if p:
+            normalized.append(p)
+    unique_paths = tuple(dict.fromkeys(normalized))
+
+    raw_targets: dict[str, set[str] | None] = {}
+    core_hits: list[str] = []
+
+    for path in unique_paths:
+        if path in FULL_FALLBACK_EXACT:
+            return ScopeSelection(
+                full=True,
+                full_reason=f"触及全仓构建/入口文件 {path}",
+                input_paths=unique_paths,
+            )
+        if any(path.startswith(prefix) for prefix in CORE_SHARED_PREFIXES):
+            matched = next(prefix for prefix in CORE_SHARED_PREFIXES if path.startswith(prefix))
+            if matched not in core_hits:
+                core_hits.append(matched)
+            if full_on_core:
+                return ScopeSelection(
+                    full=True,
+                    full_reason=f"触及跨层共享模块 {matched}（已启用 --full-on-core）",
+                    core_hits=tuple(core_hits),
+                    input_paths=unique_paths,
+                )
+
+        if path.startswith("tests/common/"):
+            if "tests/common/" not in core_hits:
+                core_hits.append("tests/common/")
+            if full_on_core:
+                return ScopeSelection(
+                    full=True,
+                    full_reason="触及集成共享夹具 tests/common/（已启用 --full-on-core）",
+                    core_hits=tuple(core_hits),
+                    input_paths=unique_paths,
+                )
+            for t in INTEGRATION_TARGETS:
+                _add_target_filter(raw_targets, t, None)
+            continue
+
+        corpus_hit = False
+        for prefix, target in CORPUS_TARGETS:
+            if path.startswith(prefix):
+                _add_target_filter(raw_targets, target, None)
+                corpus_hit = True
+                break
+        if corpus_hit:
+            continue
+
+        if path.startswith("tests/integration/") and path.endswith(".rs"):
+            stem = Path(path).stem
+            _add_target_filter(raw_targets, "integration", f"{stem}::")
+            continue
+        if path == "tests/integration.rs":
+            _add_target_filter(raw_targets, "integration", None)
+            continue
+        if path.startswith("tests/") and path.endswith(".rs") and "/" not in path[len("tests/"):]:
+            stem = Path(path).stem
+            if stem in EXPLICIT_TARGETS:
+                _add_target_filter(raw_targets, stem, None)
+            continue
+
+        if path.startswith("src/"):
+            for src_prefix, extra_targets in EXTRA_TARGETS_BY_SRC_PREFIX:
+                if path.startswith(src_prefix):
+                    for t in extra_targets:
+                        _add_target_filter(raw_targets, t, None)
+            if path.endswith(".rs"):
+                if path.startswith("src/bin/"):
+                    if path == "src/bin/yx_bindgen.rs":
+                        _add_target_filter(raw_targets, "lib", "bindgen::")
+                    else:
+                        _add_target_filter(raw_targets, "integration", "cli::")
+                        _add_target_filter(raw_targets, "integration", "cli_e2e::")
+                    continue
+                filt = _src_lib_filter(path)
+                if filt is not None:
+                    _add_target_filter(raw_targets, "lib", filt)
+            continue
+
+    target_filters: dict[str, tuple[str, ...] | None] = {}
+    for target in EXPLICIT_TARGETS:
+        if target not in raw_targets:
+            continue
+        val = raw_targets[target]
+        target_filters[target] = None if val is None else _collapse_prefixes(val)
+
+    return ScopeSelection(
+        full=False,
+        target_filters=target_filters,
+        core_hits=tuple(core_hits),
+        input_paths=unique_paths,
+    )
+
+
+def resolve_scope_for_manual(scopes: list[str] | tuple[str, ...]) -> ScopeSelection:
+    """解析用户/Agent 显式传入的 --scope 参数。"""
+    normalized = tuple(s.strip() for s in scopes if s.strip())
+    raw_targets: dict[str, set[str] | None] = {}
+    for scope in normalized:
+        if scope == "all":
+            return ScopeSelection(full=True, full_reason="显式指定 --scope all", manual_scopes=normalized)
+        if scope in EXPLICIT_TARGETS:
+            _add_target_filter(raw_targets, scope, None)
+            continue
+        if scope.startswith("integration::"):
+            sub = scope[len("integration::") :].strip(":")
+            if not sub:
+                _add_target_filter(raw_targets, "integration", None)
+            else:
+                _add_target_filter(raw_targets, "integration", sub + "::")
+            continue
+        mod = scope.replace("\\", "/").replace("/", "::").strip(":")
+        if mod.startswith("src::"):
+            mod = mod[len("src::") :]
+        if not mod:
+            raise ToolError(f"无法解析 --scope {scope!r}")
+        if mod == "tests":
+            raise ToolError("不接受裸 --scope tests（会子串命中全仓 */tests::），请写 tests::<name>")
+        _add_target_filter(raw_targets, "lib", mod + "::")
+        src_dir = "src/" + mod.replace("::", "/") + "/"
+        for src_prefix, extra_targets in EXTRA_TARGETS_BY_SRC_PREFIX:
+            if src_dir.startswith(src_prefix) or src_prefix.startswith(src_dir):
+                for t in extra_targets:
+                    _add_target_filter(raw_targets, t, None)
+
+    target_filters: dict[str, tuple[str, ...] | None] = {}
+    for target in EXPLICIT_TARGETS:
+        if target not in raw_targets:
+            continue
+        val = raw_targets[target]
+        target_filters[target] = None if val is None else _collapse_prefixes(val)
+    return ScopeSelection(full=False, target_filters=target_filters, manual_scopes=normalized)
+
+
+def _git_lines(root: Path, git_args: list[str]) -> list[str]:
+    proc = subprocess.run(
+        ["git"] + git_args,
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        tail = "\n".join(proc.stderr.strip().splitlines()[-10:])
+        raise ToolError(f"git {' '.join(git_args)} 失败（exit {proc.returncode}）：{tail}")
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def changed_paths_from_git(root: Path, *, staged: bool = False, base: str | None = None) -> list[str]:
+    """收集变更文件路径（统一返回仓库相对 POSIX 路径）。"""
+    if staged:
+        return _git_lines(root, ["diff", "--cached", "--name-only", "--diff-filter=ACMRD"])
+    if base:
+        return _git_lines(root, ["diff", "--name-only", "--diff-filter=ACMRD", base])
+    seen: list[str] = []
+    for cmd in (
+        ["diff", "--cached", "--name-only", "--diff-filter=ACMRD"],
+        ["diff", "--name-only", "--diff-filter=ACMRD"],
+        ["ls-files", "--others", "--exclude-standard"],
+    ):
+        for line in _git_lines(root, cmd):
+            if line not in seen:
+                seen.append(line)
+    return seen
+
+
+@dataclasses.dataclass
 class Wave:
     kind: str  # batch | exclusive | singleton
     items: list[TestItem]
@@ -939,6 +1223,8 @@ class Wave:
     env: dict
     total: int = 0
     index: int = 0
+    target: str | None = None
+    filters: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass
@@ -949,6 +1235,7 @@ class Plan:
     ignored: list[TestItem]
     manual: list[TestItem]
     targets: tuple[str, ...]
+    scope: ScopeSelection | None = None
 
 
 def _wave_env(limits: Limits, threads: int) -> dict:
@@ -1045,6 +1332,139 @@ def build_plan(scan: ScanResult, limits: Limits, root: Path) -> Plan:
     )
 
 
+def _item_matches_scope(item: TestItem, root: Path, scope: ScopeSelection) -> tuple[str | None, bool]:
+    """判定单个测试项是否落在 scope 内，返回 (所属目标, 是否命中)。"""
+    target = target_of_path(item.path, root)
+    if target is None or target not in scope.target_filters:
+        return target, False
+    filters = scope.target_filters[target]
+    if filters is None:
+        return target, True
+    candidate_mod = item.module_path or ""
+    if target == "integration":
+        stem = item.path.stem
+        candidate_name = f"{stem}::{item.fn_name}"
+    else:
+        candidate_name = f"{candidate_mod}::{item.fn_name}" if candidate_mod else item.fn_name
+    if item.full_name and any(f in item.full_name for f in filters):
+        return target, True
+    return target, any(f in candidate_name for f in filters)
+
+
+def build_scoped_plan(scan: ScanResult, limits: Limits, root: Path, scope: ScopeSelection) -> Plan:
+    """为变更/手动区块构建按目标拆分的波次计划。
+
+    每个目标单独成命令，防止某目标的模块前缀过滤误伤另一整目标运行
+    （例如 lib 用 formatter:: 时，formatter_integration 必须不带过滤）。
+    """
+    if scope.full:
+        plan = build_plan(scan, limits, root)
+        plan.scope = scope
+        return plan
+
+    selected_targets = tuple(t for t in EXPLICIT_TARGETS if t in scope.target_filters)
+    if not selected_targets:
+        return Plan(waves=[], default_count=0, batch_count=0, ignored=[], manual=[], targets=(), scope=scope)
+
+    waves: list[Wave] = []
+    all_default: list[TestItem] = []
+    all_batch: list[TestItem] = []
+    all_ignored: list[TestItem] = []
+    all_manual: list[TestItem] = []
+
+    for target in selected_targets:
+        filters = scope.target_filters[target] or ()
+        scoped = [it for it in scan.items if _item_matches_scope(it, root, scope) == (target, True)]
+        default = [
+            it for it in scoped if not it.has_ignore and (it.marker is None or it.marker.mode != "manual")
+        ]
+        ignored = [it for it in scoped if it.has_ignore]
+        manual = [it for it in scoped if it.marker is not None and it.marker.mode == "manual"]
+        exclusive = [it for it in default if it.marker is not None and it.marker.mode == "exclusive"]
+        exclusive_ids = {id(it) for it in exclusive}
+        batch = [it for it in default if id(it) not in exclusive_ids]
+
+        all_default.extend(default)
+        all_ignored.extend(ignored)
+        all_manual.extend(manual)
+
+        def batch_peak(members: list[TestItem]) -> int:
+            marked = sum(it.marker.peak_bytes for it in members if it.marker is not None)
+            return marked + limits.rust_test_threads * limits.default_test_peak
+
+        singletons: list[TestItem] = []
+        peak = batch_peak(batch)
+        while batch and peak > limits.budget_bytes:
+            marked = [it for it in batch if it.marker is not None]
+            if not marked:
+                break
+            worst = max(marked, key=lambda it: it.marker.peak_bytes)
+            batch.remove(worst)
+            singletons.append(worst)
+            peak = batch_peak(batch)
+
+        all_batch.extend(batch)
+        base = ["cargo", "test"] + target_args((target,)) + ["--"]
+
+        # 过滤前缀下即使静态扫描未命中某文件（如非标准宏），只要用户在过滤该目标，
+        # 仍发出该目标的批量波（除完全没有测试项的整目标）；这里以 scoped 非空或存在过滤为准。
+        if batch or (not scoped and filters):
+            skip_names = [it.full_name for it in exclusive + singletons + manual if it.full_name]
+            command = list(base) + list(filters) + [f"--test-threads={limits.rust_test_threads}"]
+            for name in skip_names:
+                command += ["--skip", name]
+            waves.append(
+                Wave(
+                    kind="batch",
+                    items=[it for it in batch if it.marker is not None],
+                    unmarked_count=sum(1 for it in batch if it.marker is None),
+                    member_count=len(batch),
+                    peak_bytes=batch_peak(batch),
+                    time_secs=sum(it.marker.time_secs for it in batch if it.marker is not None),
+                    fits=batch_peak(batch) <= limits.budget_bytes,
+                    command=command,
+                    env=_wave_env(limits, limits.rust_test_threads),
+                    target=target,
+                    filters=filters,
+                )
+            )
+        for item in exclusive + singletons:
+            command = list(base) + [
+                "--exact",
+                item.full_name or item.fn_name,
+                "--test-threads=1",
+                "--nocapture",
+            ]
+            waves.append(
+                Wave(
+                    kind="exclusive" if item in exclusive else "singleton",
+                    items=[item],
+                    unmarked_count=0,
+                    member_count=1,
+                    peak_bytes=item.marker.peak_bytes,
+                    time_secs=item.marker.time_secs,
+                    fits=item.marker.peak_bytes <= limits.budget_bytes,
+                    command=command,
+                    env=_wave_env(limits, 1),
+                    target=target,
+                    filters=filters,
+                )
+            )
+
+    for idx, wave in enumerate(waves, 1):
+        wave.index = idx
+        wave.total = len(waves)
+    return Plan(
+        waves=waves,
+        default_count=len(all_default),
+        batch_count=len(all_batch),
+        ignored=all_ignored,
+        manual=all_manual,
+        targets=selected_targets,
+        scope=scope,
+    )
+
+
 def _shell_join(args: list[str]) -> str:
     return " ".join(a if re.fullmatch(r"[A-Za-z0-9_./:=+-]+", a) else repr(a) for a in args)
 
@@ -1066,6 +1486,18 @@ def plan_to_json(plan: Plan, limits: Limits) -> dict:
         }
 
     return {
+        "scope": None
+        if plan.scope is None
+        else {
+            "full": plan.scope.full,
+            "full_reason": plan.scope.full_reason,
+            "target_filters": {
+                k: list(v) if v is not None else None for k, v in plan.scope.target_filters.items()
+            },
+            "core_hits": list(plan.scope.core_hits),
+            "input_paths": list(plan.scope.input_paths),
+            "manual_scopes": list(plan.scope.manual_scopes),
+        },
         "budget": {
             "bytes": limits.budget_bytes,
             "human": human_bytes(limits.budget_bytes),
@@ -1115,7 +1547,23 @@ def plan_to_json(plan: Plan, limits: Limits) -> dict:
 
 def print_plan(plan: Plan, limits: Limits) -> None:
     exclusive_waves = sum(1 for w in plan.waves if w.kind != "batch")
-    print(f"[plan] 目标集（显式）：{' + '.join(plan.targets)}")
+    if plan.scope is not None:
+        if plan.scope.full:
+            print(f"[changed] 回退全量：{plan.scope.full_reason}")
+        elif plan.scope.is_empty:
+            print("[changed] 变更未触及 Rust/语料测试面，跳过 cargo test")
+        else:
+            parts = []
+            for target in plan.targets:
+                filts = plan.scope.target_filters.get(target)
+                parts.append(f"{target}({'|'.join(filts)})" if filts else f"{target}(all)")
+            print(f"[changed] 命中区块：{', '.join(parts)}")
+        if plan.scope.core_hits and not plan.scope.full:
+            print(
+                f"[changed] 注意：触及跨层共享路径 {', '.join(plan.scope.core_hits)}，"
+                "本次仅跑对应区块，全量由 CI 兜底；如需本地全量请加 --full-on-core 或运行 run fast"
+            )
+    print(f"[plan] 目标集（显式）：{' + '.join(plan.targets) or '（无）'}")
     print(
         f"[plan] 默认集 {plan.default_count} 条：批量波 {plan.batch_count} 条；"
         f"独占/独享波 {exclusive_waves} 个；跳过 #[ignore] {len(plan.ignored)} 条、mode=manual {len(plan.manual)} 条"
@@ -1147,10 +1595,84 @@ def print_plan(plan: Plan, limits: Limits) -> None:
             print(f"        - {item.full_name or item.fn_name}")
 
 
-def _load_plan(args):
+def _cargo_test_list_targets(root: Path, env: dict, targets: tuple[str, ...]) -> set[str]:
+    args = ["cargo", "test"] + target_args(targets) + ["--", "--list"]
+    proc = subprocess.run(
+        args,
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        tail = "\n".join(proc.stderr.strip().splitlines()[-15:])
+        raise ToolError(f"cargo test --list 失败（exit {proc.returncode}）：\n{tail}")
+    names = set()
+    for line in proc.stdout.splitlines():
+        m = re.match(r"^(?P<name>\S.*?): test$", line)
+        if m:
+            names.add(m.group("name").strip())
+    if not names:
+        raise ToolError("cargo test --list 没有列出任何测试名（判据无法交叉核对）")
+    return names
+
+
+def _resolve_scope_from_args(args, root: Path) -> ScopeSelection:
+    manual = getattr(args, "scope", None)
+    if manual:
+        return resolve_scope_for_manual(manual)
+    explicit_files = getattr(args, "files", None)
+    if explicit_files:
+        return resolve_scope_for_paths(explicit_files, full_on_core=getattr(args, "full_on_core", False))
+    paths = changed_paths_from_git(
+        root,
+        staged=getattr(args, "staged", False),
+        base=getattr(args, "base", None),
+    )
+    return resolve_scope_for_paths(paths, full_on_core=getattr(args, "full_on_core", False))
+
+
+def _load_plan(args, channel: str = "fast"):
     root = resolve_root(args)
     limits = resolve_limits()
     print_limits(limits)
+    if channel == "changed":
+        scope = _resolve_scope_from_args(args, root)
+        if scope.is_empty:
+            return root, limits, ScanResult(), Plan(
+                waves=[], default_count=0, batch_count=0, ignored=[], manual=[], targets=(), scope=scope
+            )
+        if not scope.full:
+            scan = scan_sources(root)
+            selected_targets = tuple(t for t in EXPLICIT_TARGETS if t in scope.target_filters)
+            scoped_special = [
+                it
+                for it in scan.items
+                if (it.marker or it.has_ignore) and _item_matches_scope(it, root, scope)[1]
+            ]
+            # 只有命中带 cost:/#[ignore] 的测试时才需要调用 cargo test --list 取全名做 --skip/--exact；
+            # 常规模块改动跳过这一趟 --list，减少一次子进程启动。
+            if scoped_special:
+                cargo_names = _cargo_test_list_targets(root, cargo_env(limits), selected_targets)
+                resolve_names(scan, cargo_names)
+                unresolved = [it for it in scoped_special if it.full_name is None]
+                if unresolved:
+                    names = ", ".join(f"{rel(root, it.path)}:{it.line} {it.fn_name}" for it in unresolved)
+                    raise ToolError(f"这些测试无法映射到 cargo test --list 的名字，不能装箱：{names}")
+            return root, limits, scan, build_scoped_plan(scan, limits, root, scope)
+        scan = scan_sources(root)
+        cargo_names = cargo_test_list(root, cargo_env(limits))
+        resolve_names(scan, cargo_names)
+        unresolved = [it for it in scan.items if (it.marker or it.has_ignore) and it.full_name is None]
+        if unresolved:
+            names = ", ".join(f"{rel(root, it.path)}:{it.line} {it.fn_name}" for it in unresolved)
+            raise ToolError(f"这些测试无法映射到 cargo test --list 的名字，不能装箱：{names}")
+        plan = build_plan(scan, limits, root)
+        plan.scope = scope
+        return root, limits, scan, plan
+
     scan = scan_sources(root)
     cargo_names = cargo_test_list(root, cargo_env(limits))
     resolve_names(scan, cargo_names)
@@ -1162,7 +1684,8 @@ def _load_plan(args):
 
 
 def cmd_plan(args) -> int:
-    _root, limits, _scan, plan = _load_plan(args)
+    channel = getattr(args, "channel", None) or "fast"
+    _root, limits, _scan, plan = _load_plan(args, channel=channel)
     if args.json:
         print(json.dumps(plan_to_json(plan, limits), ensure_ascii=False, indent=2))
     else:
@@ -1232,10 +1755,13 @@ def _execute_wave(root: Path, wave: Wave, limits: Limits) -> int:
 
 
 def cmd_run(args) -> int:
-    root, limits, _scan, plan = _load_plan(args)
+    root, limits, _scan, plan = _load_plan(args, channel=args.channel)
     print_plan(plan, limits)
     if not plan.waves:
-        print("[run] 默认集为空：没有可执行的波")
+        if args.channel == "changed" and plan.scope is not None and plan.scope.is_empty:
+            print("[run] changed 通道完成：未触及 Rust/语料测试面，跳过 0 波")
+        else:
+            print("[run] 默认集为空：没有可执行的波")
         return 0
 
     skipped = [w for w in plan.waves if not w.fits]
@@ -1248,10 +1774,10 @@ def cmd_run(args) -> int:
             "[full] 未执行任何波：先把预算抬到能装下最重的一波，再重跑。",
         )
         return 2
-    if args.channel == "fast" and len(skipped) == len(plan.waves):
+    if args.channel in ("fast", "changed") and len(skipped) == len(plan.waves):
         _skip_table(skipped, limits)
         print(
-            f"[run] fast 通道完成：执行 0 波（0 条），"
+            f"[run] {args.channel} 通道完成：执行 0 波（0 条），"
             f"跳过 {len(skipped)} 波（{skipped_tests} 条测试）"
         )
         return 0
@@ -1285,10 +1811,132 @@ def resolve_root(args) -> Path:
     return root
 
 
+SELFTEST_SCOPE_CASES = [
+    ("纯文档改动跳过测试", ["docs/src/dev/HOWTO.md", "scripts/dev/testsuite.py"], False, False, {}),
+    ("lexer 实现映射父模块", ["src/frontend/core/lexer/scanner.rs"], False, False, {"lib": ("frontend::core::lexer::",)}),
+    (
+        "测试文件本身精确到文件模块",
+        ["src/frontend/core/parser/pratt/tests/nud.rs"],
+        False,
+        False,
+        {"lib": ("frontend::core::parser::pratt::tests::nud::",)},
+    ),
+    (
+        "前缀折叠（宽前缀吸收子前缀）",
+        ["src/frontend/core/lexer/scanner.rs", "src/frontend/core/mod.rs"],
+        False,
+        False,
+        {"lib": ("frontend::core::",)},
+    ),
+    (
+        "formatter 顺带触发 formatter_integration",
+        ["src/formatter/handlers/expr.rs"],
+        False,
+        False,
+        {"lib": ("formatter::handlers::",), "formatter_integration": None},
+    ),
+    (
+        "src/tests 文件带文件名防误匹配",
+        ["src/tests/feature_gate.rs"],
+        False,
+        False,
+        {"lib": ("tests::feature_gate::",)},
+    ),
+    (
+        "std 的 .yx 用例只触发 yx_runner",
+        ["src/std/tests/list_ops.yx"],
+        False,
+        False,
+        {"yx_runner": None},
+    ),
+    (
+        "语料与夹具各自映射专用 runner",
+        ["tests/yaoxiang/01-syntax/a.yx", "tests/yaoxiang-multifile/p/main.yx"],
+        False,
+        False,
+        {"yx_runner": None, "yx_multifile_runner": None},
+    ),
+    (
+        "集成单文件精确到模块名",
+        ["tests/integration/cli.rs"],
+        False,
+        False,
+        {"integration": ("cli::",)},
+    ),
+    ("构建根文件回退全量", ["Cargo.toml"], False, True, {}),
+    (
+        "跨层共享模块默认仅跑自身区块",
+        ["src/ast/expr.rs"],
+        False,
+        False,
+        {"lib": ("ast::",)},
+    ),
+    ("跨层共享模块开 --full-on-core 回退全量", ["src/ast/expr.rs"], True, True, {}),
+]
+
+
+def cmd_scope_selftest() -> int:
+    failures = 0
+    for label, paths, full_on_core, want_full, want_targets in SELFTEST_SCOPE_CASES:
+        sel = resolve_scope_for_paths(paths, full_on_core=full_on_core)
+        if sel.full != want_full or sel.target_filters != want_targets:
+            print(
+                f"[FAIL] 区块映射用例「{label}」期望 full={want_full}, targets={want_targets!r}，"
+                f"实际 full={sel.full}, targets={sel.target_filters!r}"
+            )
+            failures += 1
+    manual_cases = [
+        ("显式 formatter", ["formatter"], False, {"lib": ("formatter::",), "formatter_integration": None}),
+        ("显式 integration::cli", ["integration::cli"], False, {"integration": ("cli::",)}),
+        ("显式目标名", ["formatter_integration"], False, {"formatter_integration": None}),
+        ("显式 all", ["all"], True, {}),
+    ]
+    for label, scopes, want_full, want_targets in manual_cases:
+        sel = resolve_scope_for_manual(scopes)
+        if sel.full != want_full or sel.target_filters != want_targets:
+            print(
+                f"[FAIL] 手动 --scope 用例「{label}」期望 full={want_full}, targets={want_targets!r}，"
+                f"实际 full={sel.full}, targets={sel.target_filters!r}"
+            )
+            failures += 1
+    if failures:
+        print(f"[scope --selftest] FAIL：{failures} 条不达预期")
+        return 1
+    print(
+        f"[scope --selftest] OK：路径映射 {len(SELFTEST_SCOPE_CASES)} 条 + "
+        f"手动 --scope {len(manual_cases)} 条"
+    )
+    return 0
+
+
+def cmd_selftest(args) -> int:
+    rc1 = cmd_markers_selftest(args)
+    rc2 = cmd_scope_selftest()
+    return 0 if (rc1 == 0 and rc2 == 0) else 1
+
+
+def _add_scope_args(parser: argparse.ArgumentParser) -> None:
+    src = parser.add_mutually_exclusive_group()
+    src.add_argument("--staged", action="store_true", help="只读取 git 暂存区变更（pre-commit 口径）")
+    src.add_argument("--base", default=None, help="与指定 git ref 比较（如 origin/dev）")
+    src.add_argument("--files", nargs="+", default=None, help="显式指定仓库相对路径列表")
+    src.add_argument(
+        "--scope",
+        nargs="+",
+        default=None,
+        help="显式指定模块/目标（如 frontend::core::lexer / formatter / integration::cli / all）",
+    )
+    parser.add_argument(
+        "--full-on-core",
+        action="store_true",
+        help="触及 src/ast、src/util、src/middle/ir、tests/common 时自动回退全量",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="testsuite.py",
-        description="测试资源画像标记（cost:）+ 预算通道（markers / plan / run fast|full）",
+        description="测试资源画像标记（cost:）+ 预算通道（markers / plan / run changed|fast|full / selftest）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "环境变量：\n"
@@ -1310,13 +1958,19 @@ def build_parser() -> argparse.ArgumentParser:
     markers.add_argument("--root", default=None, help="仓库根（默认脚本所在仓库）")
     markers.set_defaults(func=cmd_markers)
 
+    selftest = sub.add_parser("selftest", help="文法、扫描器与区块映射规则自检")
+    selftest.set_defaults(func=cmd_selftest)
+
     plan = sub.add_parser("plan", help="只打印计划（预算 / 每波成员与峰值 / 实际 jobs 与 threads）")
+    plan.add_argument("channel", nargs="?", choices=("changed", "fast", "full"), default="fast")
+    _add_scope_args(plan)
     plan.add_argument("--json", action="store_true", help="机器可读 JSON")
     plan.add_argument("--root", default=None)
     plan.set_defaults(func=cmd_plan)
 
     run = sub.add_parser("run", help="按预算通道执行")
-    run.add_argument("channel", choices=("fast", "full"))
+    run.add_argument("channel", choices=("changed", "fast", "full"))
+    _add_scope_args(run)
     run.add_argument("--root", default=None)
     run.set_defaults(func=cmd_run)
     return parser

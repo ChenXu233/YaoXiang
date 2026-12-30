@@ -16,15 +16,15 @@
      cargo 选择器必须一致，且等于本脚本钉住的 `CANONICAL_TARGETS`
      （扩/缩目标集 = 覆盖面变更，必须同时改两处并在提交说明里写理由）；
      命令里不得出现 `--all-targets`（会把 criterion bench 当测试执行）。
-  2. 三处文档小节都必须逐字给出规范命令 `python scripts/dev/testsuite.py run fast`，
-     且小节里出现的每个 `testsuite.py run <channel>` 都是已知通道。
-  3. `.pre-commit-config.yaml`：`cargo-test-fast` 的 entry 是规范命令、
-     `cargo-test` 的 entry 是拦提交口径 `cargo test --all --quiet`，
-     且 fast 段排在 cargo-test 段之前（配置开 `fail_fast: true`，顺序即优先级）。
+  2. 三处文档小节都必须逐字给出提交前规范命令 `python scripts/dev/testsuite.py run changed`，
+     且小节里出现的每个 `testsuite.py run <channel>` 都是已知通道（`changed` / `fast` / `full`）。
+  3. `.pre-commit-config.yaml`：`cargo-test-changed` 的 entry 是
+     `python scripts/dev/testsuite.py run changed --staged`，且不得保留重复跑全量的
+     `cargo-test`（`cargo test --all --quiet`）或 `cargo-test-fast` 钩子。
   4. `.github/workflows/ci.yml` 的测试步（唯一同时含 `cargo test` 与 `--test integration`
      的 `run:` 行）必须覆盖 `CANONICAL_TARGETS` 的每一个选择器（`--lib` / `--test <name>`），
      且不得出现 `--all-targets`；额外的 `--bins` / `--all-features` 只提示、不判红
-     （它们只扩大覆盖面）。CI 是第五处声明：漏目标即 exit 1。
+     （它们只扩大覆盖面）。CI 是全量兜底的第五处声明：漏目标即 exit 1。
 
 用法:
     python scripts/ci/check-test-channel.py [--root <仓库根>]
@@ -51,8 +51,9 @@ CANONICAL_TARGETS: tuple[str, ...] = (
     "yx_multifile_runner",
 )
 
-CANONICAL_COMMAND = "python scripts/dev/testsuite.py run fast"
-FULL_GATE_COMMAND = "cargo test --all --quiet"
+CANONICAL_COMMAND = "python scripts/dev/testsuite.py run changed"
+PRECOMMIT_COMMAND = "python scripts/dev/testsuite.py run changed --staged"
+FORBIDDEN_HOOKS = ("cargo-test-fast", "cargo-test")
 
 # (文件, 小节起始正则, 小节结束正则, 人读名字)
 DOC_SITES: tuple[tuple[str, str, str, str], ...] = (
@@ -67,7 +68,7 @@ DOC_SITES: tuple[tuple[str, str, str, str], ...] = (
 )
 
 CHANNEL_RE = re.compile(r"scripts/dev/testsuite\.py\s+run\s+([a-z]+)")
-KNOWN_CHANNELS = ("fast", "full")
+KNOWN_CHANNELS = ("changed", "fast", "full")
 
 # CI 测试步的识别：`run:` 行同时含这两个片段（本仓唯一的全量测试步）。
 # 多行块写法（`run: |`）会被判「找不到测试步」——有意如此：门禁要能机械解析，
@@ -193,7 +194,7 @@ def cargo_selectors(command: str) -> dict:
 
 
 def channel_targets(testsuite, channel: str) -> tuple[str, ...] | None:
-    """通道实际覆盖的目标集：fast/full 都跑 EXPLICIT_TARGETS（manual 档永不隐式执行）。"""
+    """通道对应的全量目标集：changed 按变更从 EXPLICIT_TARGETS 里选子集，fast/full 跑全量。"""
     if channel in KNOWN_CHANNELS:
         return tuple(testsuite.EXPLICIT_TARGETS)
     return None
@@ -256,11 +257,11 @@ def main(argv=None) -> int:
             problems.append(
                 f"{rel_path}:{line_no} {name} 引用了未知通道 {sorted(set(unknown))}（已知 {KNOWN_CHANNELS}）"
             )
-        if "fast" not in channels:
-            problems.append(f"{rel_path}:{line_no} {name} 没有把提交前命令指向 fast 通道")
-        site_targets = channel_targets(testsuite, "fast") or ()
+        if "changed" not in channels:
+            problems.append(f"{rel_path}:{line_no} {name} 没有把提交前命令指向 changed 通道")
+        site_targets = channel_targets(testsuite, "changed") or ()
         site_target_sets[f"{rel_path} {name}"] = tuple(site_targets)
-        print(f"[docs] {rel_path}:{line_no} {name} → fast 通道，目标集 {' + '.join(site_targets)}")
+        print(f"[docs] {rel_path}:{line_no} {name} → changed 通道（目标集子集来自 {' + '.join(site_targets)}）")
 
     # ---- 3. pre-commit 接线
     try:
@@ -269,32 +270,22 @@ def main(argv=None) -> int:
         print(f"[error] {exc}", file=sys.stderr)
         return 3
     hooks = parse_hooks(pre_commit_text)
-    fast_hook = hooks.get("cargo-test-fast")
-    gate_hook = hooks.get("cargo-test")
-    if fast_hook is None:
-        problems.append(".pre-commit-config.yaml 缺 cargo-test-fast 钩子（提交前快反馈段）")
+    changed_hook = hooks.get("cargo-test-changed")
+    if changed_hook is None:
+        problems.append(".pre-commit-config.yaml 缺 cargo-test-changed 钩子（提交前按变更区块跑）")
     else:
-        if fast_hook["entry"] != CANONICAL_COMMAND:
+        if changed_hook["entry"] != PRECOMMIT_COMMAND:
             problems.append(
-                f".pre-commit-config.yaml: 钩子 cargo-test-fast 的 entry 是 {fast_hook['entry']!r}，"
-                f"规范命令是 {CANONICAL_COMMAND!r}"
+                f".pre-commit-config.yaml: 钩子 cargo-test-changed 的 entry 是 {changed_hook['entry']!r}，"
+                f"规范命令是 {PRECOMMIT_COMMAND!r}"
             )
-        print(f"[pre-commit] cargo-test-fast → {fast_hook['entry']}")
-    if gate_hook is None:
-        problems.append(".pre-commit-config.yaml 缺 cargo-test 钩子（拦提交全量段）")
-    else:
-        if gate_hook["entry"] != FULL_GATE_COMMAND:
+        print(f"[pre-commit] cargo-test-changed → {changed_hook['entry']}")
+    for forbidden in FORBIDDEN_HOOKS:
+        if forbidden in hooks:
             problems.append(
-                f".pre-commit-config.yaml: 钩子 cargo-test 的 entry 是 {gate_hook['entry']!r}，"
-                f"拦提交口径是 {FULL_GATE_COMMAND!r}"
+                f".pre-commit-config.yaml: 不应保留重复全量钩子 {forbidden}"
+                "（本地按变更区块跑，全量由 CI 兜底）"
             )
-        print(f"[pre-commit] cargo-test → {gate_hook['entry']}")
-    if fast_hook is not None and gate_hook is not None and fast_hook["line"] > gate_hook["line"]:
-        problems.append(
-            ".pre-commit-config.yaml: cargo-test-fast 必须排在 cargo-test 之前"
-            f"（当前 fast 在第 {fast_hook['line']} 行、全量在第 {gate_hook['line']} 行；"
-            "配置开 fail_fast: true，顺序即优先级）"
-        )
 
     # ---- 4. CI（第五处）：测试步必须覆盖同一目标集
     try:

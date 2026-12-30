@@ -15,6 +15,7 @@ repos:
         name: cargo fix
         entry: cargo fix --all --allow-dirty
         language: system
+        types: [rust]
         pass_filenames: false
         stages: [pre-commit]
 
@@ -40,25 +41,14 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-      # 两段测试：第一段是快反馈（同一目标集的独立 testsuite 通道，带资源预算），
-      # 第二段是拦提交的全量口径。两段的命令串与 AGENTS.md 常用命令区、
-      # docs/src/dev/test-specification.md 规则 18.1、docs/src/dev/HOWTO.md
-      # 提交前验证（改代码）由 scripts/ci/check-test-channel.py 机械对账，
-      # 任一处口径不一致即红。
-      - id: cargo-test-fast
-        name: cargo test (fast 通道)
-        entry: python scripts/dev/testsuite.py run fast
+      # 提交前只跑受影响区块（按 git 暂存区映射到 --lib <module>:: / 对应测试目标）；
+      # 全量回归交给 CI。入口口径与 AGENTS.md、test-specification.md 规则 18.1、
+      # HOWTO.md 提交前验证（改代码）及 ci.yml 由 scripts/ci/check-test-channel.py 机械对账。
+      - id: cargo-test-changed
+        name: cargo test (changed 区块)
+        entry: python scripts/dev/testsuite.py run changed --staged
         language: system
-        types: [rust]
-        pass_filenames: false
-        always_run: false
-        stages: [pre-commit]
-
-      - id: cargo-test
-        name: cargo test (拦提交全量)
-        entry: cargo test --all --quiet
-        language: system
-        types: [rust]
+        files: '(\.rs$|\.yx$|^Cargo\.(toml|lock)$|^build\.rs$|^\.cargo/config\.toml$)'
         pass_filenames: false
         always_run: false
         stages: [pre-commit]
@@ -135,6 +125,7 @@ repos:
         name: cargo audit
         entry: cargo audit
         language: system
+        files: '^(Cargo\.toml|Cargo\.lock)$'
         pass_filenames: false
         stages: [pre-commit]
 

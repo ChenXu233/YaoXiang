@@ -55,17 +55,22 @@
 ```bash
 cargo fmt
 cargo clippy --all --all-features --all-targets -- -D warnings
-python scripts/dev/testsuite.py run fast
+python scripts/dev/testsuite.py run changed
 python scripts/ci/check-test-channel.py
 python scripts/dev/test-gate-census.py --check
 ```
 
-- `python scripts/dev/testsuite.py run fast` 覆盖 `--lib`（`src/`
-  单元测试）与四个集成测试目标：`integration`、`formatter_integration`、`yx_runner`、`yx_multifile_runner`。pre-commit 第一段运行同一命令，第二段运行
-  `cargo test --all --quiet`；`cargo test --doc` 与语料差分由 CI 执行。`run fast`
-  在预算不足时逐条列出未运行的测试，不静默跳过。
+- `python scripts/dev/testsuite.py run changed` 按当前变更文件映射到受影响的 `--lib <module>::`
+  或集成测试目标（`integration`、`formatter_integration`、`yx_runner`、`yx_multifile_runner`）；未触及
+  Rust/语料测试面时直接跳过，触及构建根文件（`Cargo.toml` / `Cargo.lock` / `build.rs` /
+  `.cargo/config.toml` / `src/lib.rs` /
+  `src/main.rs`）时回退到全量目标集（按预算装箱）。触及跨层共享模块（`src/ast/`、`src/util/`、`src/middle/ir/`、`tests/common/`）时默认只跑对应区块并提示；需要本地全量可追加
+  `--full-on-core` 或直接运行 `python scripts/dev/testsuite.py run fast`。
+- pre-commit 运行
+  `python scripts/dev/testsuite.py run changed --staged`；全量 5 目标回归、`cargo test --doc`、快照漂移与语料差分由 CI 兜底。`changed`
+  / `fast` 在预算不足时逐条列出未运行的测试，不静默跳过。
 - `python scripts/ci/check-test-channel.py`
-  校验 testsuite、三处文档口径、pre-commit 与 CI 使用同一测试目标集；`python scripts/dev/test-gate-census.py --check`
+  校验 testsuite、三处文档口径、pre-commit 与 CI 使用同一测试通道口径；`python scripts/dev/test-gate-census.py --check`
   校验测试普查表与当前树一致。
 
 提交前另跑以下检查（与 CI 一致）：
