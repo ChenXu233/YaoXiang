@@ -2123,6 +2123,54 @@ probe: () -> Void = {
 }
 
 #[test]
+fn test_external_binding_position_one_maps_origin_to_receiver() {
+    // Arrange: positions [1] 的被绑函数把接收者放在第 1 位，来源必须重映射到方法接收者。
+    let source = r#"Point: Type = { x: Int, get_x = get_impl[1], }
+get_impl: (tag: Int, p: &Point) -> &Int = (tag, p) => &p.x
+probe: () -> Void = {
+    mut p = Point(1)
+    r = p.get_x(0)
+    p.x = 9
+    val = r
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "position-one external binding must still invalidate the overlapping write: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_external_binding_position_one_write_after_last_use_is_legal() {
+    // Arrange: 单位置绑定的来源重映射后，释放后写回仍应合法。
+    let source = r#"Point: Type = { x: Int, get_x = get_impl[1], }
+get_impl: (tag: Int, p: &Point) -> &Int = (tag, p) => &p.x
+probe: () -> Void = {
+    mut p = Point(1)
+    r = p.get_x(0)
+    val = r
+    p.x = 9
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "position-one external binding must allow a write after its last use: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn test_returned_borrow_parent_overwrite_invalidates() {
     // Arrange
     let source = r#"Pair: Type = { a: Int, b: Int }

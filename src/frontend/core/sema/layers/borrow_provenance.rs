@@ -135,6 +135,59 @@ pub fn summarize_single_shared_return_with_types(
     })
 }
 
+/// 外部绑定到被绑函数时的来源参数重排。
+///
+/// 只接受单个绑定位置（负索引按总形参数归一）：接收者占据被绑位，
+/// 其余形参保持原序成为方法的显式实参。返回借用来源与形参名表同步重排；
+/// 多绑定位置无法唯一对应方法接收者，保守返回 `None`。
+pub fn adapt_external_binding_summary(
+    summary: &FunctionBorrowSummary,
+    formals: &[String],
+    positions: &[i64],
+    total: usize,
+) -> Option<(FunctionBorrowSummary, Vec<String>)> {
+    if positions.len() != 1 || total == 0 {
+        return None;
+    }
+    let raw = positions[0];
+    let bound = if raw < 0 { raw + total as i64 } else { raw };
+    let bound = usize::try_from(bound).ok()?;
+    if bound >= total {
+        return None;
+    }
+    if !formals.is_empty() && formals.len() != total {
+        return None;
+    }
+    let mapped_formals = if formals.is_empty() {
+        Vec::new()
+    } else {
+        formals
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != bound)
+            .map(|(_, name)| name.clone())
+            .collect()
+    };
+    let mapped_summary = match summary {
+        FunctionBorrowSummary::SharedParam(origin) if origin.param < total => {
+            let param = if origin.param == bound {
+                0
+            } else if origin.param < bound {
+                origin.param + 1
+            } else {
+                origin.param
+            };
+            FunctionBorrowSummary::SharedParam(BorrowOrigin {
+                param,
+                path: origin.path.clone(),
+            })
+        }
+        FunctionBorrowSummary::SharedParam(_) => return None,
+        other => other.clone(),
+    };
+    Some((mapped_summary, mapped_formals))
+}
+
 /// 只有处于返回位置的块才贡献隐式尾值。循环体只贡献显式返回，另保留零轮路径。
 fn visit_exits(
     block: &Block,

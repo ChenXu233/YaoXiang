@@ -13,7 +13,8 @@
 use super::super::proof::context::ProofContext;
 use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
 use super::borrow_provenance::{
-    resolve_field, summarize_method_declaration, AccessPath, FunctionBorrowSummary,
+    adapt_external_binding_summary, resolve_field, summarize_method_declaration, AccessPath,
+    FunctionBorrowSummary,
 };
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::DefPath;
@@ -4823,7 +4824,11 @@ impl OwnershipChecker {
                 let Some((key, signature)) = method_binding(_env, name, &binding.name) else {
                     continue;
                 };
-                let MonoType::Fn { return_type, .. } = signature else {
+                let MonoType::Fn {
+                    params: signature_params,
+                    return_type,
+                } = signature
+                else {
                     continue;
                 };
                 if !matches!(return_type.as_ref(), MonoType::Ref { .. }) {
@@ -4844,13 +4849,21 @@ impl OwnershipChecker {
                     crate::ast::BindingKind::External {
                         function,
                         positions,
-                    } if positions.as_slice() == [0] => {
+                    } => {
                         let Some((summary, formals)) =
                             self.fn_borrow_summaries.get(function).cloned()
                         else {
                             continue;
                         };
-                        (summary, formals.into_iter().skip(1).collect())
+                        let Some((summary, formals)) = adapt_external_binding_summary(
+                            &summary,
+                            &formals,
+                            positions,
+                            signature_params.len(),
+                        ) else {
+                            continue;
+                        };
+                        (summary, formals)
                     }
                     crate::ast::BindingKind::DefaultExternal { function } => {
                         let Some((summary, formals)) =
@@ -4858,9 +4871,16 @@ impl OwnershipChecker {
                         else {
                             continue;
                         };
-                        (summary, formals.into_iter().skip(1).collect())
+                        let Some((summary, formals)) = adapt_external_binding_summary(
+                            &summary,
+                            &formals,
+                            &[0],
+                            signature_params.len(),
+                        ) else {
+                            continue;
+                        };
+                        (summary, formals)
                     }
-                    _ => continue,
                 };
                 match &summary {
                     FunctionBorrowSummary::LocalEscape { owner, span } => {

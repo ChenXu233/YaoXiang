@@ -150,6 +150,27 @@ fn test_borrow_summary_external_bound_method_exports() {
 }
 
 #[test]
+fn test_borrow_summary_external_binding_position_one_exports() {
+    // Arrange
+    let info = module_from_source(
+        "Point: Type = { x: Int, get_x = get_impl[1], }\nget_impl: (tag: Int, p: &Point) -> &Int = (tag, p) => &p.x",
+    );
+
+    // Act
+    let summary = info
+        .method_borrow_summaries
+        .values()
+        .next()
+        .map(|(summary, formals)| (summary, formals));
+
+    // Assert
+    assert!(
+        matches!(summary, Some((FunctionBorrowSummary::SharedParam(origin), formals)) if origin.param == 0 && origin.path == AccessPath(vec![0]) && formals == &vec!["tag".to_string()]),
+        "position-one external binding must remap origin and formals: {summary:?}"
+    );
+}
+
+#[test]
 fn test_borrow_summary_identical_branch_paths() {
     // Arrange
     let info = module_from_source("Point: Type = { x: Int, y: Int }\nget: (p: &Point, side: Bool, q: Point) -> &Int = { if side { &p.y } else { &p.y } }");

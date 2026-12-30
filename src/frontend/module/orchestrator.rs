@@ -29,7 +29,8 @@ use crate::ast::{Expr, StmtKind};
 use crate::frontend::core::parser::{self, Module};
 use crate::frontend::core::sema::checker::TypeChecker;
 use crate::frontend::core::sema::layers::borrow_provenance::{
-    method_declaration, summarize_method_declaration, summarize_single_shared_return_with_types,
+    adapt_external_binding_summary, method_declaration, summarize_method_declaration,
+    summarize_single_shared_return_with_types,
 };
 use crate::frontend::core::sema::SemanticProbe;
 use crate::frontend::core::tokenize;
@@ -1248,23 +1249,34 @@ pub(crate) fn extract_module_info(
             let Some(signature) = checker.env().method_bindings.get(&key).cloned() else {
                 continue;
             };
-            let external_function = match &binding.kind {
+            let default_positions = [0i64];
+            let external_binding = match &binding.kind {
                 crate::ast::BindingKind::External {
                     function,
                     positions,
-                } if positions.as_slice() == [0] => Some(function),
-                crate::ast::BindingKind::DefaultExternal { function } => Some(function),
+                } => Some((function, positions.as_slice())),
+                crate::ast::BindingKind::DefaultExternal { function } => {
+                    Some((function, default_positions.as_slice()))
+                }
                 _ => None,
             };
-            if let Some(function) = external_function {
+            if let Some((function, positions)) = external_binding {
                 if let Some((summary, formals)) = function_borrow_summaries.get(function).cloned() {
-                    record_method_borrow_summary(
-                        &mut method_borrow_summaries,
-                        key,
-                        summary,
-                        formals.into_iter().skip(1).collect(),
-                        stmt.span,
-                    );
+                    let total = match &signature {
+                        MonoType::Fn { params, .. } => params.len(),
+                        _ => 0,
+                    };
+                    if let Some((summary, formals)) =
+                        adapt_external_binding_summary(&summary, &formals, positions, total)
+                    {
+                        record_method_borrow_summary(
+                            &mut method_borrow_summaries,
+                            key,
+                            summary,
+                            formals,
+                            stmt.span,
+                        );
+                    }
                 }
                 continue;
             }
