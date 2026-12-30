@@ -1,5 +1,5 @@
 //! TaskSafe 前端类型约束 — RFC-011 §跨任务能力 TaskSafe、RFC-024 §2.1，
-//! 以及 docs/src/dev/design/shared-ownership-and-structured-concurrency.md §7。
+//! 以及 docs/src/dev/design/shared-ownership.md §7。
 
 use std::sync::Arc;
 

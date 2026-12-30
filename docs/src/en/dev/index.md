@@ -29,8 +29,8 @@ Paradigms, 06 Cleanup Checklist, 07 Equivalence Criteria, and 08 Maintenance Mec
   verification core (Π/Σ, path-sensitive Hoare, certificate kernel, and program equivalence).
 - [design/numeric-widths.md](./design/numeric-widths.md): Coordinated design for numeric widths,
   conversions, T2+ overflow, and refinement types in the standard library.
-- [Standard Library Sharing and Structured Concurrency Refactoring Plan](./design/shared-ownership-and-structured-concurrency.md):
-  Migration DAG, acceptance criteria, and net reduction metrics for #640.
+- [Standard Library Shared Ownership Refactoring Plan](./design/shared-ownership.md): Migration DAG,
+  acceptance criteria, and net reduction metrics for #640.
 
 ## Performance and Benchmarks
 

@@ -3,7 +3,7 @@ title: 'RFC-024：基于 spawn 的结构化并行语义'
 status: '已接受'
 author: '晨煦'
 created: '2026-06-05'
-updated: '2026-12-22（登记 D1 实现 Issue 与迁移状态）'
+updated: '2026-12-30（登记并行专项拆分边界与启动前置待裁决项）'
 issue: '#89, #640'
 impl_status: 'not-started'
 issues_impl:
@@ -12,7 +12,12 @@ issues_impl:
 
 # RFC-024：基于 spawn 的结构化并行语义
 
-> **实施状态**：#640 联合修订已接受，TaskScope/Future 协议与 spawn 捕获迁移尚未启动，实施由 #647 跟踪（共享句柄底座在 C1 先行交付）。RFC-032 的统一表达式降级随本次迁移接入 TaskScope/Future 协议。
+> **实施状态**：#640 联合修订已接受；spawn、TaskScope/Future 协议与旧通道退役已拆出至独立并行专项（#647、#650），尚未启动。共享所有权改造（#640）先交付扩展接口（`TaskSafe`、任务边界值隔离、共享句柄与通用
+> Dup/Drop），旧 spawn 通道期间保持冻结。并行专项启动前须先补齐三项条款裁决：1. 删除块内变量名 DAG
+> 后，`spawn {}`
+> 中存在数据依赖的语句语义（§1.1 逐直接子表达式提交与 §1.2 块内局部绑定示例之间的边界尚未定案）；2.
+> §4.2 的 TaskScope 协作式取消语义；3. §3.2 依赖的标准库同步原语（Mutex/Channel）与 nominal Struct
+> 访问契约。RFC-032 的统一表达式降级随并行专项接入 TaskScope/Future 协议。
 
 本文定义 `spawn`
 的任务拆解、捕获、结果、错误与作用域语义。[RFC-032](../review/032-spawn-unified-expression.md)

@@ -220,5 +220,5 @@
   "src/rfc/accepted/018-llvm-aot-compiler.md:en": "5eccd2c6efbfe17f073015d3d217d827",
   "src/dev/design/numeric-widths.md:en": "34765b6048b33e9412322020c5a6bd2c",
   "src/rfc/rejected/028-jit-compiler.md:en": "245c8f45ae6e8ae7313349eae6f210b2",
-  "src/dev/design/shared-ownership-and-structured-concurrency.md:en": "e3dd35a86bdbac259f608870dc7effa2"
+  "src/dev/design/shared-ownership.md:en": "e3dd35a86bdbac259f608870dc7effa2"
 }
