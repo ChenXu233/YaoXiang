@@ -1092,8 +1092,14 @@ def resolve_scope_for_paths(
             continue
 
         if path.startswith("tests/integration/") and path.endswith(".rs"):
-            stem = Path(path).stem
-            _add_target_filter(raw_targets, "integration", f"{stem}::")
+            rel_integ = path[len("tests/integration/") : -len(".rs")]
+            parts = [p for p in rel_integ.split("/") if p]
+            if parts and parts[-1] == "mod":
+                parts = parts[:-1]
+            if parts:
+                _add_target_filter(raw_targets, "integration", "::".join(parts) + "::")
+            else:
+                _add_target_filter(raw_targets, "integration", None)
             continue
         if path == "tests/integration.rs":
             _add_target_filter(raw_targets, "integration", None)
@@ -1342,8 +1348,12 @@ def _item_matches_scope(item: TestItem, root: Path, scope: ScopeSelection) -> tu
         return target, True
     candidate_mod = item.module_path or ""
     if target == "integration":
-        stem = item.path.stem
-        candidate_name = f"{stem}::{item.fn_name}"
+        rel_parts = item.path.resolve().relative_to((root / "tests" / "integration").resolve()).parts if (root / "tests" / "integration") in item.path.resolve().parents else (item.path.name,)
+        mod_parts = list(rel_parts)
+        mod_parts[-1] = Path(mod_parts[-1]).stem
+        if mod_parts[-1] == "mod":
+            mod_parts = mod_parts[:-1]
+        candidate_name = "::".join(mod_parts + [item.fn_name])
     else:
         candidate_name = f"{candidate_mod}::{item.fn_name}" if candidate_mod else item.fn_name
     if item.full_name and any(f in item.full_name for f in filters):
@@ -1862,6 +1872,13 @@ SELFTEST_SCOPE_CASES = [
         False,
         False,
         {"integration": ("cli::",)},
+    ),
+    (
+        "集成目录模块保留父模块路径",
+        ["tests/integration/check/predicates.rs"],
+        False,
+        False,
+        {"integration": ("check::predicates::",)},
     ),
     ("构建根文件回退全量", ["Cargo.toml"], False, True, {}),
     (

@@ -1,6 +1,6 @@
 #[path = "integration/backends.rs"]
 mod backends;
-#[path = "integration/check.rs"]
+#[path = "integration/check/mod.rs"]
 mod check;
 #[path = "integration/codegen.rs"]
 mod codegen;
