@@ -2064,6 +2064,81 @@ fn test_method_local_owned_value_registers_typed_drop() {
 }
 
 #[test]
+fn test_method_returned_borrow_temporary_receiver_fails_closed() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int }
+Point.get_x: (self: &Point) -> &Int = (self) => &self.x
+main: () -> Void = {
+    r = Point(1).get_x()
+    v = r
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|d| {
+            matches!(d.code.as_str(), "E4023" | "E2018")
+                && d.span.is_some_and(|span| !span.is_dummy())
+        }),
+        "a method returned borrow on a temporary receiver must fail closed with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_method_returned_borrow_index_receiver_fails_closed() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int }
+Point.get_x: (self: &Point) -> &Int = (self) => &self.x
+main: () -> Void = {
+    arr = [Point(1)]
+    r = arr[0].get_x()
+    v = r
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|d| {
+            matches!(d.code.as_str(), "E4023" | "E2018")
+                && d.span.is_some_and(|span| !span.is_dummy())
+        }),
+        "a method returned borrow on an indexed receiver must fail closed with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_method_non_borrow_result_on_temporary_receiver_accepted() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int }
+Point.get: (self: &Point) -> Int = (self) => self.x
+main: () -> Void = {
+    v = Point(1).get()
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "a non-Ref method result on a temporary receiver must not be rejected: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn test_typed_drop_bound_calldyn_local_registered() {
     // Arrange: 局部 lambda 的 CallDyn 结果绑定给具名局部 kept，所有权层应为其作用域出口登记类型化 Drop 事实。
     // 条款：RFC-009 §3.2「Drop 与释放」——拥有资源的值在其作用域正常结束时执行一次 Drop（含动态调用产生的值）。

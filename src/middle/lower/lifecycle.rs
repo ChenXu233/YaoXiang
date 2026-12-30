@@ -881,6 +881,21 @@ impl AstToIrGenerator {
     }
 
     /// 只有已证明的 Dup、Consume 移动和丢弃结果执行用户 Drop，普通读取保留活性标记。
+    fn is_struct_constructor_target(
+        &self,
+        target: &str,
+    ) -> bool {
+        if self
+            .nominal_for_written(target)
+            .is_some_and(|identity| self.struct_definitions.contains_key(&identity))
+        {
+            return true;
+        }
+        self.struct_definitions
+            .keys()
+            .any(|identity| identity.project() == target || identity.bare() == target)
+    }
+
     pub(in crate::middle) fn lower_value_drops(
         &mut self,
         blocks: &mut [BasicBlock],
@@ -939,6 +954,18 @@ impl AstToIrGenerator {
             let before = owned_values.len();
             for instruction in blocks.iter().flat_map(|block| &block.instructions) {
                 match instruction {
+                    Instruction::Call {
+                        func: Operand::Const(ConstValue::String(target)),
+                        args,
+                        ..
+                    } if self.is_struct_constructor_target(target) => {
+                        // 结构体构造器的字段实参取得持有权，调用方不再把同一
+                        // 新建/复制的字段持有者按临时值再用户 Drop 一次。
+                        transferred.extend(args.iter().filter_map(|arg| match arg {
+                            Operand::Value(id) => Some(id.0),
+                            _ => None,
+                        }));
+                    }
                     Instruction::NewTuple { items, .. }
                     | Instruction::CreateStruct { fields: items, .. } => {
                         transferred.extend(items.iter().filter_map(|item| match item {

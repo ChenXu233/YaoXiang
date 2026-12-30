@@ -861,12 +861,16 @@ impl<'a> ExpressionInferrer<'a> {
         span: crate::util::span::Span,
     ) -> Result<()> {
         let MonoType::Fn {
-            params: sig_params, ..
+            params: sig_params,
+            return_type,
         } = mono_func_ty
         else {
             return Ok(());
         };
-        let mut co = CallOwnership::default();
+        let mut co = CallOwnership {
+            returns_ref: matches!(return_type.as_ref(), MonoType::Ref { .. }),
+            ..Default::default()
+        };
         let method_key_early = self.method_binding_call_key(func);
         if method_key_early.is_some() {
             // impl 绑定方法：params[0] = 接收者，实参对应 params[1..]

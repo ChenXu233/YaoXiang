@@ -304,22 +304,14 @@ impl AstToIrGenerator {
                 });
             } else {
                 // 普通字段访问
-                let obj_reg = self.next_temp_reg();
-                self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
-                let field_index = self.resolve_field_index(expr, field).ok_or_else(|| {
-                    ErrorCodeDefinition::ir_internal_error(&format!(
-                        "无法解析字段索引: '{}'",
-                        field
-                    ))
-                    .at(Self::get_expr_span(expr))
-                    .build()
-                })?;
-                instructions.push(Instruction::LoadField {
-                    dst: result_reg.clone(),
-                    src: obj_reg.clone(),
-                    field: field_index,
-                    span: *span,
-                });
+                self.emit_field_load_with_planned_dup(
+                    expr,
+                    field,
+                    span,
+                    result_reg,
+                    instructions,
+                    constants,
+                )?;
             }
         } else {
             // 提取完整的命名空间路径（如 std.math.PI）
@@ -357,23 +349,59 @@ impl AstToIrGenerator {
                 });
             } else {
                 // 普通字段访问
-                let obj_reg = self.next_temp_reg();
-                self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
-                let field_index = self.resolve_field_index(expr, field).ok_or_else(|| {
-                    ErrorCodeDefinition::ir_internal_error(&format!(
-                        "无法解析字段索引: '{}'",
-                        field
-                    ))
-                    .at(Self::get_expr_span(expr))
-                    .build()
-                })?;
-                instructions.push(Instruction::LoadField {
-                    dst: result_reg.clone(),
-                    src: obj_reg.clone(),
-                    field: field_index,
-                    span: *span,
-                });
+                self.emit_field_load_with_planned_dup(
+                    expr,
+                    field,
+                    span,
+                    result_reg,
+                    instructions,
+                    constants,
+                )?;
             }
+        }
+        Ok(())
+    }
+
+    /// 普通字段/元组下标读取：源字段类型在所有权层已判定为 Dup 契约时，
+    /// 在 LoadField 之后发射计划的隐式 Dup 调用；否则保持单条 LoadField。
+    fn emit_field_load_with_planned_dup(
+        &mut self,
+        expr: &Expr,
+        field: &str,
+        span: &Span,
+        result_reg: Operand,
+        instructions: &mut Vec<Instruction>,
+        constants: &mut Vec<ConstValue>,
+    ) -> Result<(), Diagnostic> {
+        let obj_reg = self.next_temp_reg();
+        self.generate_expr_ir(expr, obj_reg.clone(), instructions, constants)?;
+        let field_index = self.resolve_field_index(expr, field).ok_or_else(|| {
+            ErrorCodeDefinition::ir_internal_error(&format!("无法解析字段索引: '{}'", field))
+                .at(Self::get_expr_span(expr))
+                .build()
+        })?;
+        if self.release_plan.dup_type(*span).is_some() {
+            let loaded = self.next_temp_reg();
+            instructions.push(Instruction::LoadField {
+                dst: loaded.clone(),
+                src: obj_reg,
+                field: field_index,
+                span: *span,
+            });
+            if !self.emit_planned_dup(loaded, result_reg, *span, instructions)? {
+                return Err(
+                    ErrorCodeDefinition::ir_internal_error("字段 Dup 计划在发射前消失")
+                        .at(*span)
+                        .build(),
+                );
+            }
+        } else {
+            instructions.push(Instruction::LoadField {
+                dst: result_reg,
+                src: obj_reg,
+                field: field_index,
+                span: *span,
+            });
         }
         Ok(())
     }

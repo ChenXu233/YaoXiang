@@ -2316,6 +2316,28 @@ impl OwnershipChecker {
         }
     }
 
+    /// 字段读取的 Dup 登记：沿根绑定与字段路径（含 Tuple 下标）解析值类型，
+    /// 仅当该类型需要显式/派生 Dup 调用时登记；其余回退模块命名空间路径。
+    fn record_field_access_dup_site(
+        &mut self,
+        expr: &Expr,
+        span: Span,
+    ) {
+        if let Expr::FieldAccess {
+            expr: base, field, ..
+        } = expr
+        {
+            if let Some((root, mut path)) = Self::receiver_root_and_path(base) {
+                path.push(field.clone());
+                if let Some(ty) = self.lookup_var_path_type(&root, &path) {
+                    self.record_dup_site_type(ty, span);
+                    return;
+                }
+            }
+        }
+        self.record_namespace_dup_site(expr, span);
+    }
+
     /// 命名空间值绑定与普通字段访问共用路径形状，但只有模块别名根会
     /// 进入 global-slot lowering；其它 Struct 字段不得凭空留下 Dup 计划。
     fn record_namespace_dup_site(
@@ -2471,10 +2493,14 @@ impl OwnershipChecker {
         call_span: Span,
         method_call: Option<&MethodCallTarget>,
     ) -> Option<ProofResult> {
+        let returns_ref = method_call.is_some_and(|method| method.returns_ref)
+            || self
+                .call_ownership
+                .get(&call_span)
+                .is_some_and(|call| call.returns_ref);
         let Some(name) = callee else {
-            return method_call
-                .filter(|method| method.returns_ref)
-                .map(|_| unproven_provenance("borrowed result has no exported origin", call_span));
+            return returns_ref
+                .then(|| unproven_provenance("borrowed result has no exported origin", call_span));
         };
         let env = unsafe { &*self.env? };
         let qualified = name.split_once('.').and_then(|(prefix, item)| {
@@ -2487,14 +2513,11 @@ impl OwnershipChecker {
             .or(qualified.as_deref())
             .unwrap_or(name);
         let Some((summary, formals)) = self.fn_borrow_summaries.get(key) else {
-            if let Some(method) = method_call {
-                return method.returns_ref.then(|| {
-                    unproven_provenance("borrowed result has no exported origin", call_span)
-                });
-            }
-            // 非借用返回不创建义务。经别名调用且只剩 Fn 签名时，不得把缺少来源当成安全。
+            // 非借用返回不创建义务；推断层已给出调用返回 Ref 或只剩 Fn 返回 Ref
+            // 签名时，缺摘要必须失败关闭，不能因接收者不可解析而静默。
             let signature = self.lookup_var_type(name);
-            return matches!(signature, Some(MonoType::Fn { return_type, .. }) if matches!(*return_type, MonoType::Ref { .. }))
+            let signature_returns_ref = matches!(signature, Some(MonoType::Fn { return_type, .. }) if matches!(*return_type, MonoType::Ref { .. }));
+            return (returns_ref || signature_returns_ref)
                 .then(|| unproven_provenance("borrowed result has no exported origin", call_span));
         };
         let origin = match summary {
@@ -2731,7 +2754,15 @@ impl OwnershipChecker {
         let env = unsafe { &*env_ptr };
         let mut cur = self.lookup_var_type(root)?;
         for fname in path {
-            cur = resolve_field(&cur, &env.types, fname)?.1;
+            while let MonoType::Ref { inner, .. } = &cur {
+                cur = inner.as_ref().clone();
+            }
+            cur = match &cur {
+                MonoType::Generic { name, args } if name == "Tuple" => {
+                    args.get(fname.parse::<usize>().ok()?).cloned()?
+                }
+                _ => resolve_field(&cur, &env.types, fname)?.1,
+            };
         }
         Some(cur)
     }
@@ -3265,7 +3296,7 @@ impl OwnershipChecker {
             } => {
                 let results = self.walk_expr(inner);
                 if take_value {
-                    self.record_namespace_dup_site(expr, Self::expr_span(expr));
+                    self.record_field_access_dup_site(expr, Self::expr_span(expr));
                 }
                 if let Some(var_name) = Self::extract_var_name(inner) {
                     self.add_consumer_for_var(&var_name);
@@ -3313,7 +3344,7 @@ impl OwnershipChecker {
                             self.record_dup_site(src_name, *source_span);
                         }
                     } else if matches!(right.as_ref(), Expr::FieldAccess { .. }) {
-                        self.record_namespace_dup_site(right, Self::expr_span(right));
+                        self.record_field_access_dup_site(right, Self::expr_span(right));
                     }
                     if let Expr::Var(name, _) = left.as_ref() {
                         // 仅在变量已存在且已记录可变性时检查（重赋值场景）

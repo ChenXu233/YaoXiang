@@ -2728,3 +2728,154 @@ fn test_yx_lifecycle_dup_body_capturing_calldyn_stays_unproven() {
         result.diagnostics
     );
 }
+
+/// 断言聚合字段读取的用户计数：文案包含源码，便于红测定位实际值。
+fn assert_aggregate_field_read_counts(
+    source: &str,
+    expected_dups: usize,
+    expected_drops: usize,
+) {
+    let _counter_guard = lock_counters(1);
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "aggregate field read source must execute: {execution:?} for source: {source}"
+    );
+    let dups = DUP_CALLS.load(Ordering::SeqCst);
+    let drops = DROP_CALLS.load(Ordering::SeqCst);
+    let live = LIVE_HOLDERS.load(Ordering::SeqCst);
+    let destroys = DESTROY_CALLS.load(Ordering::SeqCst);
+    assert_eq!(
+        dups,
+        expected_dups,
+        "field read must call Dup the expected number of times (dups={dups}, drops={drops}, live={live}, destroys={destroys}, source={source})"
+    );
+    assert_eq!(
+        drops,
+        expected_drops,
+        "each holder must drop exactly once (dups={dups}, drops={drops}, live={live}, destroys={destroys}, source={source})"
+    );
+    assert_eq!(
+        live,
+        0,
+        "field read must leave no live holder (dups={dups}, drops={drops}, live={live}, destroys={destroys}, source={source})"
+    );
+    assert_eq!(
+        destroys,
+        1,
+        "only the final holder may destroy the payload (dups={dups}, drops={drops}, live={live}, destroys={destroys}, source={source})"
+    );
+}
+
+#[test]
+fn test_native_struct_field_read_dups_for_assignment() {
+    // Arrange: 结构体字段读取赋给新绑定，Dup 契约字段必须隐式 Dup（RFC-009 §1.2）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Holder: Type = { inner: ProbeHandle, }
+        main: () -> Void = { h = Holder(ProbeHandle(1)); x = h.inner; return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
+fn test_native_struct_field_read_dups_for_call_argument() {
+    // Arrange: 结构体字段读取按值传参，必须隐式 Dup 后再交给 callee（RFC-009 §1.2）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Holder: Type = { inner: ProbeHandle, }
+        take: (p: ProbeHandle) -> Void = { return }
+        main: () -> Void = { h = Holder(ProbeHandle(1)); take(h.inner); return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
+fn test_native_tuple_field_read_dups_for_assignment() {
+    // Arrange: 元组字段读取赋给新绑定，Dup 契约字段必须隐式 Dup（RFC-009 §1.2）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { t = (ProbeHandle(1), 2); x = t.0; return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
+fn test_native_tuple_field_read_dups_for_call_argument() {
+    // Arrange: 元组字段读取按值传参，必须隐式 Dup 后再交给 callee（RFC-009 §1.2）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        take: (p: ProbeHandle) -> Void = { return }
+        main: () -> Void = { t = (ProbeHandle(1), 2); take(t.0); return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
+fn test_native_struct_tuple_field_read_dups_for_assignment() {
+    // Arrange: 结构体字段为含 Dup 字段的元组时，整体读取仍须隐式 Dup（RFC-009 §1.2/§1.3）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Outer: Type = { pair: (ProbeHandle, Int), }
+        main: () -> Void = { o = Outer((ProbeHandle(1), 2)); x = o.pair; return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
+fn test_native_struct_field_read_borrow_argument_does_not_dup() {
+    // Arrange: 字段读取按只读借用传参，不复制持有者（RFC-009 §2.1）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Holder: Type = { inner: ProbeHandle, }
+        peek: (p: &ProbeHandle) -> Void = { return }
+        main: () -> Void = { h = Holder(ProbeHandle(1)); peek(h.inner); return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 0, 1);
+}
+
+#[test]
+fn test_native_move_field_read_does_not_dup() {
+    // Arrange: Move 契约（仅 Drop、无 Dup）字段读取不得盲目 Dup（RFC-009 §1.2/§1.3）。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        MoveHolder: Type = { inner: LinearHandle, }
+        main: () -> Void = { h = MoveHolder(LinearHandle(1)); x = h.inner; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "Move field read source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        0,
+        "Move-contract field read must not execute Dup"
+    );
+}

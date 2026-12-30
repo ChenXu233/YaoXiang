@@ -41,6 +41,8 @@ pub struct CallOwnership {
     pub args: Vec<ParamOwnership>,
     /// 方法接收者的所有权（impl 绑定方法 `params[0]`；std 容器方法的首实参）
     pub receiver: Option<ParamOwnership>,
+    /// 单态化调用返回类型是否为借用（Ref）；ownership 在借用摘要缺失时据此失败关闭。
+    pub returns_ref: bool,
 }
 
 /// 调用 span → 所有权解析结果
