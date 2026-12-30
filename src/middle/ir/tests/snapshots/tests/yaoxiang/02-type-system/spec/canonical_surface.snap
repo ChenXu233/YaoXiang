@@ -57,7 +57,7 @@ module
   fn main() -> Void
     slot[0] p : Generic { name: "Pair", args: [Int(64)] } @depth1
     slot[1] m : TypeRef("Money") @depth1
-    locals_total=5
+    locals_total=7
     values_total=33
     value v0: Int(64) @block0
     value v1: Int(64) @block0
@@ -101,11 +101,11 @@ module
     Drop v3
     Load v9 <- %0
     LoadField v8 <- v9.0
-    Drop v9
     Load v11 <- %0
     LoadField v10 <- v11.1
-    Drop v11
     Call v6 <- string("sum") [v8, v10] (def=d2)
+    Drop v9
+    Drop v11
     Load v7 <- int(3)
     Eq v5 <- v6, v7
     Load v12 <- string("canonical surface")

@@ -31,7 +31,7 @@ module
     Ret v2
   fn main() -> Void
     slot[0] f : Struct(StructType { name: "File", fields: [("name", Generic { name: "String", args: [] }), ("closed", Bool)], methods: {}, interfaces: [] }) @depth1
-    locals_total=4
+    locals_total=5
     values_total=16
     value v0: Generic { name: "String", args: [] } @block0
     value v1: Bool @block0
@@ -65,9 +65,9 @@ module
     Drop v8
     Load v11 <- %0
     LoadField v10 <- v11.1
-    Drop v11
     Load v12 <- string("file should be closed after close()")
     Call v9 <- string("std.assert.assert") [v10, v12] (def=d3)
+    Drop v11
     Drop v12
     Load v14 <- bool(true)
     Load v15 <- string("all passed")

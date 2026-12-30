@@ -43,7 +43,7 @@ module
   fn sum_pair(Generic { name: "Pair", args: [TypeRef("T")] }) -> TypeRef("T")
     generic_params: ["T"]
     slot[0] p : Int(64) @depth1
-    locals_total=4
+    locals_total=6
     values_total=5
     value v0: TypeRef("T") @block0
     value v1: TypeRef("?") @block0
@@ -52,18 +52,18 @@ module
     value v4: Generic { name: "Pair", args: [Int(64)] } @block0
     Load v3 <- %0
     LoadField v1 <- v3.0
-    Drop v3
     Load v4 <- %0
     LoadField v2 <- v4.1
-    Drop v4
     Call v0 <- string("T.add") [v1, v2] (def=_)
+    Drop v3
+    Drop v4
     Ret v0
   fn Nest(TypeRef("Add")) -> MetaType { universe_level: UniverseLevel { level: "1" }, type_params: [] }
     generic_params: ["T"]
     type_decl [inner: Generic { name: "Pair", args: [TypeRef("T")] } ; tag: Int(64)]
   fn sum_nest(Generic { name: "Nest", args: [Int(64)] }) -> Int(64)
     slot[0] n : Int(64) @depth1
-    locals_total=3
+    locals_total=4
     values_total=3
     value v0: Int(64) @block0
     value v1: TypeRef("?") @block0
@@ -71,8 +71,8 @@ module
     Load %0 <- arg%0
     Load v2 <- %0
     LoadField v1 <- v2.0
-    Drop v2
     Call v0 <- string("sum_pair") [v1] (def=d1)
+    Drop v2
     Ret v0
   fn sum_vecs(Generic { name: "Pair", args: [TypeRef("Vec3")] }) -> TypeRef("Vec3")
     slot[0] p : Int(64) @depth1

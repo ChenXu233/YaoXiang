@@ -43,6 +43,8 @@ pub struct CallOwnership {
     pub receiver: Option<ParamOwnership>,
     /// 单态化调用返回类型是否为借用（Ref）；ownership 在借用摘要缺失时据此失败关闭。
     pub returns_ref: bool,
+    /// 单态化调用结果类型；ownership 用它解析临时结果上的字段/下标读取。
+    pub result_type: Option<MonoType>,
 }
 
 /// 调用 span → 所有权解析结果

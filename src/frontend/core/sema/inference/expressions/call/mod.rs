@@ -869,6 +869,7 @@ impl<'a> ExpressionInferrer<'a> {
         };
         let mut co = CallOwnership {
             returns_ref: matches!(return_type.as_ref(), MonoType::Ref { .. }),
+            result_type: Some(return_type.as_ref().clone()),
             ..Default::default()
         };
         let method_key_early = self.method_binding_call_key(func);

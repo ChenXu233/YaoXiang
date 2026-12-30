@@ -34,7 +34,7 @@ module
   fn pop_shrinks_len() -> Generic { name: "Result", args: [Void, Generic { name: "String", args: [] }] }
     slot[0] xs : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[1] shorter : Generic { name: "Vec", args: [Int(64)] } @depth1
-    locals_total=5
+    locals_total=6
     values_total=14
     value v0: Int(64) @block0
     value v1: Int(64) @block0
@@ -68,9 +68,9 @@ module
     Load v11 <- %1
     Load v12 <- int(0)
     LoadIndex v10 <- v11[v12]
-    Drop v11
     Load v13 <- int(1)
     Call v9 <- string("std.test.assert_eq") [v10, v13] (def=d1)
+    Drop v11
     Drop %1
     Drop %0
     Ret v9

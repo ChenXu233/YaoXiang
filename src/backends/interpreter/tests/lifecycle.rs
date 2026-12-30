@@ -208,18 +208,28 @@ fn native_ir(
     source: &str,
     signatures: &[(&'static str, &str)],
 ) -> ModuleIR {
+    native_ir_with_scope_facts(source, signatures, true)
+}
+
+fn native_ir_with_scope_facts(
+    source: &str,
+    signatures: &[(&'static str, &str)],
+    require_scope_facts: bool,
+) -> ModuleIR {
     let (result, module) = check_native_source(source, signatures);
     assert!(
         result.diagnostics.is_empty(),
         "native lifecycle source must typecheck: {:?}",
         result.diagnostics
     );
-    assert!(
-        !result.release_plan.drops.is_empty()
-            || !result.release_plan.consume_value_moves.is_empty(),
-        "native ProbeHandle scope must produce Drop facts: {:?}",
-        result.release_plan
-    );
+    if require_scope_facts {
+        assert!(
+            !result.release_plan.drops.is_empty()
+                || !result.release_plan.consume_value_moves.is_empty(),
+            "native ProbeHandle scope must produce Drop facts: {:?}",
+            result.release_plan
+        );
+    }
     AstToIrGenerator::new_with_type_result(
         &result,
         ModuleRegistry::with_std(),
@@ -242,6 +252,13 @@ fn native_module(
     signatures: &[(&'static str, &str)],
 ) -> BytecodeModule {
     native_bytecode(native_ir(source, signatures))
+}
+
+fn native_module_without_scope_facts(
+    source: &str,
+    signatures: &[(&'static str, &str)],
+) -> BytecodeModule {
+    native_bytecode(native_ir_with_scope_facts(source, signatures, false))
 }
 
 fn native_interpreter() -> Interpreter {
@@ -2735,9 +2752,18 @@ fn assert_aggregate_field_read_counts(
     expected_dups: usize,
     expected_drops: usize,
 ) {
-    let _counter_guard = lock_counters(1);
     let module = native_module(source, DUP_DROP_SIGNATURES);
-    let execution = native_interpreter().execute_module(&module);
+    assert_aggregate_field_read_counts_from_module(&module, source, expected_dups, expected_drops);
+}
+
+fn assert_aggregate_field_read_counts_from_module(
+    module: &BytecodeModule,
+    source: &str,
+    expected_dups: usize,
+    expected_drops: usize,
+) {
+    let _counter_guard = lock_counters(1);
+    let execution = native_interpreter().execute_module(module);
     assert!(
         execution.is_ok(),
         "aggregate field read source must execute: {execution:?} for source: {source}"
@@ -2863,6 +2889,38 @@ fn test_native_tuple_index_read_dups_for_call_argument() {
 
     // Act & Assert
     assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
+fn test_native_call_result_field_read_dups_for_assignment() {
+    // Arrange: 临时调用结果的字段读取没有变量根，仍须按字段契约隐式 Dup（RFC-009 §1.2/§1.3）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Holder: Type = { inner: ProbeHandle, }
+        make: () -> Holder = { return Holder(ProbeHandle(1)) }
+        main: () -> Void = { x = make().inner; return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
+fn test_native_call_result_field_read_dups_for_call_argument() {
+    // Arrange: 临时调用结果的字段读取按值传参，Dup 必须早于临时基值的释放（RFC-009 §1.2）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        Holder: Type = { inner: ProbeHandle, }
+        make: () -> Holder = { return Holder(ProbeHandle(1)) }
+        take: (p: ProbeHandle) -> Void = { return }
+        main: () -> Void = { take(make().inner); return }
+        main()
+    "#;
+    let module = native_module_without_scope_facts(source, DUP_DROP_SIGNATURES);
+
+    // Act & Assert
+    assert_aggregate_field_read_counts_from_module(&module, source, 1, 2);
 }
 
 #[test]

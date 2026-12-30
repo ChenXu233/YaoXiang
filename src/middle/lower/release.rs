@@ -80,6 +80,29 @@ pub(in crate::middle) fn plan_value_releases(
             {
                 continue;
             }
+            // 字段/下标读取的结果是基值的别名：基值必须活到该别名的后续使用完成，
+            // 否则释放插入会落在读取之后、别名消费之前（如临时结果字段的 Dup）。
+            let mut after = after;
+            if let Instruction::LoadField {
+                dst: Operand::Value(loaded),
+                ..
+            }
+            | Instruction::LoadIndex {
+                dst: Operand::Value(loaded),
+                ..
+            } = &block.instructions[after]
+            {
+                if let Some(&loaded_last) = live.last_use_in_block[index].get(&loaded.0) {
+                    if matches!(
+                        block.instructions[loaded_last],
+                        Instruction::Call { .. }
+                            | Instruction::CallVirt { .. }
+                            | Instruction::CallDyn { .. }
+                    ) {
+                        after = after.max(loaded_last);
+                    }
+                }
+            }
             let anchor = &block.instructions[after];
             if matches!(
                 anchor,

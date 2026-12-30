@@ -44,7 +44,7 @@ module
     slot[4] r : Int(64) @depth1
     slot[5] nums : Generic { name: "Vec", args: [Int(64)] } @depth1
     slot[6] moved : Generic { name: "Vec", args: [Int(64)] } @depth1
-    locals_total=10
+    locals_total=11
     values_total=81
     value v0: Int(64) @block0
     value v1: Generic { name: "String", args: [] } @block0
@@ -163,9 +163,9 @@ module
     Drop v21
     Load v24 <- %1
     LoadField v23 <- v24.1
-    Drop v24
     Load v25 <- string("Entry(String, Bool).value == true")
     Call v22 <- string("std.assert.assert") [v23, v25] (def=d1)
+    Drop v24
     Drop v25
     AllocArray v26 size=int(3), elem=int(1)
     Load v27 <- int(1)

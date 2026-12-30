@@ -2368,23 +2368,17 @@ impl OwnershipChecker {
         }
     }
 
-    /// 字段读取的 Dup 登记：沿根绑定与字段路径（含 Tuple 下标）解析值类型，
+    /// 字段读取的 Dup 登记：沿根绑定、调用结果或字段链解析值类型，
     /// 仅当该类型需要显式/派生 Dup 调用时登记；其余回退模块命名空间路径。
     fn record_field_access_dup_site(
         &mut self,
         expr: &Expr,
         span: Span,
     ) {
-        if let Expr::FieldAccess {
-            expr: base, field, ..
-        } = expr
-        {
-            if let Some((root, mut path)) = Self::receiver_root_and_path(base) {
-                path.push(field.clone());
-                if let Some(ty) = self.lookup_var_path_type(&root, &path) {
-                    self.record_dup_site_type(ty, span);
-                    return;
-                }
+        if matches!(expr, Expr::FieldAccess { .. }) {
+            if let Some(ty) = self.lookup_expr_value_type(expr) {
+                self.record_dup_site_type(ty, span);
+                return;
             }
         }
         self.record_namespace_dup_site(expr, span);
@@ -2417,10 +2411,7 @@ impl OwnershipChecker {
         let Ok(i) = usize::try_from(*i) else {
             return;
         };
-        let Some((root, path)) = Self::receiver_root_and_path(base) else {
-            return;
-        };
-        let Some(mut ty) = self.lookup_var_path_type(&root, &path) else {
+        let Some(mut ty) = self.lookup_expr_value_type(base) else {
             return;
         };
         while let MonoType::Ref { inner, .. } = &ty {
@@ -2849,6 +2840,79 @@ impl OwnershipChecker {
             };
         }
         Some(cur)
+    }
+
+    /// 表达式值类型：变量/字段/解引用链沿既有根路径解析，调用结果取调用点
+    /// 单态化返回类型；字段与常量元组下标可继续在这两类结果上解析。
+    fn lookup_expr_value_type(
+        &self,
+        expr: &Expr,
+    ) -> Option<MonoType> {
+        if let Some((root, path)) = Self::receiver_root_and_path(expr) {
+            return self.lookup_var_path_type(&root, &path);
+        }
+        match expr {
+            Expr::Call { span, .. } => self
+                .call_ownership
+                .get(span)
+                .and_then(|call| call.result_type.clone()),
+            Expr::FieldAccess {
+                expr: base, field, ..
+            } => {
+                let mut cur = self.lookup_expr_value_type(base)?;
+                let env_ptr = self.env?;
+                let env = unsafe { &*env_ptr };
+                while let MonoType::Ref { inner, .. } = &cur {
+                    cur = inner.as_ref().clone();
+                }
+                match &cur {
+                    MonoType::Generic { name, args } if name == "Tuple" => {
+                        Some(args.get(field.parse::<usize>().ok()?)?.clone())
+                    }
+                    MonoType::Generic { name, args } => {
+                        let poly = env.types.get_by_identity(name)?;
+                        let MonoType::Struct(structure) = &poly.body else {
+                            return None;
+                        };
+                        let resolved = MonoType::Struct(
+                            crate::frontend::core::types::mono::instantiate_struct(structure, args),
+                        );
+                        resolve_field(&resolved, &env.types, field).map(|(_, ty)| ty)
+                    }
+                    _ => resolve_field(&cur, &env.types, field).map(|(_, ty)| ty),
+                }
+            }
+            Expr::UnOp {
+                op: crate::ast::UnOp::Deref,
+                expr: inner,
+                ..
+            } => {
+                let mut ty = self.lookup_expr_value_type(inner)?;
+                while let MonoType::Ref { inner, .. } = &ty {
+                    ty = inner.as_ref().clone();
+                }
+                Some(ty)
+            }
+            Expr::Index {
+                expr: base, index, ..
+            } => {
+                let Expr::Lit(crate::frontend::core::lexer::tokens::Literal::Int(i), _) =
+                    index.as_ref()
+                else {
+                    return None;
+                };
+                let i = usize::try_from(*i).ok()?;
+                let mut ty = self.lookup_expr_value_type(base)?;
+                while let MonoType::Ref { inner, .. } = &ty {
+                    ty = inner.as_ref().clone();
+                }
+                match &ty {
+                    MonoType::Generic { name, args } if name == "Tuple" => args.get(i).cloned(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// #315：方法调用接收者签名解析（#290 F4 路线 A 最小管道）

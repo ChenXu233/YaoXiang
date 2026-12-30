@@ -377,8 +377,8 @@ module
     Load v83 <- %0
     Load v84 <- int(0)
     LoadIndex v82 <- v83[v84]
-    Drop v83
     Call v80 <- string("describe") [v82] (def=d7)
+    Drop v83
     Load v81 <- string("Woof")
     Eq v79 <- v80, v81
     Drop v80
@@ -389,8 +389,8 @@ module
     Load v91 <- %0
     Load v92 <- int(1)
     LoadIndex v90 <- v91[v92]
-    Drop v91
     Call v88 <- string("describe") [v90] (def=d7)
+    Drop v91
     Load v89 <- string("Meow")
     Eq v87 <- v88, v89
     Drop v88

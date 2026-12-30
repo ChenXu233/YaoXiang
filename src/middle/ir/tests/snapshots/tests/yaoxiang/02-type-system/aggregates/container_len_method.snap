@@ -528,8 +528,8 @@ module
     Drop v148
     Load v154 <- %6
     LoadField v153 <- v154.1
-    Drop v154
     Call v151 <- string("std.string.len") [v153] (def=d0)
+    Drop v154
     Load v152 <- int(3)
     Eq v150 <- v151, v152
     Load v155 <- string("Struct field String len returns its code point count")
@@ -599,8 +599,8 @@ module
     Drop v197
     Load v203 <- %8
     LoadField v202 <- v203.1
-    Drop v203
     Call v200 <- string("std.string.len") [v202] (def=d0)
+    Drop v203
     Load v201 <- int(2)
     Eq v199 <- v200, v201
     Load v204 <- string("Tuple field String len counts UTF-8 code points")
