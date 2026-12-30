@@ -154,25 +154,27 @@ impl AstToIrGenerator {
     ) {
         for (i, param) in env_params.iter().enumerate() {
             // #609：curry 层的形参类型同样随绑定走（声明注解是本层唯一来源）。
-            self.register_local_with_type(&param.name, i, param.ty.clone().map(MonoType::from));
+            let ty = param.ty.as_ref().map(|t| self.lower_ast_type(t));
+            self.register_local_with_type(&param.name, i, ty.clone());
             self.note_slot_quantity(&param.name, param.quantity);
             if param.ty.is_some() {
                 self.note_slot_declared_name(&param.name, Some(param.name.clone()));
             }
-            if let Some(ty) = param.ty.clone().map(MonoType::from) {
+            if let Some(ty) = ty {
                 self.note_slot_type(i, ty);
             }
         }
         for (i, param) in layer_params.iter().enumerate() {
             let slot = env_count + i;
-            self.register_local_with_type(&param.name, slot, param.ty.clone().map(MonoType::from));
+            let ty = param.ty.as_ref().map(|t| self.lower_ast_type(t));
+            self.register_local_with_type(&param.name, slot, ty.clone());
             self.note_slot_quantity(&param.name, param.quantity);
             if param.ty.is_some() {
                 self.note_slot_declared_name(&param.name, Some(param.name.clone()));
             }
             // #600：层形参的声明类型落到槽位事实（占位不入值表）——最内层体里
             // 对形参的读取、以及从该层捕获的 upvalue 都由此定型。
-            if let Some(ty) = param.ty.clone().map(MonoType::from) {
+            if let Some(ty) = ty {
                 self.note_slot_type(slot, ty);
             }
         }
@@ -181,13 +183,16 @@ impl AstToIrGenerator {
     /// 一层 curry 的**形参 IR 类型表**：作者标注 → `Int(64)` 占位（
     /// 长度必须与帧布局一致）。中间层、最内层与包装层返回值的 Fn 类型**共用**这一份，
     /// 于是 `MakeClosure` dst 的类型与下一层 FunctionIR 的签名逐项相等（#600）。
-    fn curry_layer_param_types(layer: &CurryLayer) -> Vec<MonoType> {
+    fn curry_layer_param_types(
+        &self,
+        layer: &CurryLayer,
+    ) -> Vec<MonoType> {
         layer
             .params
             .iter()
             .map(|p| {
-                p.ty.clone()
-                    .map(MonoType::from)
+                p.ty.as_ref()
+                    .map(|t| self.lower_ast_type(t))
                     .unwrap_or(MonoType::Int(64))
             })
             .collect()
@@ -198,10 +203,13 @@ impl AstToIrGenerator {
     ///
     /// #600 用它给包装层 `MakeClosure` 的 dst 定型——与下一层真实生成的签名逐项
     /// 一致，`CallDyn` 的被调值因此可核对。
-    fn curry_layer_fn_type(layer: &CurryLayer) -> MonoType {
+    fn curry_layer_fn_type(
+        &self,
+        layer: &CurryLayer,
+    ) -> MonoType {
         MonoType::Fn {
-            params: Self::curry_layer_param_types(layer),
-            return_type: Box::new(layer.return_type.clone().into()),
+            params: self.curry_layer_param_types(layer),
+            return_type: Box::new(self.lower_ast_type(&layer.return_type)),
         }
     }
 
@@ -255,8 +263,8 @@ impl AstToIrGenerator {
 
         // 5. 构建 FunctionIR
         // 同上——无注解参数占位而非丢弃
-        let param_types = Self::curry_layer_param_types(layer);
-        let return_type: MonoType = layer.return_type.clone().into();
+        let param_types = self.curry_layer_param_types(layer);
+        let return_type = self.lower_ast_type(&layer.return_type);
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
         let body = self.finalize_code_body(instructions, &param_types, Some(&return_type))?;
 
@@ -314,12 +322,12 @@ impl AstToIrGenerator {
         frame.next_temp = env_count + layer.params.len();
         frame.temp_high_water = env_count + layer.params.len();
 
-        let return_type: MonoType = layer.return_type.clone().into();
+        let return_type = frame.lower_ast_type(&layer.return_type);
 
         frame.generate_callable_body_ir(body, &mut instructions, constants)?;
 
         // 同上——无注解参数占位而非丢弃
-        let param_types = Self::curry_layer_param_types(layer);
+        let param_types = frame.curry_layer_param_types(layer);
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
         let body = frame.finalize_code_body(instructions, &param_types, Some(&return_type))?;
 
@@ -417,7 +425,9 @@ impl AstToIrGenerator {
                 let next_name = format!("__{}_l{}", name, i);
                 // #600：返回的闭包值类型取下一层的签名（与该层 FunctionIR 的
                 // params/return_type 同一份推导）。
-                let returned_fn_type = layers.get(i + 1).map(Self::curry_layer_fn_type);
+                let returned_fn_type = layers
+                    .get(i + 1)
+                    .map(|next| frame.curry_layer_fn_type(next));
                 frame.generate_curry_intermediate_func(
                     &func_name,
                     layer,

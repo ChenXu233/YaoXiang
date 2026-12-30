@@ -514,3 +514,60 @@ fn test_lower_union_pattern_arm_resolves_flat_scrutinee_payload_types() {
         "载荷必须按替换后的 Tuple[Int, Int] 拆成 0/1 两个字段"
     );
 }
+
+#[test]
+fn test_lower_ast_type_preserves_std_ownership_module_identity_on_fn_signature() {
+    // Arrange：经 use std.ownership.{LocalShared, Weak} 导入的句柄名在函数签名注解里
+    // 降级为 MonoType 时，必须保留 std.ownership 模块身份（RFC-009 §3.2/§3.3、02-frontend §类型身份）。
+    let source = r#"use std.ownership
+use std.ownership.{LocalShared, Weak}
+make_weak: (x: LocalShared(Int)) -> Weak(LocalShared(Int)) = {
+    return ownership.LocalShared.downgrade(&x)
+}
+"#;
+    let tokens = tokenize(source).expect("fixture must tokenize");
+    let parsed = parse_with_probe(&tokens, &SemanticProbe);
+    assert!(
+        !parsed.has_errors,
+        "fixture must parse without errors: {:?}",
+        parsed.errors
+    );
+    let mut checker = TypeChecker::new("lower_ast_type_identity");
+    let checked = checker.check_module(
+        &parsed.module,
+        &TypeLevelNamespace::scan_one(&parsed.module),
+    );
+    assert!(
+        checked.diagnostics.is_empty(),
+        "fixture must typecheck cleanly: {:?}",
+        checked.diagnostics
+    );
+
+    // Act
+    let ir = crate::middle::lower::generate_ir(&parsed.module, &checked)
+        .expect("IR lowering must succeed");
+
+    // Assert
+    let func = ir
+        .functions
+        .iter()
+        .find(|f| f.name == "make_weak")
+        .expect("make_weak FunctionIR must exist");
+    let expected_local_shared = crate::frontend::core::types::MonoType::Generic {
+        name: Nominal::item("std.ownership", "LocalShared").expect("std.ownership.LocalShared"),
+        args: vec![crate::frontend::core::types::MonoType::Int(64)],
+    };
+    let expected_weak = crate::frontend::core::types::MonoType::Generic {
+        name: Nominal::item("std.ownership", "Weak").expect("std.ownership.Weak"),
+        args: vec![expected_local_shared.clone()],
+    };
+    assert_eq!(
+        func.params,
+        vec![expected_local_shared],
+        "parameter annotation must carry std.ownership module identity"
+    );
+    assert_eq!(
+        func.return_type, expected_weak,
+        "return annotation must carry std.ownership module identity"
+    );
+}

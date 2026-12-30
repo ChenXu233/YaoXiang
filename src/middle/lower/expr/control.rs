@@ -633,7 +633,7 @@ impl AstToIrGenerator {
                     let Some(pos) = decl_fields.iter().position(|f| &f.name == fname) else {
                         return Err(unsupported(fname));
                     };
-                    let template_ty = MonoType::from(decl_fields[pos].ty.clone());
+                    let template_ty = self.lower_ast_type(&decl_fields[pos].ty);
                     let field_ty = if type_param_names.is_empty() || type_args.is_empty() {
                         template_ty
                     } else {

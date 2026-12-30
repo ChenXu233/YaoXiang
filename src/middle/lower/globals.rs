@@ -65,7 +65,7 @@ impl AstToIrGenerator {
             }
             let ty = type_annotation
                 .as_ref()
-                .map(|t| MonoType::from(t.clone()))
+                .map(|t| self.lower_ast_type(t))
                 .unwrap_or(MonoType::Int(64));
             // 名字已限定（多文件）时布局键用限定名，否则用裸名
             let key = match &self.module_key {
@@ -308,7 +308,7 @@ impl AstToIrGenerator {
         constants: &mut Vec<ConstValue>,
     ) -> Result<Option<FunctionIR>, Diagnostic> {
         let var_type = type_annotation
-            .map(|t| (*t).clone().into())
+            .map(|t| self.lower_ast_type(t))
             .unwrap_or(MonoType::Int(64));
 
         // T3：槽位已在 register_global_slots 预分配（前向引用需要），此处取回。
@@ -444,7 +444,8 @@ impl AstToIrGenerator {
             });
 
             // #609：声明类型随形参绑定登记（体内 `Var` 的类型查询优先取它）。
-            frame.register_local_with_type(&param.name, i, param.ty.clone().map(MonoType::from));
+            let param_ty = param.ty.as_ref().map(|t| frame.lower_ast_type(t));
+            frame.register_local_with_type(&param.name, i, param_ty);
             if param.ty.is_some() {
                 frame.note_slot_declared_name(&param.name, Some(param.name.clone()));
             }
@@ -470,11 +471,11 @@ impl AstToIrGenerator {
         // 收尾单点：值类型 → 块切分 → 槽分配 → 预算闸（E3014，带 span）→ 取表
         let param_types: Vec<MonoType> = params
             .iter()
-            .filter_map(|p| p.ty.clone())
-            .map(|t| t.into())
+            .filter_map(|p| p.ty.as_ref())
+            .map(|t| frame.lower_ast_type(t))
             .collect();
         // 解析返回类型
-        let ret_type: MonoType = return_type.clone().into();
+        let ret_type = frame.lower_ast_type(return_type);
         let body = frame.finalize_code_body(instructions, &param_types, Some(&ret_type))?;
 
         let func_ir = FunctionIR {

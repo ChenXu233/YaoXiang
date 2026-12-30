@@ -202,7 +202,7 @@ impl AstToIrGenerator {
                 .as_ref()
                 .and_then(|(ps, _)| ps.get(i).cloned())
                 .or_else(|| (declared.len() == params.len()).then(|| declared[i].1.clone()))
-                .or_else(|| p.ty.clone().map(MonoType::from));
+                .or_else(|| p.ty.as_ref().map(|t| self.lower_ast_type(t)));
             param_types.push(declared_ty.clone().unwrap_or(MonoType::Int(64)));
             param_slot_types.push(declared_ty);
         }

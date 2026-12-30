@@ -225,8 +225,8 @@ impl AstToIrGenerator {
             .filter(|p| !generic.iter().any(|g| g.name == p.name))
             .map(|p| {
                 let ty =
-                    p.ty.clone()
-                        .map(MonoType::from)
+                    p.ty.as_ref()
+                        .map(|t| self.lower_ast_type(t))
                         .unwrap_or_else(|| MonoType::Int(64));
                 (p.name.clone(), ty)
             })
@@ -370,7 +370,7 @@ impl AstToIrGenerator {
             .map(|(i, p)| {
                 p.ty.clone()
                     .or_else(|| declared.get(i).and_then(|d| d.ty.clone()))
-                    .map(MonoType::from)
+                    .map(|t| self.lower_ast_type(&t))
             })
             .collect()
     }

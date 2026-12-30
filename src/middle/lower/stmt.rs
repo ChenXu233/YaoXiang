@@ -59,12 +59,12 @@ impl AstToIrGenerator {
                 let params: Vec<MonoType> = signature
                     .iter()
                     .map(|p| {
-                        p.ty.as_ref()
-                            .map(|t| t.clone().into())
-                            .unwrap_or(MonoType::MetaType {
+                        p.ty.as_ref().map(|t| self.lower_ast_type(t)).unwrap_or(
+                            MonoType::MetaType {
                                 universe_level: UniverseLevel::type1(),
                                 type_params: Vec::new(),
-                            })
+                            },
+                        )
                     })
                     .collect();
                 let return_type = MonoType::MetaType {
@@ -190,7 +190,7 @@ impl AstToIrGenerator {
                                     .into_iter()
                                     .map(|f| TypeDeclField {
                                         name: f.name.clone(),
-                                        ty: f.ty.clone().into(),
+                                        ty: self.lower_ast_type(&f.ty),
                                         quantity: f.quantity,
                                         is_mut: f.is_mut,
                                         has_default: f.default.is_some(),
@@ -548,7 +548,7 @@ impl AstToIrGenerator {
 
         // 解析返回类型
         let return_type = if let ast::Type::Fn { return_type, .. } = method_type {
-            (**return_type).clone().into()
+            self.lower_ast_type(return_type)
         } else {
             // 非函数类型，报错
             return Err(ErrorCodeDefinition::ir_internal_error(&format!(
@@ -666,8 +666,8 @@ impl AstToIrGenerator {
 
         // 阶段3修复：改进返回类型解析，更好地与类型检查集成
         let return_type = match type_annotation {
-            Some(ast::Type::Fn { return_type, .. }) => (**return_type).clone().into(),
-            Some(ty) => ty.clone().into(),
+            Some(ast::Type::Fn { return_type, .. }) => self.lower_ast_type(return_type),
+            Some(ty) => self.lower_ast_type(ty),
             None => MonoType::Void,
         };
 
@@ -740,16 +740,16 @@ impl AstToIrGenerator {
                 }) => ann_params
                     .iter()
                     .map(|p| {
-                        p.ty.clone()
-                            .map(MonoType::from)
+                        p.ty.as_ref()
+                            .map(|t| frame.lower_ast_type(t))
                             .unwrap_or(MonoType::Int(64))
                     })
                     .collect(),
                 _ => params
                     .iter()
                     .map(|p| {
-                        p.ty.clone()
-                            .map(MonoType::from)
+                        p.ty.as_ref()
+                            .map(|t| frame.lower_ast_type(t))
                             .unwrap_or(MonoType::Int(64))
                     })
                     .collect(),
@@ -1088,10 +1088,10 @@ impl AstToIrGenerator {
                 // 槽位；泛型参数保留给单态化替换。
                 let known_type = type_annotation
                     .as_ref()
-                    .map(|annotation| MonoType::from(annotation.clone()))
+                    .map(|annotation| self.lower_ast_type(annotation))
                     .or_else(|| initializer.and_then(|expr| self.expr_value_type(expr)));
                 if let Some(type_ann) = type_annotation {
-                    let mono: MonoType = type_ann.clone().into();
+                    let mono = self.lower_ast_type(type_ann);
                     let type_name = mono.type_name();
                     self.local_var_types.insert(name.clone(), type_name.clone());
                     if mono.is_constraint() {
@@ -1140,7 +1140,7 @@ impl AstToIrGenerator {
                     // #299 §2：字面量上下文落点——Array 注解直接作用于 List 字面量时，
                     // 生成定长数组构造而非 List。禁止隐式 List→Array 转换：仅字面量种子直接落 Array。
                     if let (Some(ann), ast::Expr::List(elems, lit_span)) = (type_annotation, expr) {
-                        let mono: MonoType = ann.clone().into();
+                        let mono = self.lower_ast_type(ann);
                         if mono.is_array() {
                             let mut elem_regs = Vec::with_capacity(elems.len());
                             for elem in elems {

@@ -637,6 +637,21 @@ impl AstToIrGenerator {
         written_identity(self.type_result.as_deref(), written)
     }
 
+    /// `ast::Type` → 带模块身份的 `MonoType`（L3 注解降级的唯一入口）。
+    ///
+    /// 先由 `MonoType::from` 完成语法形态转换，再经 `resolve_nominal_identities`
+    /// 与 [`Self::nominal_for_written`] 把可见的模块化写名解析为真实身份；无条目写名
+    /// （平坦用户类型、内建类型、泛型形参）保持平路径，不伪造模块键。
+    pub(super) fn lower_ast_type(
+        &self,
+        ty: &crate::ast::Type,
+    ) -> MonoType {
+        let mono = MonoType::from(ty.clone());
+        crate::frontend::core::types::substitute::resolve_nominal_identities(&mono, &|written| {
+            self.nominal_for_written(written)
+        })
+    }
+
     /// 按**登记身份**取和类型变体表（**唯一入口**）。
     ///
     /// 表键 = 类型身份，这里只按身份命中：找不到就是没有——不回退名字、不按裸名
