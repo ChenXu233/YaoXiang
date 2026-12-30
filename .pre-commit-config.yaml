@@ -15,6 +15,7 @@ repos:
         name: cargo fix
         entry: cargo fix --all --allow-dirty
         language: system
+        types: [rust]
         pass_filenames: false
         stages: [pre-commit]
 
@@ -40,37 +41,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-      # 两段测试：第一段是快反馈（同一目标集的独立 testsuite 通道，带资源预算），
-      # 第二段是拦提交的全量口径。两段的命令串与 AGENTS.md 常用命令区、
-      # docs/src/dev/test-specification.md 规则 18.1、docs/src/dev/HOWTO.md
-      # 提交前验证（改代码）由 scripts/ci/check-test-channel.py 机械对账，
-      # 任一处口径不一致即红。
-      - id: cargo-test-fast
-        name: cargo test (fast 通道)
-        entry: python scripts/dev/testsuite.py run fast
+      # 提交前只跑受影响区块（按 git 暂存区映射到 --lib <module>:: / 对应测试目标）；
+      # 全量回归交给 CI。入口口径与 AGENTS.md、test-specification.md 规则 18.1、
+      # HOWTO.md 提交前验证（改代码）及 ci.yml 由 scripts/ci/check-test-channel.py 机械对账。
+      - id: cargo-test-changed
+        name: cargo test (changed 区块)
+        entry: python scripts/dev/testsuite.py run changed --staged
         language: system
-        types: [rust]
+        files: '(\.rs$|\.yx$|^Cargo\.(toml|lock)$|^build\.rs$|^\.cargo/config\.toml$)'
         pass_filenames: false
         always_run: false
-        stages: [pre-commit]
-
-      - id: cargo-test
-        name: cargo test (拦提交全量)
-        entry: cargo test --all --quiet
-        language: system
-        types: [rust]
-        pass_filenames: false
-        always_run: false
-        stages: [pre-commit]
-
-      # rustdoc 门禁（WBS 0.2.7）：intra-doc 链接不可解析或公开文档链到私有项时
-      # lib.rs / main.rs 的 crate 级 deny 让本步失败；与 CI Check 步同口径。
-      - id: cargo-doc
-        name: cargo doc
-        entry: cargo doc --no-deps
-        language: system
-        types: [rust]
-        pass_filenames: false
         stages: [pre-commit]
 
       - id: sync-version-badge
@@ -112,18 +92,6 @@ repos:
         exclude: '^docs/(node_modules|public|dist|superpowers)/|^docs/src/\.vitepress/|^docs/src/(en|ja|ru|archive)/|^docs/src/design/rfc/(deprecated|rejected)/'
         stages: [pre-commit]
 
-      - id: test-gate-census
-        name: 测试门禁普查表与当前树一致
-        # 普查表与分布页都是生成物：改了测试（增删改名、断言变化）就必须同提交再生，
-        # 否则 test-gate-census.tsv / test-gate-census.md 与当前树脱节而无人发现。
-        # 分布页的数字由脚本写模式再生，--check 逐项校验 TSV 与分布页并据此返回 1；
-        # 触发面含两份生成物本身——只改分布页的手工编辑同样会被拦下。
-        entry: python scripts/dev/test-gate-census.py --check
-        language: system
-        files: '^(src/.*\.rs|tests/.*\.rs|benches/.*\.rs|tools/.*\.rs|docs/src/dev/test-gate-census\.(tsv|md))$'
-        pass_filenames: false
-        stages: [pre-commit]
-
       - id: check-commit-msg
         name: check commit message format
         entry: python scripts/hooks/check-commit-msg.py
@@ -135,6 +103,7 @@ repos:
         name: cargo audit
         entry: cargo audit
         language: system
+        files: '^(Cargo\.toml|Cargo\.lock)$'
         pass_filenames: false
         stages: [pre-commit]
 

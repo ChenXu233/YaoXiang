@@ -1,6 +1,6 @@
 #[path = "integration/backends.rs"]
 mod backends;
-#[path = "integration/check.rs"]
+#[path = "integration/check/mod.rs"]
 mod check;
 #[path = "integration/codegen.rs"]
 mod codegen;
@@ -41,7 +41,7 @@ mod multifile;
 mod named_args_native;
 
 /// RFC-018 AOT-0/AOT-1：原生构建、诊断与失败原子性
-#[path = "integration/native_aot.rs"]
+#[path = "integration/native_aot/mod.rs"]
 mod native_aot;
 
 /// RFC-039 P2 漏洞专门判据：证明义务静默丢弃（先红后绿）

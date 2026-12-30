@@ -1,0 +1,785 @@
+//! CLI `yaoxiang check` 命令集成测试
+//!
+//! 测试 `check` 子命令对 .yx 文件的类型检查功能。
+//! 覆盖正常文件、错误文件和无文件输入三种场景。
+//!
+//! 规范来源：
+//! - RFC-029f: 编译目标角色语义（声明面入口存在性检查，#388 定案）
+//! - RFC-029 / RFC-015: 模块发现与导入解析（E5001/E5003）
+//! - RFC-014: 包管理系统（vendor 依赖布局）
+
+#![cfg(feature = "cli")]
+
+use std::path::PathBuf;
+use std::process::Command;
+use tempfile::TempDir;
+use yaoxiang::util::diagnostic::run_check_command_once;
+
+/// 在临时目录中创建 .yx 源文件
+fn create_yx_file(
+    dir: &TempDir,
+    name: &str,
+    content: &str,
+) -> PathBuf {
+    let path = dir.path().join(name);
+    std::fs::write(&path, content).expect("Failed to write test file");
+    path
+}
+
+/// 创建一个临时目录
+fn temp_dir() -> TempDir {
+    TempDir::new().expect("Failed to create temp dir")
+}
+
+#[allow(clippy::ptr_arg)]
+/// 辅助：对单个文件运行 check，返回 Ok(error_count) 或 Err
+fn check_file(path: &PathBuf) -> Result<usize, anyhow::Error> {
+    // #321 M2：run_check_command_once 返回 (error_count, warning_count)，
+    // 本辅助仅关心错误数
+    run_check_command_once(
+        std::slice::from_ref(path),
+        &[],
+        &[],   // allow — issue #499（不带 --allow 的既有口径）
+        false, // json
+        false, // use_colors
+        true,  // no_progress — 抑制进度输出
+        false, // deny_shadowing
+        None,  // verify — 使用默认档位（L1）
+    )
+    .map(|(errors, _warnings)| errors)
+}
+
+// 正常路径：无错误的 .yx 文件
+
+#[test]
+fn test_check_valid_file() {
+    let dir = temp_dir();
+    let file = create_yx_file(&dir, "valid.yx", r#"main = () => { x = 42; print(x) }"#);
+    let result = check_file(&file);
+    assert!(result.is_ok(), "Valid file should pass check");
+    assert_eq!(result.unwrap(), 0, "Valid file should report 0 errors");
+}
+
+#[test]
+fn test_check_module_import() {
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "import.yx",
+        r#"use std.io; main = () => { io.println("ok") }"#,
+    );
+    let result = check_file(&file);
+    assert!(result.is_ok(), "File with module import should pass check");
+    assert_eq!(result.unwrap(), 0);
+}
+
+#[test]
+fn test_check_complex_program() {
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "complex.yx",
+        r#"
+use std.list
+
+main = () => {
+    mut xs = [1, 2, 3]
+    ys = list.map(xs, (x) => x * 2)
+    print(ys)
+}
+"#,
+    );
+    let result = check_file(&file);
+    assert!(result.is_ok(), "Complex program should pass check");
+    assert_eq!(result.unwrap(), 0);
+}
+
+// 错误路径：有类型错误的 .yx 文件
+#[test]
+fn test_check_syntax_error() {
+    // Arrange（4.10.1 + 4.2.5 显式翻转）：语法错误不再整体硬中止——rust
+    // 式收集语义下 parse 诊断（E0012）计入错误数；旧断言「parse 阶段返回
+    // Err」钉的是已修复的怪癖
+    let dir = temp_dir();
+    let file = create_yx_file(&dir, "syntax_error.yx", r#"main = () => { x =  }"#);
+
+    // Act
+    let result = check_result(&file);
+
+    // Assert
+    let codes = error_codes(&result);
+    assert!(
+        codes.contains(&"E0012".to_string()),
+        "语法错误必须以 E0012 进收集通道: {codes:?}"
+    );
+    assert!(
+        result.error_count >= 1,
+        "语法错误计入错误数（非零退出的依据）: {}",
+        result.error_count
+    );
+}
+
+#[test]
+fn test_check_type_mismatch() {
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "type_error.yx",
+        r#"main = () => { x: Int = "hello" }"#,
+    );
+    let result = check_file(&file);
+    assert!(result.is_ok(), "check should not panic on type errors");
+    let error_count = result.unwrap();
+    assert!(
+        error_count > 0,
+        "Type mismatch file should report errors > 0"
+    );
+}
+
+#[test]
+fn test_check_undeclared_variable() {
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "undeclared.yx",
+        r#"main = () => { x = undefined_var }"#,
+    );
+    let result = check_file(&file);
+    assert!(result.is_ok(), "check should not panic on undeclared var");
+    let error_count = result.unwrap();
+    assert!(
+        error_count > 0,
+        "Undeclared variable should report errors > 0"
+    );
+}
+
+// 边界情况：空输入 / 路径不存在
+
+#[test]
+fn test_check_nonexistent_file() {
+    let result = check_file(&PathBuf::from("nonexistent_file.yx"));
+    assert!(result.is_err(), "Non-existent file should return error");
+}
+
+#[test]
+fn test_check_file_no_yx_extension() {
+    let dir = temp_dir();
+    let file = create_yx_file(&dir, "hello.txt", "main = () => { print(42) }");
+    let result = check_file(&file);
+    // 非 .yx 文件路径会被 collect_yx_files_from_paths 过滤掉，返回 "No .yx files found"
+    assert!(
+        result.is_err(),
+        "Non-yx file path should produce error (no .yx files found)"
+    );
+}
+
+// issue #242：std 导出签名解析为真实 MonoType — 精确类型检查 std 调用
+
+#[test]
+fn test_check_std_call_wrong_arg_type_rejected() {
+    // Arrange - write_file 签名为 (path: String, content: String) -> Bool
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "std_wrong_args.yx",
+        "use std.io.{write_file}\nmain = () => {\n    write_file(123, 456)\n}\n",
+    );
+
+    // Act
+    let result = check_file(&file);
+
+    // Assert - Int 实参对 String 形参应报类型错误
+    assert!(result.is_ok(), "check should not panic on type errors");
+    assert!(
+        result.unwrap() > 0,
+        "write_file(123, 456) should report type errors > 0"
+    );
+}
+
+#[test]
+fn test_check_std_whole_module_qualified_call_rejected() {
+    // Arrange - 整体导入后限定调用同样走精确签名
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "std_qualified_wrong.yx",
+        "use std.io\nmain = () => {\n    io.write_file(123, 456)\n}\n",
+    );
+
+    // Act
+    let result = check_file(&file);
+
+    // Assert
+    assert!(result.is_ok(), "check should not panic on type errors");
+    assert!(
+        result.unwrap() > 0,
+        "io.write_file(123, 456) should report type errors > 0"
+    );
+}
+
+#[test]
+fn test_check_std_call_correct_args_accepted() {
+    // Arrange - 参数类型正确的 write_file 调用（#104 后 write_file 在 std.fs）
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "std_correct.yx",
+        "use std.fs.{write_file}\nmain = () => {\n    write_file(\"a.txt\", \"hello\")\n}\n",
+    );
+
+    // Act
+    let result = check_file(&file);
+
+    // Assert - 精确检查不应误报正确调用
+    assert!(result.is_ok(), "Valid std call should pass check");
+    assert_eq!(
+        result.unwrap(),
+        0,
+        "write_file(String, String) should report 0 errors"
+    );
+}
+
+#[test]
+fn test_check_std_generic_higher_order_accepted() {
+    // Arrange - [T] 泛型前缀签名（list.map）+ 闭包实参
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "std_map.yx",
+        "use std.list\nmain = () => {\n    mut xs = [1, 2, 3]\n    ys = list.map(xs, (x) => x * 2)\n    print(ys)\n}\n",
+    );
+
+    // Act
+    let result = check_file(&file);
+
+    // Assert - 泛型绑定变量与闭包 Fn unify 不应误报
+    assert!(result.is_ok(), "list.map with closure should pass check");
+    assert_eq!(
+        result.unwrap(),
+        0,
+        "list.map(xs, closure) should report 0 errors"
+    );
+}
+
+#[test]
+fn test_check_std_optional_param_both_arities_accepted() {
+    // Arrange - (cond: Bool, ?msg: String) 可选参数的两种调用
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "std_assert.yx",
+        "use std.assert.{assert}\nmain = () => {\n    assert(1 > 0)\n    assert(1 > 0, \"must hold\")\n}\n",
+    );
+
+    // Act
+    let result = check_file(&file);
+
+    // Assert - 1 参（宽容路径）与 2 参（精确路径）都应通过
+    assert!(result.is_ok(), "assert with 1 or 2 args should pass check");
+    assert_eq!(
+        result.unwrap(),
+        0,
+        "assert optional param calls should report 0 errors"
+    );
+}
+
+#[test]
+fn test_check_std_result_return_accepted() {
+    // Arrange - parse_int 返回 Result(Int, Error)
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "std_result.yx",
+        "use std.string.{parse_int}\nuse std.io\nmain = () => {\n    r = parse_int(\"42\")\n    io.println(r)\n}\n",
+    );
+
+    // Act
+    let result = check_file(&file);
+
+    // Assert - 结构化 Result 返回类型的正确使用应通过
+    assert!(result.is_ok(), "parse_int correct usage should pass check");
+    assert_eq!(
+        result.unwrap(),
+        0,
+        "parse_int(\"42\") should report 0 errors"
+    );
+}
+
+// 多文件项目：check 与 run 必须走同一条编译路径（F1 回归守卫）
+
+/// 在临时目录创建含 `yaoxiang.toml` 的项目，返回项目根目录。
+fn create_project(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new().expect("Failed to create temp dir");
+    std::fs::write(
+        dir.path().join("yaoxiang.toml"),
+        "[package]\nname = \"proj\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("Failed to write manifest");
+    for (name, content) in files {
+        let path = dir.path().join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("Failed to create parent dirs");
+        }
+        std::fs::write(&path, content).expect("Failed to write source file");
+    }
+    dir
+}
+
+/// 检查单个文件并返回聚合结果（用于断言错误码）。
+fn check_result(path: &PathBuf) -> yaoxiang::util::diagnostic::CheckResult {
+    // 默认编译闸门：本文件的断言只看诊断码，不涉 [mono] 配置面
+    yaoxiang::util::diagnostic::check_files_with_diagnostics(
+        std::slice::from_ref(path),
+        yaoxiang::frontend::config::CompileConfig::default(),
+    )
+    .expect("check should not fail at parse stage")
+}
+
+fn error_codes(result: &yaoxiang::util::diagnostic::CheckResult) -> Vec<String> {
+    result
+        .diagnostics
+        .iter()
+        .filter(|d| {
+            matches!(
+                d.diagnostic.severity,
+                yaoxiang::util::diagnostic::Severity::Error
+            )
+        })
+        .map(|d| d.diagnostic.code.clone())
+        .collect()
+}
+
+#[test]
+fn test_check_multifile_project_matches_run() {
+    // Arrange - 跨文件导入的合法项目：check 与 run 结论必须一致
+    let dir = create_project(&[
+        ("lib.yx", "add_one: (x: Int) -> Int = (x) => x + 1\n"),
+        (
+            "main.yx",
+            "use std.assert\nuse lib.{add_one}\n\nmain = () => {\n    assert.assert(add_one(41) == 42, \"ok\")\n}\n",
+        ),
+    ]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let checked = check_file(&main);
+
+    // Assert - 此前 check 逐文件独立编译，报假错 E1001 unknown variable
+    assert!(
+        checked.is_ok(),
+        "check on a valid multifile project should not fail: {checked:?}"
+    );
+    assert_eq!(
+        checked.unwrap(),
+        0,
+        "check must agree with run: valid project has 0 errors"
+    );
+    yaoxiang::run_project(&main).expect("run should succeed on the same project");
+}
+
+/// 值绑定 main 是合法入口（#388 定案）：check 必须与 run 同判 0 错误。
+///
+/// 此前 check_project 不做入口检查，入口语义只活在 run 路径——check 对
+/// 入口问题永远沉默，与「check 与 run 走同一条编译路径」的目标相悖。
+#[test]
+fn test_check_bin_value_main_agrees_with_run() {
+    // Arrange - Bin 项目，入口为无注解块值 main（初始化期求值即执行）
+    let dir = create_project(&[("main.yx", "main = { }\n")]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let checked = check_file(&main);
+
+    // Assert - check 0 错误，run 同项目亦成功
+    assert!(
+        checked.is_ok(),
+        "check on value-main project should not fail: {checked:?}"
+    );
+    assert_eq!(
+        checked.unwrap(),
+        0,
+        "value main is a legal entry: check must report 0 errors"
+    );
+    yaoxiang::run_project(&main).expect("run should succeed on the same project");
+}
+
+/// Bin 项目缺 main：check 必须与 run 同报 E3020。
+///
+/// 此前 run 报 E3020 而 check 报 0 错——入口检查只活在 compile_project。
+/// 判据是 manifest 声明面（`[[bin]].path` / `[run].main`，#388），故夹具
+/// 显式声明 bin。
+#[test]
+fn test_check_missing_main_reports_e3020() {
+    // Arrange - 声明面入口文件只有函数定义、无 main
+    let dir = create_project(&[
+        (
+            "yaoxiang.toml",
+            "[package]\nname = \"proj\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"app\"\npath = \"main.yx\"\n",
+        ),
+        ("main.yx", "helper: () -> Void = { }\n"),
+    ]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let result = check_result(&main);
+
+    // Assert
+    let codes = error_codes(&result);
+    assert!(
+        codes.contains(&"E3020".to_string()),
+        "check must agree with run: missing main should report E3020, got {codes:?}"
+    );
+}
+
+/// 项目内某文件语法错误：check 不再整体中止——带病文件的 parse 诊断与
+/// 导入方的模块未找到一次性收齐（rust 式收集语义，
+/// 2026-10-09 用户裁决），错误计数非零。
+#[test]
+fn test_check_multifile_parse_error_collects_all_errors() {
+    // Arrange - lib.yx 语法错误（E0012 族 parse 失败），main 导入它
+    let dir = create_project(&[
+        ("lib.yx", "let = ;\n"),
+        ("main.yx", "use lib.{x}\nmain: () -> Void = {}\n"),
+    ]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let result = check_result(&main);
+
+    // Assert - lib 的 parse 错误（E0012，词法/语法族 E0）与 main 的
+    // E5001 同批出现
+    let codes = error_codes(&result);
+    assert!(
+        codes.contains(&"E0012".to_string()),
+        "带病文件的 parse 诊断必须进收集结果: {codes:?}"
+    );
+    assert!(
+        codes.contains(&"E5001".to_string()),
+        "导入带病模块应报模块未找到: {codes:?}"
+    );
+    assert!(
+        result.error_count >= 2,
+        "两类错误都计入错误数（非零退出的依据）: {}",
+        result.error_count
+    );
+}
+
+/// standalone（无 manifest）单文件的相对导入解析（裁决 A）：
+/// 与 rustc 单文件 mod 解析对齐——邻旁文件沿导入者目录被发现，
+/// 不再报 E5001。
+#[test]
+fn test_check_standalone_relative_use_resolves() {
+    // Arrange - 无 manifest 的目录：a.yx 相对导入 b.yx
+    let dir = temp_dir();
+    create_yx_file(&dir, "b.yx", "f: (x: Int) -> Int = (x) => x + 1\n");
+    let main = create_yx_file(&dir, "a.yx", "use b.{f}\nmain = () => {\n    y = f(1)\n}\n");
+
+    // Act
+    let result = check_file(&main);
+
+    // Assert - 旧路径（check_single_file 单文件管线）报 E5001
+    assert!(result.is_ok(), "standalone 相对导入应正常解析: {result:?}");
+    assert_eq!(result.unwrap(), 0, "相对导入解析成功则零错误（裁决 A）");
+}
+
+/// standalone 多错误文件的收集语义（归一）：统一 Check 形态后
+/// CollectAll 全报——旧 check_single_file 走 pipeline FailFast 只报首错。
+#[test]
+fn test_check_standalone_collects_all_errors() {
+    // Arrange - 两个独立的类型错误（y 与 z）
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "multi_err.yx",
+        "x: Int = 1\ny: Int = \"s\"\nz: Bool = 42\nmain: () -> Void = {}\n",
+    );
+
+    // Act
+    let result = check_result(&file);
+
+    // Assert - y 与 z 的 E1002 都在
+    let codes = error_codes(&result);
+    let e1002_count = codes.iter().filter(|c| *c == "E1002").count();
+    assert!(
+        e1002_count >= 2,
+        "CollectAll 应收齐全部类型错误（旧行为只报首错）: {codes:?}"
+    );
+}
+
+#[test]
+fn test_check_missing_module_reports_e5001() {
+    // Arrange - 导入不存在的模块
+    let dir = create_project(&[("main.yx", "use nosuch.{thing}\n\nmain = () => {\n}\n")]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let result = check_result(&main);
+
+    // Assert - 此前静默通过（E1001 都不一定报），现必须报 E5001
+    let codes = error_codes(&result);
+    assert!(
+        codes.contains(&"E5001".to_string()),
+        "missing module should report E5001, got: {codes:?}"
+    );
+}
+
+#[test]
+fn test_check_missing_export_reports_e5003() {
+    // Arrange - 模块存在但导出项不存在
+    let dir = create_project(&[("main.yx", "use std.math.{nosuch_fn}\n\nmain = () => {\n}\n")]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let result = check_result(&main);
+
+    // Assert
+    let codes = error_codes(&result);
+    assert!(
+        codes.contains(&"E5003".to_string()),
+        "missing export should report E5003, got: {codes:?}"
+    );
+}
+
+#[test]
+fn test_check_vendor_dependency_importable() {
+    // Arrange - 已安装的 vendor 依赖（RFC-014 布局：<pkg>-<ver>/src/<pkg>.yx）
+    let dir = create_project(&[
+        (
+            ".yaoxiang/vendor/foo-0.1.0/src/foo.yx",
+            "add_one: (x: Int) -> Int = (x) => x + 1\n",
+        ),
+        (
+            "main.yx",
+            "use std.assert\nuse foo.{add_one}\n\nmain = () => {\n    assert.assert(add_one(41) == 42, \"vendor\")\n}\n",
+        ),
+    ]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let checked = check_file(&main);
+
+    // Assert - 此前 vendor 不在导入路径上，报 E1001 unknown variable
+    assert_eq!(
+        checked.expect("check should not fail"),
+        0,
+        "installed vendor dependency should be importable"
+    );
+    yaoxiang::run_project(&main).expect("run should succeed with vendor dependency");
+}
+
+#[test]
+fn test_check_vendor_missing_dependency_reports_e5001() {
+    // Arrange - 依赖未安装（vendor 目录为空）
+    let dir = create_project(&[("main.yx", "use foo.{add_one}\n\nmain = () => {\n}\n")]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let result = check_result(&main);
+
+    // Assert
+    let codes = error_codes(&result);
+    assert!(
+        codes.contains(&"E5001".to_string()),
+        "uninstalled dependency should report E5001, got: {codes:?}"
+    );
+}
+
+#[test]
+fn test_check_two_entries_sharing_module_reports_it_once() {
+    // Arrange - 同项目两个互不可达入口共享带错误的 lib.yx（`check` 无参数时
+    // 收集全项目文件，正是此多入口场景）
+    let dir = create_project(&[
+        ("lib.yx", "broken: Int = nosuch_value\n"),
+        ("a.yx", "use lib\n\nmain = () => {\n}\n"),
+        ("b.yx", "use lib\n\nmain = () => {\n}\n"),
+    ]);
+    let entries = vec![dir.path().join("a.yx"), dir.path().join("b.yx")];
+
+    // Act
+    let result = yaoxiang::util::diagnostic::check_files_with_diagnostics(
+        &entries,
+        yaoxiang::frontend::config::CompileConfig::default(),
+    )
+    .expect("check should not fail at parse stage");
+    let lib_codes: Vec<String> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.file.contains("lib.yx"))
+        .map(|d| d.diagnostic.code.clone())
+        .collect();
+
+    // Assert - lib.yx 的 E1001 只上报一次，计数不随入口数翻倍；
+    // RFC-029f 起 check 路径接入死代码警告——`broken` 是未引用的私有变量，
+    // 合法产生 W1004，且去重语义对警告同样生效（每码恰好一次）
+    let e1001_count = lib_codes.iter().filter(|c| *c == "E1001").count();
+    let w1004_count = lib_codes.iter().filter(|c| *c == "W1004").count();
+    assert_eq!(
+        e1001_count, 1,
+        "shared module errors must be reported exactly once, got: {lib_codes:?}"
+    );
+    assert_eq!(
+        w1004_count, 1,
+        "unused private var warning must also be deduplicated, got: {lib_codes:?}"
+    );
+    assert_eq!(
+        result.error_count, 1,
+        "error_count must not double-count the shared module, got {}",
+        result.error_count
+    );
+}
+
+// 约束方法派发的编译期诊断锚（#519 甲案续篇 / 2026-11-01 用户裁决）
+
+/// #519 翻面锚（2026-11-01 甲案续篇落地，先红后绿）：mono 特化改写未命中
+/// 约束方法派发名时，check 编译期报 E1106。前史：2026-10-31 甲案删除调用点
+/// 复检（RFC-011b 附录B 设计决策记录）后失败推迟到运行期 E6006，本锚当时
+/// 断言 check 静默（`test_check_unsatisfied_constraint_generic_stays_silent`）；
+/// 2026-11-01 用户裁决把未命中前移到编译期，本锚按原守卫注释
+/// 的约定翻面。
+///
+/// 判据（RFC-011b 约束泛型运算符派发 + issue #519）：NoAdd 未实现 Add，
+/// `sum(NoAdd, NoAdd)` 的 `a + b` 改写目标 `NoAdd.add` 在函数表中无任何
+/// 同名条目（成因 A）——mono 不再把裸名放进 IR 等运行期 E6006，当场报
+/// E1106 且 detail 指明「函数表中不存在任何实现」。
+///
+/// 聚合形态说明：check 的聚合模式是 CollectAll（RFC-039 01-architecture，
+/// `driver/program.rs` CHECK_STAGES 注记），mono 失败走逐文件收集通道
+/// （`driver/arms.rs` `monomorphization_multi_file` 的 Check 臂），故
+/// check_file 的翻面形态是 error_count 0→1 而非 Err。
+#[test]
+fn test_check_unsatisfied_constraint_generic_reports_e1106() {
+    // Arrange - 未声明 Add 的记录类型 NoAdd，sum 以 NoAdd 实例化（与
+    // 裁决实证形态同构：约束形参 + 运算符 + 未实现接口）
+    let dir = temp_dir();
+    let file = create_yx_file(
+        &dir,
+        "unsatisfied_constraint.yx",
+        r#"
+NoAdd: Type = {
+    x: Int,
+}
+
+sum: (T: Add) -> (a: T, b: T) -> T = a + b
+
+main: () -> Void = {
+    a = NoAdd(1)
+    b = NoAdd(2)
+    v = sum(a, b)
+}
+
+main()
+"#,
+    );
+
+    // Act - check 命令行为面 + 诊断集合面各取一次
+    let result = check_file(&file);
+    let checked = check_result(&file);
+
+    // Assert - 翻面：check 从静默 0 错改为报 1 错，诊断码 E1106、
+    // 文本携带改写失败的派发目标名 `NoAdd.add`
+    assert!(
+        result.is_ok(),
+        "check should surface the miss as an error count, not a pipeline failure: {result:?}"
+    );
+    assert_eq!(
+        result.unwrap(),
+        1,
+        "mono dispatch rewrite miss must be reported by check (E1106), not deferred to runtime E6006 (issue #519)"
+    );
+    let e1106: Vec<_> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic.code == "E1106")
+        .map(|d| &d.diagnostic)
+        .collect();
+    assert!(
+        !e1106.is_empty(),
+        "unsatisfied constraint must report E1106, got: {}",
+        checked
+            .diagnostics
+            .iter()
+            .map(|d| d.diagnostic.code.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert!(
+        e1106.iter().any(|d| d.message.contains("NoAdd.add")),
+        "E1106 message must name the failed dispatch target `NoAdd.add`, got: {:?}",
+        e1106.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+}
+
+/// #519 成因 B 锚（用户裁决甲案续篇）：跨模块约束派发
+/// 必须落定义单元。类型与泛型定义在不同单元时，派发名由**类型身份**给出
+/// （`Vec3.add` 在合并函数表登记为 `lib.Vec3.add`）——类型身份后类型表示
+/// 层携带模块，不再从「泛型所属单元」猜前缀，本夹具因此从 E1106 转绿。
+///
+/// 判据：跨模块约束派发命中定义单元（check 不报 E1106 / 无错误）。
+/// 语义修正分流：**B 类**（应过未过——旧 E1106 是类型身份缺口造成的假拒绝）。
+#[test]
+fn test_check_constraint_dispatch_cross_module_resolves_defining_unit() {
+    // Arrange - lib.yx 定义 Vec3 与 Vec3.add（合并函数表键 lib.Vec3.add）；
+    // main.yx 定义 sum 并以 Vec3 实例化——方法所属单元键与泛型所属单元键不同
+    let dir = create_project(&[
+        (
+            "lib.yx",
+            r#"
+Vec3: Type = {
+    x: Float,
+    y: Float,
+    z: Float,
+    Add(Vec3, Vec3, Vec3),
+}
+
+Vec3.add: (self: &Vec3, other: &Vec3) -> Vec3 = (self, other) => {
+    return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)
+}
+"#,
+        ),
+        (
+            "main.yx",
+            r#"
+use lib.{Vec3}
+
+sum: (T: Add) -> (a: T, b: T) -> T = a + b
+
+main = () => {
+    a = Vec3(1.0, 2.0, 3.0)
+    b = Vec3(4.0, 5.0, 6.0)
+    v = sum(a, b)
+}
+"#,
+        ),
+    ]);
+    let main = dir.path().join("main.yx");
+
+    // Act
+    let checked = check_result(&main);
+
+    // Assert - 类型身份携带定义模块 ⇒ 派发命中 lib.Vec3.add，不再有 E1106
+    let e1106: Vec<_> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic.code == "E1106")
+        .map(|d| &d.diagnostic)
+        .collect();
+    assert!(
+        e1106.is_empty(),
+        "cross-module constrained dispatch must resolve via type identity, got: {:?}",
+        e1106.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+    assert!(
+        checked.diagnostics.is_empty(),
+        "跨模块约束派发夹具不得再有诊断，实际：{:?}",
+        checked
+            .diagnostics
+            .iter()
+            .map(|d| (d.diagnostic.code.as_str(), d.diagnostic.message.as_str()))
+            .collect::<Vec<_>>()
+    );
+}
+
+mod binding_and_limits;
+mod evidence_and_proof;
+mod predicates;
+mod types_and_generics;

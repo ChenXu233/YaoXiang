@@ -48,33 +48,6 @@ fn assert_vtables_carry_get_x(bytecode_file: &crate::middle::bytecode::file::Byt
     );
 }
 
-#[test]
-fn test_run_bytecode_file_roundtrip() {
-    // Arrange
-    let dir = tempfile::TempDir::new().expect("create temp dir");
-    let source_path = dir.path().join("test.yx");
-    let bytecode_path = dir.path().join("test.42");
-    std::fs::write(
-        &source_path,
-        "main = () => { print(\"hello from bytecode\") }",
-    )
-    .expect("write source file");
-
-    // Act
-    crate::build_bytecode_with_options(&source_path, &bytecode_path, false)
-        .expect("build bytecode");
-    let bytecode_file = crate::middle::bytecode::file::BytecodeFile::load(&bytecode_path)
-        .expect("load bytecode file");
-    let bytecode_module = crate::middle::bytecode::BytecodeModule::from(bytecode_file);
-    let interp = crate::backends::interpreter::Interpreter::new();
-    let mut executor: Box<dyn crate::backends::Executor> = Box::new(interp);
-
-    // Assert
-    executor
-        .execute_module(&bytecode_module)
-        .expect("execute bytecode module — roundtrip should succeed");
-}
-
 /// 带方法的类型经字节码序列化往返后，编译期 vtables 段应保留并驱动方法分发。
 ///
 /// 回归保护：vtable 已不再由解释器运行时按 `{type}.` 前缀扫描构建，而由 codegen

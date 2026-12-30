@@ -882,11 +882,13 @@ proptest! {
 
 **规则 18.1**：提交 PR 前，作者必须自查以下项目：
 
-- [ ] `python scripts/dev/testsuite.py run fast` 通过——提交前自检跑 `--lib`（src/ 单元测试）
-      与四个集成侧目标（`integration` / `formatter_integration` / `yx_runner` /
-      `yx_multifile_runner`）；`pre-commit` 第一段就是这条命令，第二段跑
-      `cargo test --all --quiet` 拦提交
-- [ ] `cargo test --doc` 通过——doctest 不在 `run fast` 的覆盖面内，由 CI 的测试作业兜底
+- [ ] `python scripts/dev/testsuite.py run changed` 通过——按变更文件映射到受影响的
+      `--lib <module>::`
+      或集成测试目标（`integration` / `formatter_integration` / `yx_runner` /
+      `yx_multifile_runner`）；`pre-commit` 运行
+      `python scripts/dev/testsuite.py run changed --staged`；
+      全量 5 目标回归由 CI 兜底，需要本地全量时运行 `python scripts/dev/testsuite.py run fast`
+- [ ] `cargo test --doc` 由 CI 测试作业兜底（改动涉及公开 API 文档示例时本地按需运行）
 - [ ] `cargo bench` 无性能回归（如涉及热路径变更）
 - [ ] 新增代码符合覆盖率目标
 - [ ] 测试命名符合命名规范
@@ -948,8 +950,12 @@ proptest! {
 
 **规则 19.4**：通道与退出码：
 
-- `run fast`：提交前自检（pre-commit 第一段）；装不下的独占波逐条列出「跳过 N 条」，不静默跳过；
-- `run full`：推送前与 CI 口径；预算不足 exit 2 并列出缺口；
+- `run changed`：本地开发与 pre-commit 默认通道（pre-commit 传
+  `--staged`）；按变更映射到受影响区块（支持 `--base` / `--files` / `--scope`
+  手动指定），未触及测试面跳过，触及构建根文件回退全量目标集，跨层共享路径默认仅跑对应区块并提示（`--full-on-core`
+  可回退全量）；
+- `run fast`：按需本地全量自检；装不下的独占波逐条列出「跳过 N 条」，不静默跳过；
+- `run full`：全量严格口径；预算不足 exit 2 并列出缺口；
 - 标记违规或测试失败 exit 1；环境错误 exit 3。
 
 通道口径由 `scripts/ci/check-test-channel.py` 与 pre-commit、CI、HOWTO 对账。
