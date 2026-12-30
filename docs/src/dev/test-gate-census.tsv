@@ -1010,6 +1010,10 @@ test_returned_borrow_root_overwrite_invalidates	src/frontend/core/sema/layers/te
 test_returned_borrow_named_arguments_follow_declaration	src/frontend/core/sema/layers/tests/ownership.rs	assertx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_returned_borrow_by_value_parameter_escapes	src/frontend/core/sema/layers/tests/ownership.rs	assertx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_returned_borrow_write_after_last_use_is_legal	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_mutable_returned_borrow_write_after_last_use_is_legal	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_mutable_returned_borrow_invalidates_overlapping_write	src/frontend/core/sema/layers/tests/ownership.rs	assertx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_mutable_returned_borrow_method_invalidates_overlapping_write	src/frontend/core/sema/layers/tests/ownership.rs	assertx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_mutable_returned_borrow_rejects_shared_source	src/frontend/core/sema/layers/tests/ownership.rs	assertx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_returned_borrow_parent_overwrite_invalidates	src/frontend/core/sema/layers/tests/ownership.rs	assertx1 is_somex1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_method_returned_borrow_self_field_invalidates_after_write	src/frontend/core/sema/layers/tests/ownership.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_method_returned_borrow_local_escape_rejected	src/frontend/core/sema/layers/tests/ownership.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

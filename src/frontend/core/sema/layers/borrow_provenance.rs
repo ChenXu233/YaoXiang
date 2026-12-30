@@ -258,26 +258,35 @@ fn projection_of_return_expr(
 ) -> Projection {
     match expr {
         Expr::Borrow {
-            mutable: false,
+            mutable,
             expr: inner,
-            ..
-        } => projection_of_expr(inner, params, function_type, type_table),
+            span,
+        } => {
+            if *mutable == return_is_mutable_borrow(function_type) {
+                projection_of_expr(inner, params, function_type, type_table)
+            } else {
+                Projection::Unsupported {
+                    reason: "returned borrow mutability does not match the signature".to_string(),
+                    span: *span,
+                }
+            }
+        }
         Expr::Var(..) | Expr::FieldAccess { .. } => {
             projection_of_expr(expr, params, function_type, type_table)
         }
-        Expr::Borrow {
-            mutable: true,
-            span,
-            ..
-        } => Projection::Unsupported {
-            reason: "returning &mut borrows is outside the first slice".to_string(),
-            span: *span,
-        },
         other => Projection::Unsupported {
             reason: "return value is not a direct &parameter projection".to_string(),
             span: other.span(),
         },
     }
+}
+
+fn return_is_mutable_borrow(function_type: Option<&MonoType>) -> bool {
+    matches!(
+        function_type,
+        Some(MonoType::Fn { return_type, .. })
+            if matches!(return_type.as_ref(), MonoType::Ref { mutable: true, .. })
+    )
 }
 
 fn projection_of_expr(
@@ -292,12 +301,20 @@ fn projection_of_expr(
                 Some(MonoType::Fn {
                     params: signature, ..
                 }) => match signature.get(index) {
-                    Some(MonoType::Ref { mutable: false, .. }) => Projection::Param {
-                        index,
-                        path: AccessPath::root(),
+                    Some(MonoType::Ref { mutable, .. })
+                        if *mutable == return_is_mutable_borrow(function_type) =>
+                    {
+                        Projection::Param {
+                            index,
+                            path: AccessPath::root(),
+                        }
+                    }
+                    Some(MonoType::Ref { .. }) => Projection::Unsupported {
+                        reason: "borrow source mutability does not match return type".to_string(),
+                        span: *span,
                     },
-                    Some(MonoType::Ref { mutable: true, .. }) | None => Projection::Unsupported {
-                        reason: "missing shared source parameter".to_string(),
+                    None => Projection::Unsupported {
+                        reason: "missing source parameter".to_string(),
                         span: *span,
                     },
                     Some(_) => Projection::Local {

@@ -736,18 +736,40 @@ impl BrandTree {
         }
     }
 
+    fn create_returned_token(
+        &mut self,
+        source: String,
+        path: AccessPath,
+        birth_node: usize,
+        kind: TokenKind,
+    ) -> BrandId {
+        let id = match kind {
+            TokenKind::ReadToken => self.create_read_token(source, birth_node, false),
+            TokenKind::WriteToken => self.create_write_token(source, birth_node, false),
+        };
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.access_path = path;
+            node.returned_borrow = true;
+        }
+        id
+    }
+
     fn create_returned_read_token(
         &mut self,
         source: String,
         path: AccessPath,
         birth_node: usize,
     ) -> BrandId {
-        let id = self.create_read_token(source, birth_node, false);
-        if let Some(node) = self.nodes.get_mut(&id) {
-            node.access_path = path;
-            node.returned_borrow = true;
-        }
-        id
+        self.create_returned_token(source, path, birth_node, TokenKind::ReadToken)
+    }
+
+    fn create_returned_write_token(
+        &mut self,
+        source: String,
+        path: AccessPath,
+        birth_node: usize,
+    ) -> BrandId {
+        self.create_returned_token(source, path, birth_node, TokenKind::WriteToken)
     }
 
     // ── 派生 ──────────────────────────────────────────
@@ -1544,6 +1566,7 @@ struct MethodCallTarget {
     summary_key: String,
     receiver: Expr,
     returns_ref: bool,
+    returns_mut: bool,
 }
 
 /// RFC-009a：只合并实际能到达后续代码的出口。保留各输入的出生点，
@@ -1640,10 +1663,11 @@ impl BorrowJoin {
         let Some(merge) = self.merge else {
             return Ok(first.cloned());
         };
-        let joined = tree.create_returned_read_token(
+        let joined = tree.create_returned_token(
             origin.source_var.clone(),
             origin.access_path.clone(),
             merge,
+            origin.kind,
         );
         tree.pending_inputs.insert(joined.clone(), inputs);
         Ok(Some(joined))
@@ -2573,6 +2597,12 @@ impl OwnershipChecker {
                 .call_ownership
                 .get(&call_span)
                 .is_some_and(|call| call.returns_ref);
+        let returns_mut = method_call.is_some_and(|method| method.returns_mut)
+            || self
+                .call_ownership
+                .get(&call_span)
+                .and_then(|call| call.result_type.as_ref())
+                .is_some_and(|ty| matches!(ty, MonoType::Ref { mutable: true, .. }));
         let Some(name) = callee else {
             return returns_ref
                 .then(|| unproven_provenance("borrowed result has no exported origin", call_span));
@@ -2669,9 +2699,13 @@ impl OwnershipChecker {
             ));
         };
         let path = actual_path.append(&origin.path);
-        let token = self
-            .brand_tree
-            .create_returned_read_token(owner, path, self.current_node);
+        let token = if returns_mut {
+            self.brand_tree
+                .create_returned_write_token(owner, path, self.current_node)
+        } else {
+            self.brand_tree
+                .create_returned_read_token(owner, path, self.current_node)
+        };
         self.last_returned_borrow_token = Some(token);
         None
     }
@@ -3005,6 +3039,7 @@ impl OwnershipChecker {
             summary_key: key.project(),
             receiver: receiver.as_ref().clone(),
             returns_ref: matches!(return_type.as_ref(), MonoType::Ref { .. }),
+            returns_mut: matches!(return_type.as_ref(), MonoType::Ref { mutable: true, .. }),
         })
     }
 
@@ -3377,7 +3412,11 @@ impl OwnershipChecker {
 
                     // 可变性检查：&mut 要求变量声明为 mut
                     if *mutable {
-                        let is_mut = self.var_mutability.get(&var_name).copied().unwrap_or(true);
+                        let is_mut = self.var_mutability.get(&var_name).copied().unwrap_or(true)
+                            || matches!(
+                                self.lookup_var_type(&var_name),
+                                Some(MonoType::Ref { mutable: true, .. })
+                            );
                         if !is_mut {
                             results.push(emit_mut_predicate(&var_name, false, self.current_span));
                             return results; // 不创建 WriteToken，避免级联误报

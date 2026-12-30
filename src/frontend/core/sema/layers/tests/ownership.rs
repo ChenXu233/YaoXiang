@@ -1943,6 +1943,92 @@ main()
 }
 
 #[test]
+fn test_mutable_returned_borrow_write_after_last_use_is_legal() {
+    // Arrange: &mut 返回值来自 &mut 形参字段；别名最后一次使用后写源路径合法。
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &mut Point) -> &mut Int = (p) => &mut p.x
+probe: () -> Void = {
+    mut p = Point(1, 2)
+    r = get_x(p)
+    p.x = 9
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "a mutable returned borrow released after its last use must allow the write: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_mutable_returned_borrow_invalidates_overlapping_write() {
+    // Arrange: &mut 返回值的别名仍被使用时，对同一字段路径写入必须冲突。
+    let source = r#"Point: Type = { x: Int, y: Int }
+get_x: (p: &mut Point) -> &mut Int = (p) => &mut p.x
+probe: () -> Void = {
+    mut p = Point(1, 2)
+    r = get_x(p)
+    p.x = 9
+    val = r
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|d| d.code == "E2018" && d.span.is_some()),
+        "an overlapping write while the mutable returned borrow is live must be rejected: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_mutable_returned_borrow_method_invalidates_overlapping_write() {
+    // Arrange: 方法形式的 &mut 返回同样要把写令牌绑定到接收者字段路径。
+    let source = r#"Point: Type = { x: Int, y: Int }
+Point.get_x: (self: &mut Point) -> &mut Int = (self) => &mut self.x
+probe: () -> Void = {
+    mut p = Point(1, 2)
+    r = p.get_x()
+    p.x = 9
+    val = r
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|d| d.code == "E2018" && d.span.is_some()),
+        "writing the receiver field while the returned mutable borrow is live must be rejected: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_mutable_returned_borrow_rejects_shared_source() {
+    // Arrange: &mut 返回不能以共享借用形参为来源。
+    let source = r#"Point: Type = { x: Int, y: Int }
+bad: (p: &Point) -> &mut Int = (p) => &mut p.x"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.span.is_some()),
+        "a mutable return must fail closed when its source is shared: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn test_returned_borrow_parent_overwrite_invalidates() {
     // Arrange
     let source = r#"Pair: Type = { a: Int, b: Int }
