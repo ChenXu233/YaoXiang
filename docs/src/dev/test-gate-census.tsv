@@ -192,7 +192,10 @@ test_dup_translation_zero_production_reports_source_span	src/backends/interprete
 test_yx_lifecycle_dup_body_nested_calldyn_executes	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_lifecycle_dup_body_alias_calldyn_executes	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_lifecycle_dup_body_local_lambda_calldyn_executes	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_lifecycle_dup_body_typed_local_lambda_calldyn_executes	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_lifecycle_dup_body_typed_parameter_lambda_calldyn_executes	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_yx_lifecycle_dup_body_capturing_calldyn_stays_unproven	src/backends/interpreter/tests/lifecycle.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_yx_lifecycle_dup_body_typed_capturing_calldyn_stays_unproven	src/backends/interpreter/tests/lifecycle.rs	assertx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_struct_field_read_dups_for_assignment	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_struct_field_read_dups_for_call_argument	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_native_tuple_field_read_dups_for_assignment	src/backends/interpreter/tests/lifecycle.rs	helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核

@@ -290,11 +290,20 @@ impl<'a> FunctionBodies<'a> {
                             delta,
                         });
                     } else {
-                        // 局部函数值：只接纳无标注、可验证无捕获且能由结构契约展开的值。
-                        if type_annotation.is_some() || scope.is_bound(name.as_str()) {
+                        // 局部函数值：可验证无捕获且能由结构契约展开；显式函数类型标注
+                        // 为 lambda 提供声明签名，避免把已由类型检查确认的标注当作未知。
+                        if scope.is_bound(name.as_str()) {
                             return None;
                         }
-                        let callable = self.assignment_callable(value.as_ref(), &scope, trace)?;
+                        let declared_signature = type_annotation
+                            .as_ref()
+                            .map(|ty| MonoType::from(ty.clone()));
+                        let callable = self.assignment_callable(
+                            value.as_ref(),
+                            declared_signature.as_ref(),
+                            &scope,
+                            trace,
+                        )?;
                         scope.callables.insert(name.clone(), callable);
                     }
                 }
@@ -347,13 +356,20 @@ impl<'a> FunctionBodies<'a> {
     fn assignment_callable(
         &self,
         value: &'a Expr,
+        declared_signature: Option<&MonoType>,
         scope: &Scope<'a>,
         trace: &mut CallTrace,
     ) -> Option<Callable<'a>> {
         match value {
             Expr::Lambda {
                 params, body, span, ..
-            } => self.make_closure(params.as_slice(), body.as_ref(), *span, None, scope),
+            } => self.make_closure(
+                params.as_slice(),
+                body.as_ref(),
+                *span,
+                declared_signature.cloned(),
+                scope,
+            ),
             Expr::Var(name, _) => {
                 if let Some(callable) = scope.callables.get(name.as_str()) {
                     return Some(callable.clone());

@@ -2722,6 +2722,46 @@ fn test_yx_lifecycle_dup_body_local_lambda_calldyn_executes() {
 }
 
 #[test]
+fn test_yx_lifecycle_dup_body_typed_local_lambda_calldyn_executes() {
+    // Arrange: 带显式函数类型标注的无捕获局部闭包经 f() 动态调用（RFC-009 §1.2、RFC-011 §2.4）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = {
+            f: () -> Int = () => { return 7 }
+            return ProbeHandle(probe_dup_value(f()))
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { probe_drop_value(self.value); return }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+    "#;
+
+    // Act
+    assert_yx_calldyn_dup_body_executes(source);
+
+    // Assert: helper checks execution, one Dup, two Drops, and zero live holders.
+}
+
+#[test]
+fn test_yx_lifecycle_dup_body_typed_parameter_lambda_calldyn_executes() {
+    // Arrange: 带参数类型标注的无捕获局部闭包经 f(3) 动态调用（RFC-009 §1.2、RFC-011 §2.4）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = {
+            f: (x: Int) -> Int = (x) => x + 2
+            return ProbeHandle(probe_dup_value(f(3)))
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { probe_drop_value(self.value); return }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+    "#;
+
+    // Act
+    assert_yx_calldyn_dup_body_executes(source);
+
+    // Assert: helper checks execution, one Dup, two Drops, and zero live holders.
+}
+
+#[test]
 fn test_yx_lifecycle_dup_body_capturing_calldyn_stays_unproven() {
     // Arrange: 捕获 `self` 的闭包不得被结构契约接受（RFC-009 §1.2、RFC-011 §2.4）。
     let source = r#"
@@ -2742,6 +2782,31 @@ fn test_yx_lifecycle_dup_body_capturing_calldyn_stays_unproven() {
     assert!(
         result.diagnostics.iter().any(|d| d.code == "E4023"),
         "capturing closure in a lifecycle body must stay unproven: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_yx_lifecycle_dup_body_typed_capturing_calldyn_stays_unproven() {
+    // Arrange: 显式函数类型标注不能让捕获 self 的闭包绕过结构契约限制。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = {
+            f: () -> Int = () => { return self.value }
+            return ProbeHandle(f())
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { probe_drop_value(self.value); return }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+    "#;
+
+    // Act
+    let (result, _) = check_native_source(source, VALUE_HANDLERS);
+
+    // Assert
+    assert!(
+        result.diagnostics.iter().any(|d| d.code == "E4023"),
+        "a typed capturing closure in a lifecycle body must stay unproven: {:?}",
         result.diagnostics
     );
 }

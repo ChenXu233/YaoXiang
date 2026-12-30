@@ -276,7 +276,7 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   与块尾局部读取是别名或读借用，不另造持有者；丢弃的块尾局部读取、元组字段读取，以及
   `if`/`match`/`while`/`for`
   的新鲜元组均有 VM 直驱；内建资源生产者（`NewDict`/`CreateVariant`/`MakeClosure`/`AllocArray`/`AllocFixedArray`/`StringConcat`）的零使用结果也在定义点发行释放事实，用户 Drop 仍只由类型契约触发；
-  生命周期方法体中的无捕获、零参数、无类型标注局部闭包与已知具名函数值（含返回闭包后的再次调用）已由
+  生命周期方法体中的无捕获、带或不带显式函数类型标注的局部闭包（按声明签名展开参数类型）与已知具名函数值（含返回闭包后的再次调用）已由
   `call_contract.rs` 展开结构步骤并生成 `CallContract`；捕获、未知形参/类型、函数值实参等形态仍返回
   `Unproven` 并带位置拒绝；
   方法声明的 ownership 检查已遍历方法体并合并其释放计划；方法返回借用由 `Type.method`
