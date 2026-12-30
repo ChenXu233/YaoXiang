@@ -22,6 +22,7 @@ use std::sync::{Mutex, OnceLock};
 use anyhow::{anyhow, bail, Result};
 
 use crate::frontend::core::sema::MonoType;
+use crate::frontend::core::types::identity::Nominal;
 use crate::middle::ir::ir::{
     is_explicit_unknown_type, BasicBlock, ConstValue, FunctionBody, Instruction, LocalSlot,
     ModuleIR, Operand, ValueId, ValueInfo,
@@ -316,14 +317,19 @@ pub(super) enum EnumPayload {
     LocalShared(ContainerScalar),
 }
 
+fn is_std_ownership_type(
+    name: &Nominal,
+    bare: &str,
+) -> bool {
+    name.module() == "std.ownership" && name.bare() == bare
+}
+
 impl EnumPayload {
     fn from_mono(ty: &MonoType) -> Result<Self> {
         match ty {
             MonoType::Void | MonoType::Never => Ok(Self::Void),
             MonoType::Generic { name, args }
-                if (name.module().is_empty() || name.module() == "std.ownership")
-                    && name.bare() == "LocalShared"
-                    && args.len() == 1 =>
+                if is_std_ownership_type(name, "LocalShared") && args.len() == 1 =>
             {
                 Ok(Self::LocalShared(ContainerScalar::from_mono(&args[0])?))
             }
@@ -1074,16 +1080,12 @@ impl ScalarType {
             }
             // C2：`std.ownership.LocalShared(T)` 与 `std.ownership.Weak(LocalShared(T))`。
             MonoType::Generic { name, args }
-                if (name.module().is_empty() || name.module() == "std.ownership")
-                    && name.bare() == "LocalShared"
-                    && args.len() == 1 =>
+                if is_std_ownership_type(name, "LocalShared") && args.len() == 1 =>
             {
                 Ok(Self::LocalShared(ContainerScalar::from_mono(&args[0])?))
             }
             MonoType::Generic { name, args }
-                if (name.module().is_empty() || name.module() == "std.ownership")
-                    && name.bare() == "Weak"
-                    && args.len() == 1 =>
+                if is_std_ownership_type(name, "Weak") && args.len() == 1 =>
             {
                 match Self::from_mono(&args[0])? {
                     Self::LocalShared(payload) => Ok(Self::LocalWeak(payload)),

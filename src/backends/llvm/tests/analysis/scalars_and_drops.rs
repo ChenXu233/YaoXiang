@@ -863,3 +863,113 @@ fn test_native_int_local_drop_is_no_op() {
         "a scalar local has no heap object to release; the Drop remains a valid fact"
     );
 }
+
+#[test]
+fn test_native_flat_local_shared_is_not_classified_as_std_ownership() {
+    // Arrange：RFC-009 §3.2/§3.3 与 02-frontend §类型身份要求按定义模块区分共享句柄；
+    // 无模块键的同名 LocalShared(Int) 不得被误判为 std.ownership.LocalShared。
+    let flat_local_shared = MonoType::Generic {
+        name: Nominal::flat("LocalShared").expect("flat LocalShared nominal"),
+        args: vec![MonoType::Int(64)],
+    };
+
+    // Act
+    let result = ScalarType::from_mono(&flat_local_shared);
+
+    // Assert
+    let err = result.expect_err(
+        "flat LocalShared(Int) without std.ownership module identity must be rejected, \
+         not misclassified as std.ownership.LocalShared",
+    );
+    assert!(
+        err.to_string().contains("LocalShared"),
+        "rejection must identify the unsupported LocalShared type: {err}"
+    );
+}
+
+#[test]
+fn test_native_flat_weak_and_option_payload_are_not_classified_as_std_ownership() {
+    // Arrange：无模块键的 Weak(std.ownership.LocalShared(Int)) 与 Option(flat LocalShared(Int))
+    // 均不得被误判为 std.ownership 的控制块句柄。
+    let std_local_shared = MonoType::Generic {
+        name: Nominal::item("std.ownership", "LocalShared").expect("std.ownership LocalShared"),
+        args: vec![MonoType::Int(64)],
+    };
+    let flat_weak = MonoType::Generic {
+        name: Nominal::flat("Weak").expect("flat Weak nominal"),
+        args: vec![std_local_shared],
+    };
+    let flat_local_shared = MonoType::Generic {
+        name: Nominal::flat("LocalShared").expect("flat LocalShared nominal"),
+        args: vec![MonoType::Int(64)],
+    };
+    let option_of_flat = MonoType::Generic {
+        name: Nominal::item("std.option", "Option").expect("std.option Option"),
+        args: vec![flat_local_shared],
+    };
+    for (case_name, ty, expected_token) in [
+        ("flat_weak", flat_weak, "Weak"),
+        ("option_flat_local_shared", option_of_flat, "LocalShared"),
+    ] {
+        // Act
+        let result = ScalarType::from_mono(&ty);
+
+        // Assert
+        let err = result.expect_err(&format!(
+            "{case_name}: flat ownership type without std.ownership module identity must be rejected"
+        ));
+        assert!(
+            err.to_string().contains(expected_token),
+            "{case_name}: rejection must identify the unsupported {expected_token} type: {err}"
+        );
+    }
+}
+
+#[test]
+fn test_native_qualified_std_ownership_local_shared_and_weak_are_accepted() {
+    // Arrange：正对照——携带 std.ownership 模块身份的 LocalShared、Weak 与 Option(LocalShared)
+    // 必须继续被 AOT 接受。
+    let std_local_shared = MonoType::Generic {
+        name: Nominal::item("std.ownership", "LocalShared").expect("std.ownership LocalShared"),
+        args: vec![MonoType::Int(64)],
+    };
+    let std_weak = MonoType::Generic {
+        name: Nominal::item("std.ownership", "Weak").expect("std.ownership Weak"),
+        args: vec![std_local_shared.clone()],
+    };
+    let option_std_local = MonoType::Generic {
+        name: Nominal::item("std.option", "Option").expect("std.option Option"),
+        args: vec![std_local_shared.clone()],
+    };
+    let signature_type = MonoType::Fn {
+        params: vec![std_local_shared, std_weak, option_std_local],
+        return_type: Box::new(MonoType::Void),
+    };
+
+    // Act
+    let (params, ret) = fn_signature(&signature_type)
+        .expect("qualified std.ownership LocalShared/Weak/Option(LocalShared) must be accepted")
+        .expect("Fn type must yield signature");
+
+    // Assert
+    assert_eq!(
+        params[0],
+        ScalarType::LocalShared(ContainerScalar::Int),
+        "std.ownership.LocalShared(Int) must classify as ScalarType::LocalShared(Int)"
+    );
+    assert_eq!(
+        params[1],
+        ScalarType::LocalWeak(ContainerScalar::Int),
+        "std.ownership.Weak(std.ownership.LocalShared(Int)) must classify as ScalarType::LocalWeak(Int)"
+    );
+    assert!(
+        matches!(params[2], ScalarType::Enum(_)),
+        "Option(std.ownership.LocalShared(Int)) must classify as ScalarType::Enum, got {:?}",
+        params[2]
+    );
+    assert_eq!(
+        ret,
+        ScalarType::Void,
+        "return type Void must remain ScalarType::Void"
+    );
+}
