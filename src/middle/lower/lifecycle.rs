@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::frontend::core::sema::layers::ownership::{
-    find_trait_implementation, lifecycle_fields, requires_lifecycle_call, TypedDrop,
+    find_trait_implementation, lifecycle_fields, requires_lifecycle_call, LifecycleTypeView,
+    TypedDrop,
 };
 use crate::frontend::core::types::trait_data::TraitMethodImplementation;
 use crate::frontend::core::types::MonoType;
@@ -534,7 +535,46 @@ impl AstToIrGenerator {
         ty: &MonoType,
     ) -> bool {
         self.type_result.as_deref().is_some_and(|result| {
-            requires_lifecycle_call(&result.trait_table, &self.registry, operation, ty)
+            requires_lifecycle_call(&result.trait_table, &self.registry, operation, ty, &|ty| {
+                self.lifecycle_type_view(ty)
+            })
+        })
+    }
+
+    /// 具名 Struct 的声明字段按身份解析；泛型实参实例化暂不在 lowering 侧展开。
+    fn lifecycle_type_view(
+        &self,
+        ty: &MonoType,
+    ) -> Option<LifecycleTypeView> {
+        let identity = match ty {
+            MonoType::TypeRef(name) => {
+                let identity = if name.module().is_empty() {
+                    self.nominal_for_written(name.bare())?
+                } else {
+                    name.clone()
+                };
+                identity
+            }
+            MonoType::Generic { name, args } if args.is_empty() && !ty.is_tuple() => {
+                let identity = if name.module().is_empty() {
+                    self.nominal_for_written(name.bare())?
+                } else {
+                    name.clone()
+                };
+                identity
+            }
+            _ => return None,
+        };
+        let fields = self
+            .struct_definitions
+            .get(&identity)?
+            .iter()
+            .filter(|field| field.quantity != Some(crate::ast::Quantity::Zero))
+            .map(|field| self.lower_ast_type(&field.ty))
+            .collect();
+        Some(LifecycleTypeView {
+            ty: MonoType::TypeRef(identity),
+            fields,
         })
     }
 
@@ -566,7 +606,11 @@ impl AstToIrGenerator {
         let mut items = Vec::new();
         let mut values = Vec::new();
         let mut value_slots = Vec::new();
-        for (field, field_ty) in lifecycle_fields(ty).into_iter().enumerate() {
+        let fields = self
+            .lifecycle_type_view(ty)
+            .map(|view| view.fields)
+            .unwrap_or_else(|| lifecycle_fields(ty));
+        for (field, field_ty) in fields.into_iter().enumerate() {
             let target = self.resource_target(operation, &field_ty, span)?;
             if !duplicate && target.is_none() {
                 continue;

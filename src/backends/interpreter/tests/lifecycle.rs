@@ -2839,6 +2839,44 @@ fn test_native_struct_tuple_field_read_dups_for_assignment() {
 }
 
 #[test]
+fn test_native_nested_named_struct_fields_drop_recursively_once() {
+    // Arrange: 中间层 Holder 无显式 Drop，但字段 LinearHandle 有显式 Drop；Outer 字段为具名 Holder。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Holder: Type = { inner: LinearHandle, }
+        Outer: Type = { holder: Holder, }
+        main: () -> Void = { o = Outer(Holder(LinearHandle(1))); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "nested named struct source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested named struct fields must recursively drop LinearHandle once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "nested named struct fields must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested named struct fields must destroy payload once"
+    );
+}
+
+#[test]
 fn test_native_struct_field_read_borrow_argument_does_not_dup() {
     // Arrange: 字段读取按只读借用传参，不复制持有者（RFC-009 §2.1）。
     let source = r#"

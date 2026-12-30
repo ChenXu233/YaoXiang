@@ -78,28 +78,72 @@ pub fn lifecycle_fields(ty: &MonoType) -> Vec<MonoType> {
     }
 }
 
+/// 类型在生命周期检查中的解析结果：用于 trait 查表的类型与实际字段表。
+pub struct LifecycleTypeView {
+    pub ty: MonoType,
+    pub fields: Vec<MonoType>,
+}
+
 /// 显式实现接管整个值，否则仅在字段确实有资源操作时产生调用义务。
-pub fn requires_lifecycle_call(
+pub fn requires_lifecycle_call<F>(
     table: &TraitTable,
     registry: &crate::frontend::module::registry::ModuleRegistry,
     operation: &str,
     ty: &MonoType,
-) -> bool {
+    resolve: &F,
+) -> bool
+where
+    F: Fn(&MonoType) -> Option<LifecycleTypeView>,
+{
     let mut pending = vec![ty.clone()];
     let mut visited = HashSet::new();
     while let Some(item) = pending.pop() {
-        if !visited.insert(item.clone()) {
+        let view = resolve(&item).unwrap_or_else(|| LifecycleTypeView {
+            ty: item.clone(),
+            fields: lifecycle_fields(&item),
+        });
+        if !visited.insert(view.ty.clone()) {
             continue;
         }
-        if let Some(implementation) = find_trait_implementation(table, registry, operation, &item) {
+        if let Some(implementation) =
+            find_trait_implementation(table, registry, operation, &view.ty)
+        {
             if !implementation.methods.is_empty() {
                 return true;
             }
             continue;
         }
-        pending.extend(lifecycle_fields(&item));
+        pending.extend(view.fields);
     }
     false
+}
+
+/// 只展开类型表里已登记的身份：别名与具名 Struct 字段递归参与生命周期检查。
+fn lifecycle_type_view(
+    env: &crate::frontend::core::sema::environment::TypeEnvironment,
+    ty: &MonoType,
+) -> Option<LifecycleTypeView> {
+    match ty {
+        MonoType::TypeRef(name) => {
+            let poly = env.types.get_by_identity(name)?;
+            let resolved = poly.body.clone();
+            let fields = lifecycle_fields(&resolved);
+            Some(LifecycleTypeView {
+                ty: resolved,
+                fields,
+            })
+        }
+        MonoType::Generic { name, args } if args.is_empty() && !ty.is_tuple() => {
+            let poly = env.types.get_by_identity(name)?;
+            let resolved = poly.body.clone();
+            let fields = lifecycle_fields(&resolved);
+            Some(LifecycleTypeView {
+                ty: resolved,
+                fields,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn lifecycle_contract_error(
@@ -2222,6 +2266,7 @@ impl OwnershipChecker {
             &env.module_registry,
             "Drop",
             &resolve_lifecycle_type(env, ty),
+            &|ty| lifecycle_type_view(env, ty),
         )
     }
 
@@ -2311,7 +2356,9 @@ impl OwnershipChecker {
         };
         let env = unsafe { &*env_ptr };
         let ty = resolve_lifecycle_type(env, &ty);
-        if requires_lifecycle_call(&env.trait_table, &env.module_registry, "Dup", &ty) {
+        if requires_lifecycle_call(&env.trait_table, &env.module_registry, "Dup", &ty, &|ty| {
+            lifecycle_type_view(env, ty)
+        }) {
             self.dup_sites.insert(span, ty);
         }
     }
