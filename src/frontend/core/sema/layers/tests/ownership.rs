@@ -1599,6 +1599,21 @@ fn returned_borrow_diagnostics(source: &str) -> Vec<crate::util::diagnostic::Dia
         .diagnostics
 }
 
+fn release_plan_for(source: &str) -> ReleasePlan {
+    let mut checker = crate::frontend::core::sema::checker::TypeChecker::new("release_plan");
+    let module = parse_module(source);
+    let result = checker.check_module(
+        &module,
+        &crate::frontend::core::sema::probe::TypeLevelNamespace::scan_one(&module),
+    );
+    assert!(
+        result.diagnostics.is_empty(),
+        "release-plan probe source must typecheck: {:?}",
+        result.diagnostics
+    );
+    result.release_plan
+}
+
 #[test]
 fn test_returned_borrow_mismatched_branch_origin() {
     // Arrange
@@ -1952,6 +1967,99 @@ main()
             .iter()
             .any(|d| d.code == "E2018" && d.span.is_some()),
         "overlapping live borrow or escape must be rejected with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_method_returned_borrow_self_field_invalidates_after_write() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int, y: Int }
+Point.get_x: (self: &Point) -> &Int = (self) => &self.x
+main: () -> Void = {
+    mut p = Point(1, 2)
+    r = p.get_x()
+    p.x = 9
+    v = r
+    return
+}
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|d| {
+            d.code == "E2018" && d.span.is_some_and(|span| !span.is_dummy())
+        }),
+        "a method returned borrow must be invalidated by a write to the borrowed field: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_method_returned_borrow_local_escape_rejected() {
+    // Arrange
+    let source = r#"Point: Type = { x: Int }
+Point.get_x: (self: &Point) -> &Int = (self) => {
+    local = 7
+    return &local
+}
+main: () -> Void = { return }
+main()
+"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.iter().any(|d| {
+            matches!(d.code.as_str(), "E4023" | "E2018")
+                && d.span.is_some_and(|span| !span.is_dummy())
+        }),
+        "a method returned borrow of a local must fail closed with a location: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_method_local_owned_value_registers_typed_drop() {
+    // Arrange
+    let source = r#"
+        ProbeHandle: Type = {
+            value: Int,
+            Dup(ProbeHandle),
+            Drop(ProbeHandle),
+            dup = self,
+            drop = self,
+        }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = (self) => {
+            return ProbeHandle(self.value)
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = (self) => { return }
+        Point: Type = { x: Int }
+        Point.make: (self: &Point) -> Void = (self) => {
+            h = ProbeHandle(1)
+            return
+        }
+        main: () -> Void = { return }
+    "#;
+
+    // Act
+    let plan = release_plan_for(source);
+    let drops: Vec<_> = plan
+        .typed_drops
+        .values()
+        .flatten()
+        .filter(|drop| drop.var == "h" && drop.ty.type_name() == "ProbeHandle")
+        .collect();
+
+    // Assert
+    assert_eq!(
+        drops.len(),
+        1,
+        "a local owned value in a method body must register one typed Drop: {:?}",
+        plan.typed_drops
     );
 }
 

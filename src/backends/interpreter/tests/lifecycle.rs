@@ -1549,6 +1549,150 @@ fn test_native_discarded_while_tuple_literal_drops_each_iteration() {
 }
 
 #[test]
+fn test_native_discarded_tuple_field_read_keeps_tuple_owner() {
+    // Arrange: 读取并丢弃元组资源字段结果，字段仍归元组所有者，不得因未绑定读取泄漏或二次 Drop。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { h = (LinearHandle(1), 2); h.0; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded tuple field source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "tuple owner must drop its field once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded tuple field must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "tuple field payload must be destroyed once"
+    );
+}
+
+#[test]
+fn test_native_discarded_if_tuple_literal_drops_selected_once() {
+    // Arrange: 丢弃的 if 表达式两支都新建含资源字段的元组；只释放被选中分支的持有者，另有独立 anchor。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { anchor = LinearHandle(0); if true { (LinearHandle(1), 2) } else { (LinearHandle(3), 4) }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded if tuple literal source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the anchor and only the selected branch tuple's resource field must drop"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded if tuple literal must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "selected tuple resource payload must be destroyed once"
+    );
+}
+
+#[test]
+fn test_native_discarded_match_tuple_literal_drops_selected_arm_once() {
+    // Arrange: 丢弃的 match 结果由 arm 尾的新建元组提供；只释放选中 arm 的资源字段。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { anchor = LinearHandle(0); match 1 { 1 -> (LinearHandle(1), 2), _ -> (LinearHandle(3), 4) }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded match tuple literal source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "the anchor and selected match arm tuple resource field must each drop once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded match tuple literal must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "selected match tuple payload must be destroyed once"
+    );
+}
+
+#[test]
+fn test_native_discarded_for_tuple_literal_drops_each_iteration() {
+    // Arrange: 丢弃的 for 体尾每轮新建含资源字段的元组；每个动态持有者各释放一次。
+    let _counter_guard = lock_counters(2);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        main: () -> Void = { for i in [1, 2] { (LinearHandle(i), 2) }; return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "discarded for tuple literal source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "each for iteration's discarded tuple resource field must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "discarded for tuple literal must not leak an iteration holder"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "the last iteration holder drop destroys the payload once"
+    );
+}
+
+#[test]
 fn test_discarded_branch_moves_release_each_taken_arm() {
     // Arrange
     let body = "(if side { make(1) } else { make(2) }); return";
@@ -2470,5 +2614,117 @@ fn test_dup_translation_zero_production_reports_source_span() {
         diagnostic.message.contains("IR Dup"),
         "the error must name the unlowered IR instruction: {}",
         diagnostic.message
+    );
+}
+
+/// 断言无捕获动态调用的 YX Dup 方法体可被证明并执行：一次 Dup、两次 Drop、零泄漏。
+fn assert_yx_calldyn_dup_body_executes(source: &str) {
+    let _counter_guard = lock_counters(1);
+    let module = native_module(source, VALUE_HANDLERS);
+    let execution = native_interpreter().execute_module(&module);
+    assert!(
+        execution.is_ok(),
+        "dynamic-call Dup body must execute: {execution:?} for source: {source}"
+    );
+    assert_eq!(
+        DUP_CALLS.load(Ordering::SeqCst),
+        1,
+        "dynamic-call Dup body must execute one Dup (source: {source})"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        2,
+        "both holders must execute their Drop bodies (source: {source})"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "dynamic-call Dup body must leave no live holder (source: {source})"
+    );
+}
+
+#[test]
+fn test_yx_lifecycle_dup_body_nested_calldyn_executes() {
+    // Arrange: Dup 方法体调用函数值返回的闭包 `get_seven()()`（RFC-009 §1.2、RFC-011 §2.4）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
+        get_seven: () -> (() -> Int) = { return () => { return 7 } }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = {
+            return ProbeHandle(probe_dup_value(get_seven()()))
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { probe_drop_value(self.value); return }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+    "#;
+
+    // Act
+    assert_yx_calldyn_dup_body_executes(source);
+
+    // Assert: helper checks execution, one Dup, two Drops, and zero live holders.
+}
+
+#[test]
+fn test_yx_lifecycle_dup_body_alias_calldyn_executes() {
+    // Arrange: 局部别名 `f = make_seven` 后经 `f()` 动态调用（RFC-009 §1.2、RFC-011 §2.4）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
+        make_seven: () -> Int = { return 7 }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = {
+            f = make_seven
+            return ProbeHandle(probe_dup_value(f()))
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { probe_drop_value(self.value); return }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+    "#;
+
+    // Act
+    assert_yx_calldyn_dup_body_executes(source);
+
+    // Assert: helper checks execution, one Dup, two Drops, and zero live holders.
+}
+
+#[test]
+fn test_yx_lifecycle_dup_body_local_lambda_calldyn_executes() {
+    // Arrange: 无捕获局部闭包 `f = () => { return 7 }` 后经 `f()` 动态调用（RFC-009 §1.2、RFC-011 §2.4）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = {
+            f = () => { return 7 }
+            return ProbeHandle(probe_dup_value(f()))
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { probe_drop_value(self.value); return }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+    "#;
+
+    // Act
+    assert_yx_calldyn_dup_body_executes(source);
+
+    // Assert: helper checks execution, one Dup, two Drops, and zero live holders.
+}
+
+#[test]
+fn test_yx_lifecycle_dup_body_capturing_calldyn_stays_unproven() {
+    // Arrange: 捕获 `self` 的闭包不得被结构契约接受（RFC-009 §1.2、RFC-011 §2.4）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), }
+        ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = {
+            f = () => { return self.value }
+            return ProbeHandle(f())
+        }
+        ProbeHandle.drop: (self: ProbeHandle) -> Void = { probe_drop_value(self.value); return }
+        main: () -> Void = { first = ProbeHandle(1); second = first }
+        main()
+    "#;
+
+    // Act
+    let (result, _) = check_native_source(source, VALUE_HANDLERS);
+
+    // Assert
+    assert!(
+        result.diagnostics.iter().any(|d| d.code == "E4023"),
+        "capturing closure in a lifecycle body must stay unproven: {:?}",
+        result.diagnostics
     );
 }

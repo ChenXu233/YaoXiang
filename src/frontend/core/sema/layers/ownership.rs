@@ -12,7 +12,9 @@
 
 use super::super::proof::context::ProofContext;
 use super::super::proof::verdict::{ProofFailure, ProofResult, ProofResultExt};
-use super::borrow_provenance::{resolve_field, AccessPath, FunctionBorrowSummary};
+use super::borrow_provenance::{
+    resolve_field, summarize_method_declaration, AccessPath, FunctionBorrowSummary,
+};
 use crate::frontend::core::types::const_data::{BinOp, ConstExpr, UnOp};
 use crate::frontend::core::types::identity::DefPath;
 use crate::frontend::core::types::trait_data::{TraitImplementation, TraitTable};
@@ -1273,6 +1275,26 @@ fn emit_owner_invalidation_predicate(
     }
 }
 
+/// 方法声明与调用点共用的规范方法键与签名查询。
+fn method_binding<'a>(
+    env: &'a crate::frontend::core::sema::environment::TypeEnvironment,
+    type_name: &str,
+    method_name: &str,
+) -> Option<(String, &'a MonoType)> {
+    let key = env.resolve_method_key(type_name, method_name)?;
+    let signature = env.method_bindings.get(&key)?;
+    Some((key.project(), signature))
+}
+
+/// 非 Void/Never 的函数签名才在函数体尾位置消费返回值。
+fn signature_returns_value(signature: Option<&MonoType>) -> bool {
+    matches!(
+        signature,
+        Some(MonoType::Fn { return_type, .. })
+            if !matches!(return_type.as_ref(), MonoType::Void | MonoType::Never)
+    )
+}
+
 fn unproven_provenance(
     reason: &str,
     span: Span,
@@ -1466,6 +1488,13 @@ struct PendingOwnerInvalidation {
     path: AccessPath,
     node_idx: usize,
     span: Span,
+}
+
+/// 方法调用点解析出的借用摘要定位信息：规范方法键、接收者表达式与返回是否为借用。
+struct MethodCallTarget {
+    summary_key: String,
+    receiver: Expr,
+    returns_ref: bool,
 }
 
 /// RFC-009a：只合并实际能到达后续代码的出口。保留各输入的出生点，
@@ -2440,16 +2469,29 @@ impl OwnershipChecker {
         args: &[Expr],
         named_args: &[(String, Expr)],
         call_span: Span,
+        method_call: Option<&MethodCallTarget>,
     ) -> Option<ProofResult> {
-        let name = callee?;
+        let Some(name) = callee else {
+            return method_call
+                .filter(|method| method.returns_ref)
+                .map(|_| unproven_provenance("borrowed result has no exported origin", call_span));
+        };
         let env = unsafe { &*self.env? };
         let qualified = name.split_once('.').and_then(|(prefix, item)| {
             env.import_face
                 .namespace_module(prefix)
                 .map(|module| DefPath::item(module, item).project())
         });
-        let key = qualified.as_deref().unwrap_or(name);
+        let key = method_call
+            .map(|method| method.summary_key.as_str())
+            .or(qualified.as_deref())
+            .unwrap_or(name);
         let Some((summary, formals)) = self.fn_borrow_summaries.get(key) else {
+            if let Some(method) = method_call {
+                return method.returns_ref.then(|| {
+                    unproven_provenance("borrowed result has no exported origin", call_span)
+                });
+            }
             // 非借用返回不创建义务。经别名调用且只剩 Fn 签名时，不得把缺少来源当成安全。
             let signature = self.lookup_var_type(name);
             return matches!(signature, Some(MonoType::Fn { return_type, .. }) if matches!(*return_type, MonoType::Ref { .. }))
@@ -2464,7 +2506,38 @@ impl OwnershipChecker {
                 return Some(unproven_provenance(reason, call_span))
             }
         };
-        let arg = if named_args.is_empty() {
+        let arg = if let Some(receiver) = method_call.map(|method| &method.receiver) {
+            if origin.param == 0 {
+                Some(receiver)
+            } else if named_args.is_empty() {
+                origin.param.checked_sub(1).and_then(|slot| args.get(slot))
+            } else {
+                let Some(slot) = origin.param.checked_sub(1) else {
+                    return Some(unproven_provenance(
+                        "callee borrow origin has no matching actual argument",
+                        call_span,
+                    ));
+                };
+                let slots =
+                    crate::frontend::core::sema::inference::arg_binding::bind_args_to_params(
+                        name,
+                        formals,
+                        args,
+                        named_args,
+                        0,
+                        &vec![false; formals.len()],
+                        call_span,
+                    );
+                slots
+                    .ok()
+                    .and_then(|slots| slots.iter().position(|&bound| bound == slot))
+                    .and_then(|index| {
+                        args.iter()
+                            .chain(named_args.iter().map(|(_, value)| value))
+                            .nth(index)
+                    })
+            }
+        } else if named_args.is_empty() {
             args.get(origin.param)
         } else {
             let slots = crate::frontend::core::sema::inference::arg_binding::bind_args_to_params(
@@ -2714,6 +2787,46 @@ impl OwnershipChecker {
         let recv_own = own_of(&params[0]);
         let arg_owns = params.iter().skip(1).take(arg_count).map(own_of).collect();
         Some((root.to_string(), path, recv_own, arg_owns))
+    }
+
+    /// 解析方法调用的规范方法键、接收者与返回是否为借用。
+    /// 无法由接收者类型身份命中的调用返回 None，调用点据此走保守失败关闭。
+    fn method_call_target(
+        &self,
+        func: &Expr,
+        env: &crate::frontend::core::sema::environment::TypeEnvironment,
+    ) -> Option<MethodCallTarget> {
+        let Expr::FieldAccess {
+            expr: receiver,
+            field,
+            ..
+        } = func
+        else {
+            return None;
+        };
+        let (root, path) = Self::receiver_root_and_path(receiver)?;
+        let receiver_type = self.lookup_var_path_type(&root, &path)?;
+        let base = match &receiver_type {
+            MonoType::Ref { inner, .. } => inner.as_ref(),
+            other => other,
+        };
+        let nominal = match base {
+            MonoType::Struct(structure) => structure.identity.clone(),
+            MonoType::TypeRef(name) => name.clone(),
+            MonoType::Enum(enumeration) => enumeration.name.clone(),
+            MonoType::Generic { name, .. } => name.clone(),
+            _ => return None,
+        };
+        let key = env.import_face.method_key_for_nominal(&nominal, field)?;
+        let signature = env.method_bindings.get(&key)?;
+        let MonoType::Fn { return_type, .. } = signature else {
+            return None;
+        };
+        Some(MethodCallTarget {
+            summary_key: key.project(),
+            receiver: receiver.as_ref().clone(),
+            returns_ref: matches!(return_type.as_ref(), MonoType::Ref { .. }),
+        })
     }
 
     /// 接收者表达式的 (根变量, 字段路径)：`a.b` → ("a", ["b"])；
@@ -3447,11 +3560,13 @@ impl OwnershipChecker {
                 }
                 // 实参的借用来源不等于被调函数的返回来源。
                 self.last_returned_borrow_token = None;
+                let method_call = self.method_call_target(func, env);
                 if let Some(failure) = self.bind_call_returned_borrow(
                     func_name.as_deref(),
                     args,
                     named_args,
                     *call_span,
+                    method_call.as_ref(),
                 ) {
                     results.push(failure);
                 }
@@ -4257,10 +4372,10 @@ impl OwnershipChecker {
     /// 检查单个函数体：重置状态 → 一趟遍历 → 排空待定写操作 → ReleasePlan
     fn check_function(
         &mut self,
-        name: &str,
         params: &[crate::ast::Param],
         body: &[Stmt],
         env: &crate::frontend::core::sema::environment::TypeEnvironment,
+        returns_value: bool,
         stmt_key: usize,
     ) -> (Vec<ProofResult>, ReleasePlan, HashSet<String>) {
         self.reset();
@@ -4281,9 +4396,6 @@ impl OwnershipChecker {
         }
 
         // 一趟遍历：构建 CFG + 记录变量操作 + 收集待定写操作
-        let returns_value = env.get_var(name).is_some_and(|function| {
-            matches!(&function.body, MonoType::Fn { return_type, .. } if !matches!(return_type.as_ref(), MonoType::Void | MonoType::Never))
-        });
         let mut results = self.walk_stmts(body, returns_value);
         self.cfg.exit = self.current_node;
 
@@ -4333,6 +4445,11 @@ impl OwnershipChecker {
         self.call_ownership = call_ownership.clone();
         let mut results = validate_lifecycle_contracts(module, _env);
         self.fn_borrow_summaries.clear();
+        // 方法摘要与 method_bindings 同一可见面：导入模块携带的合法方法摘要先注入，
+        // 缺摘要的返回借用方法在调用点继续失败关闭。
+        for (key, entry) in _env.module_registry.all_method_borrow_summaries() {
+            self.fn_borrow_summaries.insert(key, entry);
+        }
         // 只取本单元可见的签名；不可见或未导出来源的借用返回必须失败关闭。
         let names =
             crate::frontend::core::sema::passes::dead_code::DeadCodeAnalyzer::collect_module_names(
@@ -4367,33 +4484,68 @@ impl OwnershipChecker {
                 }
             }
         }
+        let mut local_method_keys = HashSet::new();
         for stmt in &module.items {
             let StmtKind::Assign { target, value, .. } = &stmt.kind else {
                 continue;
             };
-            let Expr::Var(name, _) = target.as_ref() else {
-                continue;
+            let (key, signature, is_method, decl_span) = match target.as_ref() {
+                Expr::Var(name, name_span) => {
+                    let Some(signature) = _env.get_var(name).map(|p| p.body.clone()) else {
+                        continue;
+                    };
+                    (name.clone(), signature, false, *name_span)
+                }
+                Expr::FieldAccess { expr, field, span } => {
+                    let Expr::Var(type_name, _) = expr.as_ref() else {
+                        continue;
+                    };
+                    let Some((method_key, signature)) = method_binding(_env, type_name, field)
+                    else {
+                        continue;
+                    };
+                    (method_key, signature.clone(), true, *span)
+                }
+                _ => continue,
             };
-            let Some(MonoType::Fn { return_type, .. }) = _env.get_var(name).map(|p| p.body.clone())
-            else {
+            let MonoType::Fn { return_type, .. } = &signature else {
                 continue;
             };
             if !matches!(return_type.as_ref(), MonoType::Ref { .. }) {
                 continue;
             }
-            let summary = match value.as_deref() {
-                Some(Expr::Lambda { params, body, .. }) => {
-                    super::borrow_provenance::summarize_single_shared_return_with_types(
-                        params,
-                        body,
-                        _env.get_var(name).map(|p| &p.body),
-                        Some(&_env.types),
-                    )
-                }
-                _ => FunctionBorrowSummary::Unproven {
-                    reason: "function body is not a direct lambda declaration".to_string(),
-                    span: stmt.span,
-                },
+            let (summary, formals) = if is_method {
+                let Some(method_summary) = summarize_method_declaration(
+                    &signature,
+                    value.as_deref(),
+                    decl_span,
+                    &_env.types,
+                ) else {
+                    continue;
+                };
+                (method_summary.summary, method_summary.formals)
+            } else {
+                let summary = match value.as_deref() {
+                    Some(Expr::Lambda { params, body, .. }) => {
+                        super::borrow_provenance::summarize_single_shared_return_with_types(
+                            params,
+                            body,
+                            Some(&signature),
+                            Some(&_env.types),
+                        )
+                    }
+                    _ => FunctionBorrowSummary::Unproven {
+                        reason: "function body is not a direct lambda declaration".to_string(),
+                        span: decl_span,
+                    },
+                };
+                let formals = match value.as_deref() {
+                    Some(Expr::Lambda { params, .. }) => {
+                        params.iter().map(|param| param.name.clone()).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                (summary, formals)
             };
             match &summary {
                 FunctionBorrowSummary::LocalEscape { owner, span } => {
@@ -4404,14 +4556,22 @@ impl OwnershipChecker {
                 }
                 FunctionBorrowSummary::SharedParam(_) => {}
             }
-            let formals = match value.as_deref() {
-                Some(Expr::Lambda { params, .. }) => {
-                    params.iter().map(|p| p.name.clone()).collect()
-                }
-                _ => Vec::new(),
-            };
-            self.fn_borrow_summaries
-                .insert(name.clone(), (summary, formals));
+            if is_method && !local_method_keys.insert(key.clone()) {
+                let reason = "overloaded method has no unique borrow summary".to_string();
+                results.push(unproven_provenance(&reason, decl_span));
+                self.fn_borrow_summaries.insert(
+                    key,
+                    (
+                        FunctionBorrowSummary::Unproven {
+                            reason,
+                            span: decl_span,
+                        },
+                        Vec::new(),
+                    ),
+                );
+                continue;
+            }
+            self.fn_borrow_summaries.insert(key, (summary, formals));
         }
         let mut merged_drops: HashMap<PlanId, Vec<String>> = HashMap::new();
         let mut merged_dups: HashMap<Span, MonoType> = HashMap::new();
@@ -4423,40 +4583,49 @@ impl OwnershipChecker {
         let mut merged_consume_value_moves = HashSet::new();
         let mut merged_escaped: HashSet<String> = HashSet::new();
         for stmt in &module.items {
-            if let StmtKind::Assign { target, value, .. } = &stmt.kind {
-                use crate::ast::Expr;
-                let name = match target.as_ref() {
-                    Expr::Var(n, _) => n.clone(),
-                    _ => continue,
-                };
-                let (params, body) = match value {
-                    Some(v) => {
-                        if let Expr::Lambda { params, body, .. } = v.as_ref() {
-                            (params.clone(), body.stmts.clone())
-                        } else if let Expr::Block(block) = v.as_ref() {
-                            (Vec::new(), block.stmts.clone())
-                        } else {
-                            (Vec::new(), Vec::new())
-                        }
+            let StmtKind::Assign { target, value, .. } = &stmt.kind else {
+                continue;
+            };
+            let (params, body) = match value {
+                Some(v) => {
+                    if let Expr::Lambda { params, body, .. } = v.as_ref() {
+                        (params.clone(), body.stmts.clone())
+                    } else if let Expr::Block(block) = v.as_ref() {
+                        (Vec::new(), block.stmts.clone())
+                    } else {
+                        (Vec::new(), Vec::new())
                     }
-                    None => (Vec::new(), Vec::new()),
-                };
-                if params.is_empty() && body.is_empty() {
-                    continue;
                 }
-                let (func_results, func_plan, escaped) =
-                    self.check_function(&name, &params, &body, _env, stmt.span.start.offset);
-                results.extend(func_results);
-                merged_drops.extend(func_plan.drops);
-                merged_dups.extend(func_plan.dups);
-                merged_typed_drops.extend(func_plan.typed_drops);
-                merged_early_drops.extend(func_plan.early_drops);
-                merged_return_drops.extend(func_plan.return_drops);
-                merged_overwrite_drops.extend(func_plan.overwrite_drops);
-                merged_moves.extend(func_plan.moves);
-                merged_consume_value_moves.extend(func_plan.consume_value_moves);
-                merged_escaped.extend(escaped);
+                None => (Vec::new(), Vec::new()),
+            };
+            if params.is_empty() && body.is_empty() {
+                continue;
             }
+            let returns_value = match target.as_ref() {
+                Expr::Var(name, _) => signature_returns_value(_env.get_var(name).map(|p| &p.body)),
+                Expr::FieldAccess { expr, field, .. } => {
+                    let Expr::Var(type_name, _) = expr.as_ref() else {
+                        continue;
+                    };
+                    let Some((_, signature)) = method_binding(_env, type_name, field) else {
+                        continue;
+                    };
+                    signature_returns_value(Some(signature))
+                }
+                _ => continue,
+            };
+            let (func_results, func_plan, escaped) =
+                self.check_function(&params, &body, _env, returns_value, stmt.span.start.offset);
+            results.extend(func_results);
+            merged_drops.extend(func_plan.drops);
+            merged_dups.extend(func_plan.dups);
+            merged_typed_drops.extend(func_plan.typed_drops);
+            merged_early_drops.extend(func_plan.early_drops);
+            merged_return_drops.extend(func_plan.return_drops);
+            merged_overwrite_drops.extend(func_plan.overwrite_drops);
+            merged_moves.extend(func_plan.moves);
+            merged_consume_value_moves.extend(func_plan.consume_value_moves);
+            merged_escaped.extend(escaped);
         }
 
         // 检测 spawn ref 循环

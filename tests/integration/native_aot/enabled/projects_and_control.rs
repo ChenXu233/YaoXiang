@@ -891,6 +891,28 @@ main()
     );
 }
 
+/// RFC-009 §1.2：局部绑定复用 Dup 类型时执行用户 Dup，两个持有者各释放一次。
+#[test]
+fn test_native_user_dup_local_match_vm() {
+    // Arrange
+    let source = r#"use std.io
+Box: Type = { value: Int, Dup(Box), Drop(Box), dup = dup_box, drop = drop_box }
+dup_box: (self: &Box) -> Box = (self) => { return Box(self.value) }
+drop_box: (self: Box) -> Void = (self) => { io.println(self.value); return }
+main: () -> Void = { a = Box(5); b = a; return }
+main()
+"#;
+
+    // Act
+    let stdout = assert_native_matches_vm(source, "typed_dup");
+
+    // Assert
+    assert_eq!(
+        stdout, b"5\n5\n",
+        "user Dup must produce a second holder so both holders drop"
+    );
+}
+
 #[test]
 fn test_native_break_continue_matches_vm() {
     // Arrange

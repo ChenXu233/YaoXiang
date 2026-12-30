@@ -128,6 +128,8 @@ pub(super) fn check_entry_with_modules(
     for module in modules {
         checker.env().module_registry.register(module);
     }
+    let method_bindings = checker.env().module_registry.all_method_bindings();
+    checker.env().method_bindings.extend(method_bindings);
     checker.check_module_collect_all(
         &parsed.module,
         &TypeLevelNamespace::scan_one(&parsed.module),
@@ -200,6 +202,58 @@ fn test_returned_borrow_import_rejects_missing_signature_evidence() {
             .iter()
             .any(|d| d.code == "E4023" && d.span.is_some()),
         "missing exported origins must not silently pass: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_cross_module_invalidates_after_write() {
+    // Arrange
+    let lib = module_from_source(
+        "origin",
+        "Point: Type = { x: Int }\nPoint.get_x: (self: &Point) -> &Int = (self) => &self.x",
+    );
+    let src = "use origin.{Point}\nmain: () -> Void = {\n    mut p = Point(1)\n    r = p.get_x()\n    p.x = 9\n    v = r\n    return\n}\nmain()\n";
+
+    // Act
+    let result = check_entry_with_modules(src, vec![lib]);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| { d.code == "E2018" && d.span.is_some_and(|span| !span.is_dummy()) }),
+        "a valid exported method borrow must be invalidated by a write to its field: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result.diagnostics.iter().any(|d| d.code == "E4023"),
+        "a valid exported method borrow summary must not be rejected as Unproven: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn test_returned_borrow_method_missing_cross_module_summary_fails_closed() {
+    // Arrange
+    let mut lib = module_from_source(
+        "origin",
+        "Point: Type = { x: Int }\nPoint.get_x: (self: &Point) -> &Int = (self) => &self.x",
+    );
+    lib.method_borrow_summaries.clear();
+    let src = "use origin.{Point}\nmain: () -> Void = {\n    mut p = Point(1)\n    r = p.get_x()\n    p.x = 9\n    v = r\n    return\n}\nmain()\n";
+
+    // Act
+    let result = check_entry_with_modules(src, vec![lib]);
+
+    // Assert
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| { d.code == "E4023" && d.span.is_some_and(|span| !span.is_dummy()) }),
+        "a missing exported method borrow summary must fail closed as E4023: {:?}",
         result.diagnostics
     );
 }

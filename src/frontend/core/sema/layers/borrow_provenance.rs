@@ -3,12 +3,85 @@
 //! 摘要只保存相对参数序号和字段路径。提前返回、循环和尾值必须证明同一投影；
 //! 不支持的转发或来源变化保留为 `Unproven`。
 
-use crate::ast::{Block, Expr, Param, StmtKind};
+use crate::ast::{Block, Expr, Param, Stmt, StmtKind};
 use crate::frontend::core::types::eval::written_table::TypeTable;
 use crate::frontend::core::types::MonoType;
 use crate::util::span::Span;
 
 pub use crate::frontend::module::{AccessPath, BorrowOrigin, FunctionBorrowSummary};
+
+/// 方法声明（Type.method: ...）的公开摘要输入：类型名、方法名、实现体与声明位置。
+pub struct MethodDeclaration<'a> {
+    pub type_name: &'a str,
+    pub method_name: &'a str,
+    pub value: Option<&'a Expr>,
+    pub span: Span,
+}
+
+/// 方法返回借用的来源摘要及显式实参名（不含接收者）。
+pub struct MethodBorrowSummary {
+    pub summary: FunctionBorrowSummary,
+    pub formals: Vec<String>,
+}
+
+/// 从模块项识别方法声明；非方法声明返回 None。
+pub fn method_declaration(stmt: &Stmt) -> Option<MethodDeclaration<'_>> {
+    let StmtKind::Assign { target, value, .. } = &stmt.kind else {
+        return None;
+    };
+    let Expr::FieldAccess {
+        expr, field, span, ..
+    } = target.as_ref()
+    else {
+        return None;
+    };
+    let Expr::Var(type_name, _) = expr.as_ref() else {
+        return None;
+    };
+    Some(MethodDeclaration {
+        type_name,
+        method_name: field,
+        value: value.as_deref(),
+        span: *span,
+    })
+}
+
+/// 方法返回借用摘要的唯一计算入口：只看已解析签名与声明体，
+/// 返回非 Ref 或签名不是 Fn 时不产生摘要；缺直接 lambda 体时保留 Unproven。
+pub fn summarize_method_declaration(
+    signature: &MonoType,
+    value: Option<&Expr>,
+    declaration_span: Span,
+    type_table: &TypeTable,
+) -> Option<MethodBorrowSummary> {
+    let MonoType::Fn { return_type, .. } = signature else {
+        return None;
+    };
+    if !matches!(return_type.as_ref(), MonoType::Ref { .. }) {
+        return None;
+    }
+    if let Some(Expr::Lambda { params, body, .. }) = value {
+        let summary = summarize_single_shared_return_with_types(
+            params,
+            body,
+            Some(signature),
+            Some(type_table),
+        );
+        let formals = params
+            .iter()
+            .skip(1)
+            .map(|param| param.name.clone())
+            .collect();
+        return Some(MethodBorrowSummary { summary, formals });
+    }
+    Some(MethodBorrowSummary {
+        summary: FunctionBorrowSummary::Unproven {
+            reason: "method body is not a direct lambda declaration".to_string(),
+            span: declaration_span,
+        },
+        formals: Vec::new(),
+    })
+}
 
 enum Projection {
     Param { index: usize, path: AccessPath },

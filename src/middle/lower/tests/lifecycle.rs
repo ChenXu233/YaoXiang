@@ -1102,6 +1102,145 @@ fn test_drop_lowering_discarded_calldyn_releases_result() {
 }
 
 #[test]
+fn test_drop_lowering_discarded_dict_literal_releases_result() {
+    // Arrange
+    let source = "main: () -> Void = { ({\"a\": 1}); return }";
+
+    // Act
+    let module = compile_probe(source);
+    let instructions = all_function_instructions(&module, "main");
+
+    // Assert
+    let dst = instructions
+        .iter()
+        .find_map(|instruction| match instruction {
+            Instruction::NewDict {
+                dst: Operand::Value(id),
+                ..
+            } => Some(*id),
+            _ => None,
+        });
+    let dst = dst.expect("dict literal must lower to NewDict");
+    assert!(
+        instructions.iter().any(|instruction| matches!(
+            instruction,
+            Instruction::Drop {
+                src: Operand::Value(id),
+                ..
+            } if *id == dst
+        )),
+        "dead NewDict result must receive a definition-point Drop: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_drop_lowering_discarded_closure_literal_releases_result() {
+    // Arrange
+    let source = "main: () -> Void = { (() => { return 1 }); return }";
+
+    // Act
+    let module = compile_probe(source);
+    let instructions = all_function_instructions(&module, "main");
+
+    // Assert
+    let dst = instructions
+        .iter()
+        .find_map(|instruction| match instruction {
+            Instruction::MakeClosure {
+                dst: Operand::Value(id),
+                ..
+            } => Some(*id),
+            _ => None,
+        });
+    let dst = dst.expect("closure literal must lower to MakeClosure");
+    assert!(
+        instructions.iter().any(|instruction| matches!(
+            instruction,
+            Instruction::Drop {
+                src: Operand::Value(id),
+                ..
+            } if *id == dst
+        )),
+        "dead MakeClosure result must receive a definition-point Drop: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_drop_lowering_discarded_list_literal_releases_result() {
+    // Arrange
+    let source = "main: () -> Void = { ([1, 2]); return }";
+
+    // Act
+    let module = compile_probe(source);
+    let instructions = all_function_instructions(&module, "main");
+
+    // Assert
+    let dst = instructions
+        .iter()
+        .find_map(|instruction| match instruction {
+            Instruction::AllocArray {
+                dst: Operand::Value(id),
+                ..
+            } => Some(*id),
+            _ => None,
+        });
+    let dst = dst.expect("list literal must lower to AllocArray");
+    assert!(
+        instructions.iter().any(|instruction| matches!(
+            instruction,
+            Instruction::Drop {
+                src: Operand::Value(id),
+                ..
+            } if *id == dst
+        )),
+        "dead AllocArray result must receive a definition-point Drop: {instructions:?}"
+    );
+}
+
+#[test]
+fn test_drop_lowering_std_ownership_source_calls_native_lifecycle() {
+    // Arrange
+    let source = r#"use std.ownership
+main: () -> Void = {
+    local = ownership.LocalShared.new(1)
+    local_copy = local
+    atomic = ownership.AtomicShared.new(2)
+    weak = ownership.LocalShared.downgrade(&local)
+    return
+}
+main()"#;
+
+    // Act
+    let module = compile_probe(source);
+    let instructions: Vec<Instruction> = all_function_instructions(&module, "main")
+        .into_iter()
+        .cloned()
+        .collect();
+
+    // Assert
+    assert_eq!(
+        contract_call_count(&instructions, "std.ownership.LocalShared.dup"),
+        1,
+        "reusing LocalShared must lower to its native Dup: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "std.ownership.LocalShared.drop"),
+        2,
+        "the original and Dup LocalShared holders must each drop natively: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "std.ownership.AtomicShared.drop"),
+        1,
+        "AtomicShared scope exit must call its native Drop: {instructions:?}"
+    );
+    assert_eq!(
+        contract_call_count(&instructions, "std.ownership.Weak.drop"),
+        1,
+        "Weak scope exit must call its native Drop: {instructions:?}"
+    );
+}
+
+#[test]
 fn test_discarded_calldyn_analysis_keeps_live_uses() {
     // Arrange
     let generator = candidate_generator();

@@ -28,7 +28,9 @@ use std::path::{Path, PathBuf};
 use crate::ast::{Expr, StmtKind};
 use crate::frontend::core::parser::{self, Module};
 use crate::frontend::core::sema::checker::TypeChecker;
-use crate::frontend::core::sema::layers::borrow_provenance::summarize_single_shared_return_with_types;
+use crate::frontend::core::sema::layers::borrow_provenance::{
+    method_declaration, summarize_method_declaration, summarize_single_shared_return_with_types,
+};
 use crate::frontend::core::sema::SemanticProbe;
 use crate::frontend::core::tokenize;
 use crate::frontend::core::types::identity::DefPath;
@@ -36,7 +38,9 @@ use crate::frontend::core::types::mono::MonoType;
 use crate::frontend::core::types::PolyType;
 use crate::frontend::module::registry::ModuleRegistry;
 use crate::frontend::module::roles;
-use crate::frontend::module::{Export, ExportKind, ModuleInfo, ModuleSource};
+use crate::frontend::module::{
+    Export, ExportKind, FunctionBorrowSummary, ModuleInfo, ModuleSource,
+};
 use crate::middle::ModuleIR;
 use crate::util::diagnostic::Diagnostic;
 
@@ -1132,6 +1136,46 @@ pub(crate) fn extract_module_info(
     let mut info = ModuleInfo::new(module_key.to_string(), ModuleSource::User);
     // RFC-029：导出本文件的方法绑定（如 Point.get_x），供其他文件导入类型后调用。
     info.method_bindings = checker.env().method_bindings.clone();
+    // 方法返回借用摘要与 method_bindings 同源：只在签名返回 Ref 时携带；
+    // 重名/重载方法无法唯一选择来源，保留保守 Unproven 让调用点失败关闭。
+    let mut method_borrow_summaries = HashMap::new();
+    for stmt in &ast.items {
+        let Some(declaration) = method_declaration(stmt) else {
+            continue;
+        };
+        let Some(key) = checker
+            .env()
+            .resolve_method_key(declaration.type_name, declaration.method_name)
+        else {
+            continue;
+        };
+        let Some(signature) = checker.env().method_bindings.get(&key).cloned() else {
+            continue;
+        };
+        match method_borrow_summaries.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                entry.insert((
+                    FunctionBorrowSummary::Unproven {
+                        reason: "overloaded method has no unique borrow summary".to_string(),
+                        span: declaration.span,
+                    },
+                    Vec::new(),
+                ));
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let Some(summary) = summarize_method_declaration(
+                    &signature,
+                    declaration.value,
+                    declaration.span,
+                    &types,
+                ) else {
+                    continue;
+                };
+                entry.insert((summary.summary, summary.formals));
+            }
+        }
+    }
+    info.method_borrow_summaries = method_borrow_summaries;
     // RFC-029f 改进 4（#464）：方法**重载候选**同源导出。与
     // `method_bindings` 同一趟签名收集产出（pass2 + flush_pending_body_bindings），
     // 候选序 = 定义侧声明序（与 ir_gen 的定义侧混编序同源）——跨单元调用点的

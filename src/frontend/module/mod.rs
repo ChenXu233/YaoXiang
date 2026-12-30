@@ -305,6 +305,10 @@ pub struct ModuleInfo {
     /// 用户类型带模块键、内建类型无模块归属；同名类型分属两个单元时各有路径，
     /// 合并不会互相覆盖。
     pub method_bindings: HashMap<DefPath, MonoType>,
+    /// 方法返回借用摘要（方法身份 → (来源摘要, 显式形参名)）。
+    /// 与 method_bindings 同一方法身份键，只携带签名返回 Ref 的方法；
+    /// 跨模块调用按此生成来源与路径义务，缺条目时调用点失败关闭为 Unproven。
+    pub method_borrow_summaries: HashMap<DefPath, (FunctionBorrowSummary, Vec<String>)>,
     /// 方法**重载候选**表（方法身份 → 候选组，定义侧声明序）。
     /// RFC-029f 改进 4（issue #464）：`method_bindings` 是单值表
     /// （同名多定义互相覆盖），跨单元的方法调用决议需要**逐候选的有序表**；
@@ -355,6 +359,7 @@ impl ModuleInfo {
             exports: HashMap::new(),
             yx_defined_exports: HashSet::new(),
             method_bindings: HashMap::new(),
+            method_borrow_summaries: HashMap::new(),
             method_overloads: HashMap::new(),
             method_call_site_slots: HashMap::new(),
             submodules: Vec::new(),

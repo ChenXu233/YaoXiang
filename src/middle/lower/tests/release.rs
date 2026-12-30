@@ -4,7 +4,8 @@
 //! `docs/src/dev/architecture/03-ir-and-criteria.md` 的值释放事实一节；语义修正分流 C 类（静默不动作）。
 //!
 //! 覆盖：分支正控、汇合 `live_out` 负控、`Phi` incoming 负控、回边负控、
-//! use-before-def（`wrapped`）负控、`Ret` 逸出负控、同落点排序与跳转目标重编。
+//! 定义支配使用的 `wrapped` 值正控、use-before-def 负控、`Ret` 逸出负控、
+//! 同落点排序与跳转目标重编。
 
 use crate::frontend::core::sema::MonoType;
 use crate::frontend::core::types::identity::Nominal;
@@ -305,6 +306,75 @@ fn test_release_skipped_for_wrapped_use_before_def() {
     assert!(
         releases.is_empty(),
         "wrapped 值必须整值保守不发：{releases:?}"
+    );
+}
+
+/// 定义支配使用的 `wrapped`：定义块在布局后位但位于入口到使用的必经之路上，
+/// 回边每轮使用上一轮产生的动态实例，最后使用后且不再活出时可安全释放。
+#[test]
+fn test_release_plans_wrapped_value_when_definition_dominates_uses() {
+    // Arrange：入口块 0 先到定义块 2，再经回边进入布局更早的使用块 1；v0 在块 1 使用后下一轮由块 2 重定义。
+    let blocks = vec![
+        block(0, vec![jmp(4)], vec![2]),
+        block(1, vec![move_value(1, 0), jmp(3)], vec![2]),
+        block(2, vec![load_value(0, 1), jmp(1)], vec![1]),
+    ];
+    let values = string_values(2);
+    let live = Liveness::analyze(&blocks, values.len());
+
+    // Act
+    let releases = plan_value_releases(&blocks, &values, &live);
+
+    // Assert：仍归入 wrapped 做区间保守，但释放规划在块 1 最后使用后发且只发一条。
+    assert!(
+        live.wrapped.contains(&0),
+        "布局上先用后定义的回边值必须保留在 wrapped 区间保守集：{:?}",
+        live.wrapped
+    );
+    assert_eq!(
+        releases.len(),
+        1,
+        "定义支配全部使用的 wrapped 值必须有一个可结算释放点：{releases:?}"
+    );
+    assert_eq!(
+        releases[0].block, 1,
+        "释放点必须落在回边目标的使用块：{releases:?}"
+    );
+    assert_eq!(
+        releases[0].value,
+        ValueId(0),
+        "释放的必须是上一轮定义并被本轮读取的值：{releases:?}"
+    );
+    assert_eq!(
+        releases[0].after, 0,
+        "释放点必须紧跟块 1 内对 v0 的最后使用：{releases:?}"
+    );
+}
+
+/// 同块内使用早于定义没有回边提供的上一轮实例：第一次进入该块时持有者尚未产生。
+#[test]
+fn test_release_skipped_for_wrapped_value_used_before_same_block_definition() {
+    // Arrange：单块先读 v0 后定义 v0，入口第一次进入就命中未定义使用。
+    let blocks = vec![block(
+        0,
+        vec![add_values(1, 0, 0), load_value(0, 1), ret_void()],
+        vec![],
+    )];
+    let values = string_values(2);
+    let live = Liveness::analyze(&blocks, values.len());
+
+    // Act
+    let releases = plan_value_releases(&blocks, &values, &live);
+
+    // Assert：仍识别为 wrapped，且不得在未定义先用的形态上发释放。
+    assert!(
+        live.wrapped.contains(&0),
+        "同块先用后定义的 v0 必须进 wrapped：{:?}",
+        live.wrapped
+    );
+    assert!(
+        releases.is_empty(),
+        "定义前的使用仍可能未持有动态实例，不得发释放：{releases:?}"
     );
 }
 

@@ -785,8 +785,13 @@ impl AstToIrGenerator {
                         let Some((id, _)) = super::release::owned_value_result(instruction) else {
                             continue;
                         };
+                        let user_drop = self.needs_resource_call("Drop", &values[id as usize].ty);
                         if uses[id as usize] == 0
-                            && self.needs_resource_call("Drop", &values[id as usize].ty)
+                            && super::release::needs_discarded_release(
+                                instruction,
+                                &values[id as usize].ty,
+                                user_drop,
+                            )
                         {
                             discarded.insert(id);
                         }

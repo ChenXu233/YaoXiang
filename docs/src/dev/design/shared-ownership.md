@@ -264,7 +264,27 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   upvalue、global（含跨模块限定名与别名）的 Dup 读取、Consume 临时值及局部 owning Drop 均有直驱；
 - C1A 的 lowering 与 VM 直驱覆盖直接调用结果经同块 `Move`、独占前驱上的前向 `Phi` 转发后丢弃的路径。
   编译器只在产生持有者的分支执行用户 Drop。具名绑定、真实返回和混合分支中的局部读取保留原有所有权。
-  `CallDyn` 丢弃结果、其他非调用来源的死值和 `wrapped` 或循环携带值的用户 Drop 仍待覆盖；
+  `CallDyn`
+  丢弃结果、具名绑定结果、返回/转发与循环出口的用户 Drop 均有 VM 直驱；调用点实参的 Dup/Move/借用复用
+  `CallOwnership` 事实，B0 独占旧调用族的返回接管，C1 只补参数消费与新类型调用事实；
+  `wrapped`
+  中定义块支配全部使用、且定义先于同块使用的跨轮回边 SSA 值，按块级活跃性在本轮最后使用后且不再活出时发
+  `Drop(Value)`（寄存器分配仍把 `wrapped` 整值保守扩到函数末）；入口路径可绕过定义或同块先用后定义的
+  `wrapped` 形态仍整值跳过；
+  非调用来源的死值按“是否产生新持有者”分流：C1 的聚合派生覆盖 struct/tuple，其新建自有结果仍由
+  `Call`/`CallDyn`/`CreateStruct`/`NewTuple` 候选识别，`LoadField`/`LoadIndex`
+  与块尾局部读取是别名或读借用，不另造持有者；丢弃的块尾局部读取、元组字段读取，以及
+  `if`/`match`/`while`/`for`
+  的新鲜元组均有 VM 直驱；内建资源生产者（`NewDict`/`CreateVariant`/`MakeClosure`/`AllocArray`/`AllocFixedArray`/`StringConcat`）的零使用结果也在定义点发行释放事实，用户 Drop 仍只由类型契约触发；
+  生命周期方法体中的无捕获、零参数、无类型标注局部闭包与已知具名函数值（含返回闭包后的再次调用）已由
+  `call_contract.rs` 展开结构步骤并生成 `CallContract`；捕获、未知形参/类型、函数值实参等形态仍返回
+  `Unproven` 并带位置拒绝；
+  方法声明的 ownership 检查已遍历方法体并合并其释放计划；方法返回借用由 `Type.method`
+  规范键登记来源与字段路径摘要，同模块 `&self.field`
+  的写入失效、局部逃逸与方法体局部 Drop 均有判据；方法摘要随 `ModuleInfo.method_borrow_summaries`
+  导出，跨模块合法方法返回 `&T`
+  的写入失效正例与缺摘要负例均有判据；临时值或非稳定接收者的方法调用、类型体内联匿名函数方法仍缺精确摘要，`&mut`
+  返回保持 `Unproven`，这些形态继续按后续切片处理；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线归并行专项；其 TypeVar 快照与测试普查随集成统一再生；

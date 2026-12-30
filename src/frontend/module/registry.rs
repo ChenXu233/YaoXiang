@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::symbol::SymbolTable;
-use super::{Export, ExportKind, ModuleError, ModuleInfo, ModuleSource};
+use super::{Export, ExportKind, FunctionBorrowSummary, ModuleError, ModuleInfo, ModuleSource};
 use crate::frontend::core::sema::environment::MethodOverloadCandidates;
 use crate::frontend::core::types::identity::{DefKind, DefPath};
 use crate::frontend::core::types::mono::MonoType;
@@ -240,6 +240,20 @@ impl ModuleRegistry {
             }
         }
         bindings
+    }
+
+    /// 全部模块的方法返回借用摘要：与 [`Self::all_method_bindings`] 同一可见面。
+    /// 键是方法身份投影（与调用点 method_call_target 解析出的规范键同形）。
+    pub fn all_method_borrow_summaries(
+        &self
+    ) -> HashMap<String, (FunctionBorrowSummary, Vec<String>)> {
+        let mut summaries = HashMap::new();
+        for module in self.modules.values() {
+            for (key, entry) in &module.method_borrow_summaries {
+                summaries.insert(key.project(), entry.clone());
+            }
+        }
+        summaries
     }
 
     /// 全部模块的**方法调用点槽位事实**（issue #568）：与
@@ -622,6 +636,9 @@ impl ModuleRegistry {
                         }
                         for (key, ty) in info.method_bindings {
                             existing.method_bindings.insert(key, ty);
+                        }
+                        for (key, summary) in info.method_borrow_summaries {
+                            existing.method_borrow_summaries.insert(key, summary);
                         }
                         let submodule_name = info
                             .path
