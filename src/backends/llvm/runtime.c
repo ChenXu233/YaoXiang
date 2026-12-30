@@ -2815,3 +2815,148 @@ void *__yx_rt_str_from_cstr(const char *cstr, uint64_t *out_len) {
     return bytes;
 }
 
+// ── LocalShared / Weak 非原子控制块（C2）────────────────────────────
+//
+// `weak` 含所有存活强句柄共同持有的一份隐式弱引用（初始为 1）：
+// - `strong` 归零时调用 `destroy(payload)` 销毁载荷并毒化（YX_RC_TRACE），
+//   随后释放隐式弱引用；若仍有外部 `Weak`，控制块继续存活以便 `upgrade` 返回 NULL。
+// - `weak` 归零时真正 `free(block)` 并记入 `yx_rc_frees`。
+typedef struct {
+    uint64_t strong;
+    uint64_t weak;
+    uint64_t size;
+    YxEnvDestroy destroy;
+} YxLocalSharedBlock;
+
+_Static_assert(
+    sizeof(YxLocalSharedBlock) == 32,
+    "the LocalShared control block must keep the payload 16-byte aligned"
+);
+
+static YxLocalSharedBlock *yx_local_shared_block(void *payload) {
+    return ((YxLocalSharedBlock *)payload) - 1;
+}
+
+void __yx_rt_local_shared_destroy_string(void *payload) {
+    if (payload == NULL) {
+        return;
+    }
+    void **slot = (void **)payload;
+    if (*slot != NULL) {
+        __yx_rt_release(*slot);
+    }
+}
+
+void *__yx_rt_local_shared_new(uint64_t size, YxEnvDestroy destroy) {
+    yx_rc_trace();
+    const uint64_t alloc_payload = size == 0 ? 1u : size;
+    YxLocalSharedBlock *block =
+        malloc(sizeof(YxLocalSharedBlock) + (size_t)alloc_payload);
+    if (block == NULL) {
+        fputs("error: out of memory while allocating LocalShared\n", stderr);
+        exit(1);
+    }
+    block->strong = 1;
+    block->weak = 1;
+    block->size = size;
+    block->destroy = destroy;
+    void *payload = (void *)(block + 1);
+    memset(payload, 0, (size_t)alloc_payload);
+    if (yx_rc_trace()) {
+        yx_rc_allocs += 1;
+        yx_rc_track(payload);
+    }
+    return payload;
+}
+
+void __yx_rt_local_weak_drop(void *payload) {
+    if (payload == NULL) {
+        return;
+    }
+    YxLocalSharedBlock *block = yx_local_shared_block(payload);
+    if (yx_rc_trace() && (!yx_rc_tracked(payload) || block->weak == 0)) {
+        yx_rc_fatal("weak drop of a released LocalShared control block", payload);
+    }
+    block->weak -= 1;
+    if (block->weak != 0) {
+        return;
+    }
+    if (yx_rc_trace()) {
+        yx_rc_frees += 1;
+        yx_rc_untrack(payload);
+    }
+    free(block);
+}
+
+void *__yx_rt_local_shared_dup(void *payload) {
+    if (payload == NULL) {
+        return NULL;
+    }
+    YxLocalSharedBlock *block = yx_local_shared_block(payload);
+    if (yx_rc_trace() && (!yx_rc_tracked(payload) || block->strong == 0)) {
+        yx_rc_fatal("dup of a destroyed LocalShared", payload);
+    }
+    block->strong += 1;
+    return payload;
+}
+
+void __yx_rt_local_shared_drop(void *payload) {
+    if (payload == NULL) {
+        return;
+    }
+    YxLocalSharedBlock *block = yx_local_shared_block(payload);
+    if (yx_rc_trace() && (!yx_rc_tracked(payload) || block->strong == 0)) {
+        yx_rc_fatal("drop of a destroyed LocalShared (double drop)", payload);
+    }
+    block->strong -= 1;
+    if (block->strong != 0) {
+        return;
+    }
+    if (block->destroy != NULL) {
+        block->destroy(payload);
+    }
+    if (yx_rc_trace() && block->size > 0) {
+        memset(payload, YX_RC_POISON, (size_t)block->size);
+    }
+    __yx_rt_local_weak_drop(payload);
+}
+
+void *__yx_rt_local_shared_downgrade(void *payload) {
+    if (payload == NULL) {
+        return NULL;
+    }
+    YxLocalSharedBlock *block = yx_local_shared_block(payload);
+    if (yx_rc_trace() && (!yx_rc_tracked(payload) || block->strong == 0)) {
+        yx_rc_fatal("downgrade of a destroyed LocalShared", payload);
+    }
+    block->weak += 1;
+    return payload;
+}
+
+void *__yx_rt_local_weak_dup(void *payload) {
+    if (payload == NULL) {
+        return NULL;
+    }
+    YxLocalSharedBlock *block = yx_local_shared_block(payload);
+    if (yx_rc_trace() && (!yx_rc_tracked(payload) || block->weak == 0)) {
+        yx_rc_fatal("dup of a released LocalWeak control block", payload);
+    }
+    block->weak += 1;
+    return payload;
+}
+
+void *__yx_rt_local_weak_upgrade(void *payload) {
+    if (payload == NULL) {
+        return NULL;
+    }
+    YxLocalSharedBlock *block = yx_local_shared_block(payload);
+    if (yx_rc_trace() && (!yx_rc_tracked(payload) || block->weak == 0)) {
+        yx_rc_fatal("upgrade of a released LocalWeak control block", payload);
+    }
+    if (block->strong == 0) {
+        return NULL;
+    }
+    block->strong += 1;
+    return payload;
+}
+

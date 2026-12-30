@@ -70,6 +70,12 @@ pub(super) enum ScalarType {
     Closure,
     /// RFC-026 不透明外部句柄（Phase 4）：LLVM 形态是裸 `ptr`，永不解引用、零 RC。
     OpaquePtr,
+    /// `std.ownership.LocalShared(T)` 非原子强引用句柄（C2）：LLVM 形态是载荷 `ptr`
+    /// （前 32B 为 `YxLocalSharedBlock`）。所有 dup/drop 由前端降级为显式原生调用，
+    /// 因此 `owned_value_rule` 为 `None`，避免与隐式 RC 双重计数。
+    LocalShared(ContainerScalar),
+    /// `std.ownership.Weak(LocalShared(T))` 非原子弱引用句柄（C2）：LLVM 形态是载荷 `ptr`。
+    LocalWeak(ContainerScalar),
 }
 
 /// Phase 4 / RFC-026：静态链接 C ABI 参数与返回值的精确机器表示。
@@ -301,18 +307,26 @@ impl TupleShape {
     }
 }
 
-/// 和类型单个变体的载荷形状（Phase 2 A5）：单位（`Void`）、单标量或 2–4 元扁平 `Tuple`。
+/// 和类型单个变体的载荷形状（Phase 2 A5）：单位（`Void`）、单标量、2–4 元扁平 `Tuple` 或 `LocalShared` 句柄。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum EnumPayload {
     Void,
     Scalar(ContainerScalar),
     Tuple(TupleShape),
+    LocalShared(ContainerScalar),
 }
 
 impl EnumPayload {
     fn from_mono(ty: &MonoType) -> Result<Self> {
         match ty {
             MonoType::Void | MonoType::Never => Ok(Self::Void),
+            MonoType::Generic { name, args }
+                if (name.module().is_empty() || name.module() == "std.ownership")
+                    && name.bare() == "LocalShared"
+                    && args.len() == 1 =>
+            {
+                Ok(Self::LocalShared(ContainerScalar::from_mono(&args[0])?))
+            }
             MonoType::Generic { .. } if ty.is_tuple() => {
                 Ok(Self::Tuple(TupleShape::from_mono(ty)?))
             }
@@ -338,12 +352,13 @@ impl EnumPayload {
             Self::Void => ScalarType::Void,
             Self::Scalar(scalar) => scalar.scalar(),
             Self::Tuple(shape) => ScalarType::Tuple(shape),
+            Self::LocalShared(payload) => ScalarType::LocalShared(payload),
         }
     }
 
     pub(super) fn has_owned_fields(self) -> bool {
         match self {
-            Self::Void => false,
+            Self::Void | Self::LocalShared(_) => false,
             Self::Scalar(scalar) => scalar == ContainerScalar::String,
             Self::Tuple(shape) => shape.has_owned_fields(),
         }
@@ -353,6 +368,7 @@ impl EnumPayload {
     pub(super) fn slot_words(self) -> usize {
         match self {
             Self::Void => 0,
+            Self::LocalShared(_) => 1,
             Self::Scalar(ContainerScalar::String) => 2,
             Self::Scalar(ContainerScalar::Int | ContainerScalar::Bool | ContainerScalar::Float) => {
                 1
@@ -1056,6 +1072,26 @@ impl ScalarType {
             MonoType::Generic { .. } if ty.is_tuple() => {
                 Ok(Self::Tuple(TupleShape::from_mono(ty)?))
             }
+            // C2：`std.ownership.LocalShared(T)` 与 `std.ownership.Weak(LocalShared(T))`。
+            MonoType::Generic { name, args }
+                if (name.module().is_empty() || name.module() == "std.ownership")
+                    && name.bare() == "LocalShared"
+                    && args.len() == 1 =>
+            {
+                Ok(Self::LocalShared(ContainerScalar::from_mono(&args[0])?))
+            }
+            MonoType::Generic { name, args }
+                if (name.module().is_empty() || name.module() == "std.ownership")
+                    && name.bare() == "Weak"
+                    && args.len() == 1 =>
+            {
+                match Self::from_mono(&args[0])? {
+                    Self::LocalShared(payload) => Ok(Self::LocalWeak(payload)),
+                    _ => bail!(
+                        "native AOT Weak slice supports only Weak(LocalShared(T)); got {ty:?}"
+                    ),
+                }
+            }
             // 内置和类型（Phase 2 A5）：Option(T) / Result(T, E) 走扁平栈标签联合。
             MonoType::Generic { name, args }
                 if (name.bare() == "Option" && args.len() == 1)
@@ -1084,6 +1120,8 @@ impl ScalarType {
                             | ScalarType::Dict { .. }
                             | ScalarType::Tuple(_)
                             | ScalarType::String
+                            | ScalarType::LocalShared(_)
+                            | ScalarType::LocalWeak(_)
                     ) || (!mutable
                         && matches!(
                             inner_ty,
@@ -1272,6 +1310,37 @@ pub(super) fn std_list_op(resolved: &str) -> Option<StdListOp> {
         "std.list.append" => Some(StdListOp::Append),
         "std.list.set" => Some(StdListOp::Set),
         "std.list.pop" => Some(StdListOp::Pop),
+        _ => None,
+    }
+}
+
+/// C2：`std.ownership` 本地共享/弱引用原生 ABI 通道。
+///
+/// 仅覆盖非原子 `LocalShared(T)` 与 `Weak(LocalShared(T))`；`AtomicShared` 继续在
+/// 本切片外带位置拒绝。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StdOwnershipOp {
+    LocalSharedNew,
+    LocalSharedDup,
+    LocalSharedGet,
+    LocalSharedDrop,
+    LocalSharedDowngrade,
+    WeakDup,
+    WeakUpgrade,
+    WeakDrop,
+}
+
+pub(super) fn std_ownership_op(resolved: &str) -> Option<StdOwnershipOp> {
+    let base = resolved.split('(').next().unwrap_or(resolved);
+    match base {
+        "std.ownership.LocalShared.new" => Some(StdOwnershipOp::LocalSharedNew),
+        "std.ownership.LocalShared.dup" => Some(StdOwnershipOp::LocalSharedDup),
+        "std.ownership.LocalShared.get" => Some(StdOwnershipOp::LocalSharedGet),
+        "std.ownership.LocalShared.drop" => Some(StdOwnershipOp::LocalSharedDrop),
+        "std.ownership.LocalShared.downgrade" => Some(StdOwnershipOp::LocalSharedDowngrade),
+        "std.ownership.Weak.dup" => Some(StdOwnershipOp::WeakDup),
+        "std.ownership.Weak.upgrade" => Some(StdOwnershipOp::WeakUpgrade),
+        "std.ownership.Weak.drop" => Some(StdOwnershipOp::WeakDrop),
         _ => None,
     }
 }
@@ -3994,7 +4063,126 @@ fn analyze_stream(
                     builtin.returns
                 } else {
                     let resolved = def.and_then(|id| definitions.get(&id.0)).unwrap_or(name);
-                    if let Some(list_op) = std_list_op(resolved) {
+                    if let Some(op) = std_ownership_op(resolved) {
+                        let ret_ty = match op {
+                            StdOwnershipOp::LocalSharedNew => {
+                                if arg_types.len() != 1 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects 1 argument, got {arg_types:?}"
+                                    )));
+                                }
+                                let payload =
+                                    ContainerScalar::try_from(arg_types[0]).map_err(|()| {
+                                        unsupported(format!(
+                                            "{resolved} payload {:?} is outside the C2 LocalShared slice",
+                                            arg_types[0]
+                                        ))
+                                    })?;
+                                ScalarType::LocalShared(payload)
+                            }
+                            StdOwnershipOp::LocalSharedDup => {
+                                if arg_types.len() != 1 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (&LocalShared(T)), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::LocalShared(payload) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects LocalShared(T), got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                ScalarType::LocalShared(payload)
+                            }
+                            StdOwnershipOp::LocalSharedGet => {
+                                if arg_types.len() != 1 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (&LocalShared(T)), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::LocalShared(payload) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects LocalShared(T), got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                payload.scalar()
+                            }
+                            StdOwnershipOp::LocalSharedDrop => {
+                                if arg_types.len() != 1
+                                    || !matches!(arg_types[0], ScalarType::LocalShared(_))
+                                {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (LocalShared(T)), got {arg_types:?}"
+                                    )));
+                                }
+                                ScalarType::Void
+                            }
+                            StdOwnershipOp::LocalSharedDowngrade => {
+                                if arg_types.len() != 1 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (&LocalShared(T)), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::LocalShared(payload) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects LocalShared(T), got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                ScalarType::LocalWeak(payload)
+                            }
+                            StdOwnershipOp::WeakDup => {
+                                if arg_types.len() != 1 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (&Weak(LocalShared(T))), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::LocalWeak(payload) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects Weak(LocalShared(T)), got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                ScalarType::LocalWeak(payload)
+                            }
+                            StdOwnershipOp::WeakUpgrade => {
+                                if arg_types.len() != 1 {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (&Weak(LocalShared(T))), got {arg_types:?}"
+                                    )));
+                                }
+                                let ScalarType::LocalWeak(payload) = arg_types[0] else {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects Weak(LocalShared(T)), got {:?}",
+                                        arg_types[0]
+                                    )));
+                                };
+                                let layout = EnumLayout::from_variants(&[
+                                    EnumPayload::LocalShared(payload),
+                                    EnumPayload::Void,
+                                ])
+                                .map_err(|e| unsupported(e.to_string()))?;
+                                ScalarType::Enum(layout)
+                            }
+                            StdOwnershipOp::WeakDrop => {
+                                if arg_types.len() != 1
+                                    || !matches!(arg_types[0], ScalarType::LocalWeak(_))
+                                {
+                                    return Err(unsupported(format!(
+                                        "{resolved} expects (Weak(LocalShared(T))), got {arg_types:?}"
+                                    )));
+                                }
+                                ScalarType::Void
+                            }
+                        };
+                        if let Some(Operand::Value(id)) = dst {
+                            if result.is_explicit_unknown_value(*id)? {
+                                result.instruction_typed_values.insert(id.0, ret_ty);
+                            }
+                        }
+                        ret_ty
+                    } else if let Some(list_op) = std_list_op(resolved) {
                         match list_op {
                             StdListOp::Len => {
                                 if arg_types.len() != 1
@@ -5084,6 +5272,9 @@ fn analyze_stream(
                             let some_payload = match payload_ty {
                                 ScalarType::Void => EnumPayload::Void,
                                 ScalarType::Tuple(shape) => EnumPayload::Tuple(shape),
+                                ScalarType::LocalShared(payload) => {
+                                    EnumPayload::LocalShared(payload)
+                                }
                                 other => EnumPayload::Scalar(
                                     ContainerScalar::try_from(other).map_err(|()| {
                                         unsupported(format!(

@@ -298,6 +298,34 @@ impl AstToIrGenerator {
                 span: self.cur_span,
             });
 
+            // 析构本臂模式绑定中需要显式 Drop 契约的资源（如 Weak.upgrade 返回的 LocalShared）。
+            // 若臂体尾表达式直接返回该绑定，或臂体已发散（return），则不在此重复释放。
+            if !crate::ast::block_diverges(&arm.body.stmts) {
+                let tail_var = match arm.body.stmts.last().map(|s| &s.kind) {
+                    Some(ast::StmtKind::Expr(e)) => match e.as_ref() {
+                        Expr::Var(v, _) => Some(v.as_str()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let mut dropped_slots = std::collections::HashSet::new();
+                for (bn, slot) in binds.iter().rev() {
+                    if tail_var == Some(bn.as_str()) || !dropped_slots.insert(*slot) {
+                        continue;
+                    }
+                    if let Some(ty) = self.local_value_type(*slot) {
+                        if self.needs_resource_call("Drop", &ty) {
+                            let mut drop_instr =
+                                self.typed_drop(Operand::Local(*slot), ty, self.cur_span)?;
+                            if let Instruction::Call { dst, .. } = &mut drop_instr {
+                                *dst = Some(self.next_temp_reg());
+                            }
+                            instructions.push(drop_instr);
+                        }
+                    }
+                }
+            }
+
             // 跳转到 match 结束
             let jmp_end_idx = instructions.len();
             instructions.push(Instruction::Jmp {
@@ -439,6 +467,16 @@ impl AstToIrGenerator {
                         src: reg.clone(),
                         span: self.cur_span,
                     });
+                    if let Some(binding_ty) = ty {
+                        while self.cur_locals.len() <= *r {
+                            self.cur_locals
+                                .push(crate::middle::ir::ir::LocalSlot::temp_in(
+                                    MonoType::Void,
+                                    self.cur_frame,
+                                ));
+                        }
+                        self.cur_locals[*r].ty = binding_ty.clone();
+                    }
                     binds.push((bn.clone(), *r));
                 } else {
                     // 绑定复用该值的槽（只登记名字，不加指令）：`Local` 直接复用；

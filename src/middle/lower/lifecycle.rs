@@ -528,7 +528,7 @@ impl AstToIrGenerator {
         Ok(Some(method.clone()))
     }
 
-    fn needs_resource_call(
+    pub(super) fn needs_resource_call(
         &self,
         operation: &str,
         ty: &MonoType,

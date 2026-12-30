@@ -26,10 +26,10 @@ use crate::middle::ir::ir::{
 use crate::util::span::Span;
 
 use super::analysis::{
-    fn_signature_with_types, owned_value_rule, owns_heap_object, std_list_op, CAbiType,
-    ConstructorSpec, ContainerScalar, EnumLayout, EnumPayload, ExternCFuncSpec, FunctionAnalysis,
-    ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, StdListOp, StructLayout,
-    TupleShape,
+    fn_signature_with_types, owned_value_rule, owns_heap_object, std_list_op, std_ownership_op,
+    CAbiType, ConstructorSpec, ContainerScalar, EnumLayout, EnumPayload, ExternCFuncSpec,
+    FunctionAnalysis, ModuleAnalysis, OwnedSignature, OwnedValueRule, ScalarType, StdListOp,
+    StdOwnershipOp, StructLayout, TupleShape,
 };
 
 #[derive(Clone, Copy)]
@@ -112,6 +112,15 @@ struct RuntimeFunctions<'ctx> {
     cstr_release: FunctionValue<'ctx>,
     /// Phase 4 / RFC-026：C `const char*` 返参拷贝为 YaoXiang 托管 String 载荷指针。
     str_from_cstr: FunctionValue<'ctx>,
+    /// C2：`std.ownership.LocalShared` / `Weak` 非原子控制块运行时。
+    local_shared_new: FunctionValue<'ctx>,
+    local_shared_dup: FunctionValue<'ctx>,
+    local_shared_drop: FunctionValue<'ctx>,
+    local_shared_downgrade: FunctionValue<'ctx>,
+    local_shared_destroy_string: FunctionValue<'ctx>,
+    local_weak_dup: FunctionValue<'ctx>,
+    local_weak_upgrade: FunctionValue<'ctx>,
+    local_weak_drop: FunctionValue<'ctx>,
     /// `ptr(i8*, i64, i8*, i64)`：FBIP 独占原地复用字符串拼接（Phase 2 B2）。
     str_concat_reuse: FunctionValue<'ctx>,
     /// `ptr(ptr handle, i64 elem_kind)`：FBIP Vec 独占复用 / 共享 CoW 拷贝（Phase 2 B2）。
@@ -1554,7 +1563,16 @@ impl<'ctx> Emitter<'ctx> {
                     let resolved = def
                         .and_then(|id| self.analysis.definitions.get(&id.0))
                         .unwrap_or(name);
-                    if let Some(list_op) = std_list_op(resolved) {
+                    if let Some(op) = std_ownership_op(resolved) {
+                        let returned = self.emit_std_ownership_op(op, &call_values)?;
+                        self.write_call_result(
+                            &mut *locals,
+                            values,
+                            dst.as_ref(),
+                            returned,
+                            analysis,
+                        )?;
+                    } else if let Some(list_op) = std_list_op(resolved) {
                         let returned = self.emit_std_list_op(
                             list_op,
                             args,
@@ -3393,6 +3411,20 @@ impl<'ctx> Emitter<'ctx> {
                     EnumPayload::Scalar(ContainerScalar::Struct(_)) => {
                         unreachable!("Enum payloads never contain nested Struct fields")
                     }
+                    EnumPayload::LocalShared(_) => llvm(self.builder.build_int_compare(
+                        IntPredicate::EQ,
+                        llvm(self.builder.build_ptr_to_int(
+                            lv.into_pointer_value(),
+                            self.context.i64_type(),
+                            "ls.l.i",
+                        ))?,
+                        llvm(self.builder.build_ptr_to_int(
+                            rv.into_pointer_value(),
+                            self.context.i64_type(),
+                            "ls.r.i",
+                        ))?,
+                        "ls.eq",
+                    ))?,
                 };
                 let arm_end = self
                     .builder
@@ -3523,6 +3555,270 @@ impl<'ctx> Emitter<'ctx> {
     }
 
     /// 发射 `std.list.{len,get,append,set,pop}` 的 FBIP 原生通道（Phase 2 B2）。
+    fn emit_std_ownership_op(
+        &mut self,
+        op: StdOwnershipOp,
+        call_values: &[Value<'ctx>],
+    ) -> Result<Value<'ctx>> {
+        let ptr_ty = self.context.ptr_type(AddressSpace::default());
+        let i64_ty = self.context.i64_type();
+        let i32_ty = self.context.i32_type();
+        match op {
+            StdOwnershipOp::LocalSharedNew => {
+                let arg = call_values
+                    .first()
+                    .ok_or_else(|| anyhow!("LocalShared.new missing payload argument"))?;
+                let payload = ContainerScalar::try_from(arg.ty)
+                    .map_err(|()| anyhow!("LocalShared.new unsupported payload {:?}", arg.ty))?;
+                let repr = arg
+                    .repr
+                    .ok_or_else(|| anyhow!("LocalShared.new payload has no LLVM value"))?;
+                let (size_bytes, destroy_ptr) = match payload {
+                    ContainerScalar::String => (
+                        16u64,
+                        self.runtime
+                            .local_shared_destroy_string
+                            .as_global_value()
+                            .as_pointer_value(),
+                    ),
+                    ContainerScalar::Int | ContainerScalar::Bool | ContainerScalar::Float => {
+                        (8u64, ptr_ty.const_null())
+                    }
+                    ContainerScalar::Struct(_) => {
+                        bail!("LocalShared.new Struct payload is outside C2 slice 1")
+                    }
+                };
+                let block_ptr = llvm(self.builder.build_call(
+                    self.runtime.local_shared_new,
+                    &[
+                        i64_ty.const_int(size_bytes, false).into(),
+                        destroy_ptr.into(),
+                    ],
+                    "ls.new",
+                ))?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| anyhow!("__yx_rt_local_shared_new returned void"))?
+                .into_pointer_value();
+                match payload {
+                    ContainerScalar::String => {
+                        let str_val = repr.into_struct_value();
+                        let data_ptr =
+                            llvm(self.builder.build_extract_value(str_val, 0, "ls.str.ptr"))?;
+                        llvm(
+                            self.builder
+                                .build_call(self.runtime.retain, &[data_ptr.into()], ""),
+                        )?;
+                        llvm(self.builder.build_store(block_ptr, str_val))?;
+                    }
+                    ContainerScalar::Int | ContainerScalar::Bool | ContainerScalar::Float => {
+                        llvm(self.builder.build_store(block_ptr, repr))?;
+                    }
+                    ContainerScalar::Struct(_) => unreachable!(),
+                }
+                Ok(Value {
+                    ty: ScalarType::LocalShared(payload),
+                    repr: Some(block_ptr.into()),
+                })
+            }
+            StdOwnershipOp::LocalSharedDup => {
+                let arg = call_values
+                    .first()
+                    .ok_or_else(|| anyhow!("LocalShared.dup missing handle argument"))?;
+                let ScalarType::LocalShared(payload) = arg.ty else {
+                    bail!("LocalShared.dup expected LocalShared, got {:?}", arg.ty);
+                };
+                let handle = arg
+                    .repr
+                    .ok_or_else(|| anyhow!("LocalShared.dup handle has no LLVM value"))?;
+                let duped = llvm(self.builder.build_call(
+                    self.runtime.local_shared_dup,
+                    &[handle.into()],
+                    "ls.dup",
+                ))?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| anyhow!("__yx_rt_local_shared_dup returned void"))?;
+                Ok(Value {
+                    ty: ScalarType::LocalShared(payload),
+                    repr: Some(duped),
+                })
+            }
+            StdOwnershipOp::LocalSharedGet => {
+                let arg = call_values
+                    .first()
+                    .ok_or_else(|| anyhow!("LocalShared.get missing handle argument"))?;
+                let ScalarType::LocalShared(payload) = arg.ty else {
+                    bail!("LocalShared.get expected LocalShared, got {:?}", arg.ty);
+                };
+                let handle = arg
+                    .repr
+                    .ok_or_else(|| anyhow!("LocalShared.get handle has no LLVM value"))?
+                    .into_pointer_value();
+                let target_ty = llvm_type(self.context, payload.scalar())
+                    .ok_or_else(|| anyhow!("LocalShared.get payload has no LLVM type"))?;
+                let loaded = llvm(self.builder.build_load(target_ty, handle, "ls.get"))?;
+                if payload == ContainerScalar::String {
+                    let data_ptr = llvm(self.builder.build_extract_value(
+                        loaded.into_struct_value(),
+                        0,
+                        "ls.str.ptr",
+                    ))?;
+                    llvm(
+                        self.builder
+                            .build_call(self.runtime.retain, &[data_ptr.into()], ""),
+                    )?;
+                }
+                Ok(Value {
+                    ty: payload.scalar(),
+                    repr: Some(loaded),
+                })
+            }
+            StdOwnershipOp::LocalSharedDrop => {
+                let arg = call_values
+                    .first()
+                    .ok_or_else(|| anyhow!("LocalShared.drop missing handle argument"))?;
+                let handle = arg
+                    .repr
+                    .ok_or_else(|| anyhow!("LocalShared.drop handle has no LLVM value"))?;
+                llvm(self.builder.build_call(
+                    self.runtime.local_shared_drop,
+                    &[handle.into()],
+                    "",
+                ))?;
+                Ok(Value {
+                    ty: ScalarType::Void,
+                    repr: None,
+                })
+            }
+            StdOwnershipOp::LocalSharedDowngrade => {
+                let arg = call_values
+                    .first()
+                    .ok_or_else(|| anyhow!("LocalShared.downgrade missing handle argument"))?;
+                let ScalarType::LocalShared(payload) = arg.ty else {
+                    bail!(
+                        "LocalShared.downgrade expected LocalShared, got {:?}",
+                        arg.ty
+                    );
+                };
+                let handle = arg
+                    .repr
+                    .ok_or_else(|| anyhow!("LocalShared.downgrade handle has no LLVM value"))?;
+                let weak = llvm(self.builder.build_call(
+                    self.runtime.local_shared_downgrade,
+                    &[handle.into()],
+                    "ls.downgrade",
+                ))?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| anyhow!("__yx_rt_local_shared_downgrade returned void"))?;
+                Ok(Value {
+                    ty: ScalarType::LocalWeak(payload),
+                    repr: Some(weak),
+                })
+            }
+            StdOwnershipOp::WeakDup => {
+                let arg = call_values
+                    .first()
+                    .ok_or_else(|| anyhow!("Weak.dup missing handle argument"))?;
+                let ScalarType::LocalWeak(payload) = arg.ty else {
+                    bail!("Weak.dup expected LocalWeak, got {:?}", arg.ty);
+                };
+                let handle = arg
+                    .repr
+                    .ok_or_else(|| anyhow!("Weak.dup handle has no LLVM value"))?;
+                let duped = llvm(self.builder.build_call(
+                    self.runtime.local_weak_dup,
+                    &[handle.into()],
+                    "wk.dup",
+                ))?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| anyhow!("__yx_rt_local_weak_dup returned void"))?;
+                Ok(Value {
+                    ty: ScalarType::LocalWeak(payload),
+                    repr: Some(duped),
+                })
+            }
+            StdOwnershipOp::WeakUpgrade => {
+                let arg = call_values
+                    .first()
+                    .ok_or_else(|| anyhow!("Weak.upgrade missing handle argument"))?;
+                let ScalarType::LocalWeak(payload) = arg.ty else {
+                    bail!("Weak.upgrade expected LocalWeak, got {:?}", arg.ty);
+                };
+                let handle = arg
+                    .repr
+                    .ok_or_else(|| anyhow!("Weak.upgrade handle has no LLVM value"))?;
+                let upgraded = llvm(self.builder.build_call(
+                    self.runtime.local_weak_upgrade,
+                    &[handle.into()],
+                    "wk.upgrade",
+                ))?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| anyhow!("__yx_rt_local_weak_upgrade returned void"))?
+                .into_pointer_value();
+                let word = llvm(self.builder.build_ptr_to_int(upgraded, i64_ty, "wk.up.i"))?;
+                let is_null = llvm(self.builder.build_int_compare(
+                    IntPredicate::EQ,
+                    word,
+                    i64_ty.const_zero(),
+                    "wk.up.null",
+                ))?;
+                let tag = llvm(self.builder.build_select(
+                    is_null,
+                    i32_ty.const_int(1, false),
+                    i32_ty.const_int(0, false),
+                    "wk.up.tag",
+                ))?;
+                let layout = EnumLayout::from_variants(&[
+                    EnumPayload::LocalShared(payload),
+                    EnumPayload::Void,
+                ])?;
+                let enum_ty = enum_struct_type(self.context, layout);
+                let arr_ty = i64_ty.array_type(1);
+                let arr = llvm(self.builder.build_insert_value(
+                    arr_ty.get_undef(),
+                    word,
+                    0,
+                    "wk.up.arr",
+                ))?;
+                let with_tag = llvm(self.builder.build_insert_value(
+                    enum_ty.get_undef(),
+                    tag,
+                    0,
+                    "wk.up.opt.tag",
+                ))?;
+                let opt = llvm(
+                    self.builder
+                        .build_insert_value(with_tag, arr, 1, "wk.up.opt"),
+                )?
+                .into_struct_value();
+                Ok(Value {
+                    ty: ScalarType::Enum(layout),
+                    repr: Some(opt.into()),
+                })
+            }
+            StdOwnershipOp::WeakDrop => {
+                let arg = call_values
+                    .first()
+                    .ok_or_else(|| anyhow!("Weak.drop missing handle argument"))?;
+                let handle = arg
+                    .repr
+                    .ok_or_else(|| anyhow!("Weak.drop handle has no LLVM value"))?;
+                llvm(
+                    self.builder
+                        .build_call(self.runtime.local_weak_drop, &[handle.into()], ""),
+                )?;
+                Ok(Value {
+                    ty: ScalarType::Void,
+                    repr: None,
+                })
+            }
+        }
+    }
+
     fn emit_std_list_op(
         &mut self,
         op: StdListOp,
@@ -6245,7 +6541,7 @@ impl<'ctx> Emitter<'ctx> {
                 Some(enum_struct_type(self.context, layout).get_undef().into())
             }
             ScalarType::Closure => Some(closure_type(self.context).get_undef().into()),
-            ScalarType::OpaquePtr => Some(
+            ScalarType::OpaquePtr | ScalarType::LocalShared(_) | ScalarType::LocalWeak(_) => Some(
                 self.context
                     .ptr_type(AddressSpace::default())
                     .const_null()
@@ -6700,7 +6996,9 @@ pub(super) fn llvm_type(
         }
         ScalarType::Enum(layout) => Some(enum_struct_type(context, layout).into()),
         ScalarType::Closure => Some(closure_type(context).into()),
-        ScalarType::OpaquePtr => Some(context.ptr_type(AddressSpace::default()).into()),
+        ScalarType::OpaquePtr | ScalarType::LocalShared(_) | ScalarType::LocalWeak(_) => {
+            Some(context.ptr_type(AddressSpace::default()).into())
+        }
     }
 }
 
@@ -7083,6 +7381,46 @@ fn declare_runtime<'ctx>(
         ptr_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], false),
         None,
     );
+    let local_shared_new = module.add_function(
+        "__yx_rt_local_shared_new",
+        ptr_ty.fn_type(&[i64_ty.into(), ptr_ty.into()], false),
+        None,
+    );
+    let local_shared_dup = module.add_function(
+        "__yx_rt_local_shared_dup",
+        ptr_ty.fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let local_shared_drop = module.add_function(
+        "__yx_rt_local_shared_drop",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let local_shared_downgrade = module.add_function(
+        "__yx_rt_local_shared_downgrade",
+        ptr_ty.fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let local_shared_destroy_string = module.add_function(
+        "__yx_rt_local_shared_destroy_string",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let local_weak_dup = module.add_function(
+        "__yx_rt_local_weak_dup",
+        ptr_ty.fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let local_weak_upgrade = module.add_function(
+        "__yx_rt_local_weak_upgrade",
+        ptr_ty.fn_type(&[ptr_ty.into()], false),
+        None,
+    );
+    let local_weak_drop = module.add_function(
+        "__yx_rt_local_weak_drop",
+        context.void_type().fn_type(&[ptr_ty.into()], false),
+        None,
+    );
     let str_concat_reuse = module.add_function(
         "__yx_rt_str_concat_reuse",
         ptr_ty.fn_type(&string_compare, false),
@@ -7399,6 +7737,14 @@ fn declare_runtime<'ctx>(
         cstr_acquire,
         cstr_release,
         str_from_cstr,
+        local_shared_new,
+        local_shared_dup,
+        local_shared_drop,
+        local_shared_downgrade,
+        local_shared_destroy_string,
+        local_weak_dup,
+        local_weak_upgrade,
+        local_weak_drop,
         str_concat_reuse,
         vec_ensure_unique,
         vec_pop_fbip,

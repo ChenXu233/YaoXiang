@@ -4,7 +4,7 @@ module
     slot[1] w : Generic { name: "Weak", args: [Int(64)] } @depth1
     slot[2] u : Generic { name: "Option", args: [Generic { name: "Arc", args: [Int(64)] }] } @depth1
     slot[3] got : Int(64) @depth1
-    slot[4] v : Int(64) @depth2
+    slot[4] v : Generic { name: "Arc", args: [Int(64)] } @depth2
     locals_total=11
     values_total=21
     value v0: Int(64) @block0

@@ -34,6 +34,14 @@ fn test_only_void_scalar_has_no_llvm_form() {
         (ScalarType::Closure, "Closure"),
         (ScalarType::OpaquePtr, "OpaquePtr"),
         (
+            ScalarType::LocalShared(ContainerScalar::Int),
+            "LocalShared(Int)",
+        ),
+        (
+            ScalarType::LocalWeak(ContainerScalar::Int),
+            "LocalWeak(Int)",
+        ),
+        (
             ScalarType::from_mono(&MonoType::make_tuple(vec![
                 MonoType::Int(64),
                 MonoType::make_string(),
@@ -57,7 +65,9 @@ fn test_only_void_scalar_has_no_llvm_form() {
             | ScalarType::Struct(_)
             | ScalarType::Enum(_)
             | ScalarType::Closure
-            | ScalarType::OpaquePtr => llvm_type(&context, ty),
+            | ScalarType::OpaquePtr
+            | ScalarType::LocalShared(_)
+            | ScalarType::LocalWeak(_) => llvm_type(&context, ty),
         };
         if ty == ScalarType::Void {
             assert!(

@@ -3532,6 +3532,9 @@ test_native_string_split_and_chars_match_vm	tests/integration/native_aot.rs	help
 test_native_string_replace_matches_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_string_trim_matches_vm	tests/integration/native_aot.rs	helperx7	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_shared_constructor_rejected_at_call_without_artifact	tests/integration/native_aot.rs	assertx4 expectx4	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_local_shared_scalar_dup_get_drop_rc_balanced	tests/integration/native_aot.rs	assert_eqx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_local_shared_string_dup_get_drop_rc_balanced	tests/integration/native_aot.rs	assert_eqx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_local_shared_weak_upgrade_some_and_none_rc_balanced	tests/integration/native_aot.rs	assert_eqx1 helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_call_outside_allowlist_is_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_std_print_unsupported_arguments_are_rejected	tests/integration/native_aot.rs	assertx3 expectx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_float_arithmetic_matches_vm	tests/integration/native_aot.rs	helperx12	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

@@ -5451,12 +5451,13 @@ main()
         assert_native_rc_balanced(source, "string_trim");
     }
 
-    /// RFC-011 §2.4 / C1：VM 已支持的真实句柄在原生支持集之外必须定位到构造调用。
+    /// RFC-011 §2.4 / C2：AtomicShared 仍在原生支持集之外，必须定位到构造调用；
+    /// LocalShared 的纵向切片由下方 RC 平衡与 VM/AOT 等价测试覆盖。
     #[test]
     fn test_native_shared_constructor_rejected_at_call_without_artifact() {
         // Arrange
         let dir = TempDir::new().expect("shared handle boundary fixture");
-        for owner in ["LocalShared", "AtomicShared"] {
+        for owner in ["AtomicShared"] {
             let path = dir.path().join(format!("{owner}.yx"));
             let text = format!("use std.ownership\nmain: () -> Void = {{\n    x = ownership.{owner}.new(7)\n    y = x\n    return\n}}\nmain()\n");
             std::fs::write(&path, text).expect("write shared constructor fixture");
@@ -5501,6 +5502,97 @@ main()
                 );
             }
         }
+    }
+
+    /// C2：LocalShared 标量载荷的构造、dup、get、drop 在 VM/AOT 输出一致且控制块 RC 归零。
+    #[test]
+    fn test_native_local_shared_scalar_dup_get_drop_rc_balanced() {
+        // Arrange
+        let source = r#"use std.io
+use std.ownership
+main: () -> Void = {
+    x = ownership.LocalShared.new(42)
+    y = x
+    io.println(ownership.LocalShared.get(&x))
+    io.println(ownership.LocalShared.get(&y))
+    return
+}
+main()
+"#;
+
+        // Act
+        let stdout = assert_native_matches_vm(source, "local_shared_int");
+
+        // Assert
+        assert_eq!(stdout, b"42\n42\n", "LocalShared(Int) must match VM output");
+        assert_native_rc_balanced(source, "local_shared_int");
+    }
+
+    /// C2：LocalShared(String) 的最后持有者销毁时必须释放内部字符串缓冲（零泄漏）。
+    #[test]
+    fn test_native_local_shared_string_dup_get_drop_rc_balanced() {
+        // Arrange
+        let source = r#"use std.io
+use std.ownership
+main: () -> Void = {
+    msg = "hello" + " " + "c2"
+    x = ownership.LocalShared.new(msg)
+    y = x
+    io.println(ownership.LocalShared.get(&y))
+    return
+}
+main()
+"#;
+
+        // Act
+        let stdout = assert_native_matches_vm(source, "local_shared_string");
+
+        // Assert
+        assert_eq!(
+            stdout, b"hello c2\n",
+            "LocalShared(String) must match VM output"
+        );
+        assert_native_rc_balanced(source, "local_shared_string");
+    }
+
+    /// C2：Weak 在强引用存活时 upgrade 返回 Some，强引用释放后返回 None，且控制块最终回收。
+    #[test]
+    fn test_native_local_shared_weak_upgrade_some_and_none_rc_balanced() {
+        // Arrange
+        let source = r#"use std.io
+use std.option
+use std.ownership
+use std.ownership.{LocalShared, Weak}
+make_dead_weak: () -> Weak(LocalShared(Int)) = {
+    temp = ownership.LocalShared.new(99)
+    return ownership.LocalShared.downgrade(&temp)
+}
+main: () -> Void = {
+    alive = ownership.LocalShared.new(7)
+    w_alive = ownership.LocalShared.downgrade(&alive)
+    match ownership.Weak.upgrade(&w_alive) {
+        some(s) -> io.println(ownership.LocalShared.get(&s)),
+        none() -> io.println(0),
+    }
+    w_dead = make_dead_weak()
+    match ownership.Weak.upgrade(&w_dead) {
+        some(_) -> io.println(1),
+        none() -> io.println(-1),
+    }
+    return
+}
+main()
+"#;
+
+        // Act
+        let stdout = assert_native_matches_vm(source, "local_shared_weak");
+
+        // Assert
+        assert_eq!(
+            stdout, b"7\n-1\n",
+            "Weak.upgrade must return Some while alive and None after last strong drop"
+        );
+        assert_native_rc_balanced(source, "local_shared_weak");
     }
 
     #[test]

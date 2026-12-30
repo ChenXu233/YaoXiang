@@ -291,7 +291,7 @@ module
     slot[14] runi : Generic { name: "Result", args: [TypeRef("Json"), TypeRef("Error")] } @depth1
     slot[15] jv : TypeRef("Json") @depth1
     slot[16] decoded : Int(64) @depth1
-    slot[17] s : Int(64) @depth2
+    slot[17] s : Generic { name: "String", args: [] } @depth2
     slot[18] c0 : Int(64) @depth1
     slot[19] c1 : Int(64) @depth1
     slot[20] c2 : Int(64) @depth1
