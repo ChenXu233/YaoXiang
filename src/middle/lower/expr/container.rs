@@ -8,7 +8,7 @@ use crate::ast::Expr;
 use crate::frontend::core::sema::MonoType;
 use crate::middle::ir::ir::{ConstValue, Instruction, Operand};
 use crate::middle::lower::AstToIrGenerator;
-use crate::util::diagnostic::Diagnostic;
+use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 use crate::util::span::Span;
 
 impl AstToIrGenerator {
@@ -97,12 +97,29 @@ impl AstToIrGenerator {
             return Ok(());
         }
 
-        instructions.push(Instruction::LoadIndex {
-            dst: result_reg.clone(),
-            src: src_reg.clone(),
-            index: index_reg.clone(),
-            span: *span,
-        });
+        if self.release_plan.dup_type(*span).is_some() {
+            let loaded = self.next_temp_reg();
+            instructions.push(Instruction::LoadIndex {
+                dst: loaded.clone(),
+                src: src_reg.clone(),
+                index: index_reg.clone(),
+                span: *span,
+            });
+            if !self.emit_planned_dup(loaded, result_reg, *span, instructions)? {
+                return Err(
+                    ErrorCodeDefinition::ir_internal_error("下标 Dup 计划在发射前消失")
+                        .at(*span)
+                        .build(),
+                );
+            }
+        } else {
+            instructions.push(Instruction::LoadIndex {
+                dst: result_reg.clone(),
+                src: src_reg.clone(),
+                index: index_reg.clone(),
+                span: *span,
+            });
+        }
         Ok(())
     }
 

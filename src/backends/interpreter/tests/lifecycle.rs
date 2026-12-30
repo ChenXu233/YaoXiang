@@ -2839,6 +2839,33 @@ fn test_native_struct_tuple_field_read_dups_for_assignment() {
 }
 
 #[test]
+fn test_native_tuple_index_read_dups_for_assignment() {
+    // Arrange: 元组下标读取含 Dup 字段的元素时，与字段读取同样须隐式 Dup（RFC-009 §1.2/§1.3）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        main: () -> Void = { t = (ProbeHandle(1), 2); x = t[0]; return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
+fn test_native_tuple_index_read_dups_for_call_argument() {
+    // Arrange: 元组下标读取按值传参，必须在交给 callee 前隐式 Dup（RFC-009 §1.2）。
+    let source = r#"
+        ProbeHandle: Type = { value: Int, Dup(ProbeHandle), Drop(ProbeHandle), dup = probe_dup[0], drop = probe_drop[0], }
+        take: (p: ProbeHandle) -> Void = { return }
+        main: () -> Void = { t = (ProbeHandle(1), 2); take(t[0]); return }
+        main()
+    "#;
+
+    // Act & Assert
+    assert_aggregate_field_read_counts(source, 1, 2);
+}
+
+#[test]
 fn test_native_nested_named_struct_fields_drop_recursively_once() {
     // Arrange: 中间层 Holder 无显式 Drop，但字段 LinearHandle 有显式 Drop；Outer 字段为具名 Holder。
     let _counter_guard = lock_counters(1);

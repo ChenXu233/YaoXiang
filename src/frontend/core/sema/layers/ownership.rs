@@ -2403,6 +2403,38 @@ impl OwnershipChecker {
         self.record_dup_site_type(ty, span);
     }
 
+    /// 元组下标读取的 Dup 登记：根绑定（可带字段路径）解析为 Tuple 后，
+    /// 按下标取元素类型；其它容器与动态下标保持原读取语义。
+    fn record_index_dup_site(
+        &mut self,
+        base: &Expr,
+        index: &Expr,
+        span: Span,
+    ) {
+        let Expr::Lit(crate::frontend::core::lexer::tokens::Literal::Int(i), _) = index else {
+            return;
+        };
+        let Ok(i) = usize::try_from(*i) else {
+            return;
+        };
+        let Some((root, path)) = Self::receiver_root_and_path(base) else {
+            return;
+        };
+        let Some(mut ty) = self.lookup_var_path_type(&root, &path) else {
+            return;
+        };
+        while let MonoType::Ref { inner, .. } = &ty {
+            ty = inner.as_ref().clone();
+        }
+        if let MonoType::Generic { name, args } = &ty {
+            if name == "Tuple" {
+                if let Some(element) = args.get(i) {
+                    self.record_dup_site_type(element.clone(), span);
+                }
+            }
+        }
+    }
+
     fn lookup_namespace_value_type(
         &self,
         expr: &Expr,
@@ -3397,6 +3429,13 @@ impl OwnershipChecker {
                         }
                     } else if matches!(right.as_ref(), Expr::FieldAccess { .. }) {
                         self.record_field_access_dup_site(right, Self::expr_span(right));
+                    } else if let Expr::Index {
+                        expr: base,
+                        index,
+                        span,
+                    } = right.as_ref()
+                    {
+                        self.record_index_dup_site(base, index, *span);
                     }
                     if let Expr::Var(name, _) = left.as_ref() {
                         // 仅在变量已存在且已记录可变性时检查（重赋值场景）
@@ -3486,9 +3525,16 @@ impl OwnershipChecker {
             }
             Expr::UnOp { expr: inner, .. } => self.walk_expr(inner),
             Expr::Cast { expr: inner, .. } => self.walk_expr(inner),
-            Expr::Index { expr, index, .. } => {
-                let mut r = self.walk_expr(expr);
+            Expr::Index {
+                expr: base,
+                index,
+                span,
+            } => {
+                let mut r = self.walk_expr(base);
                 r.extend(self.walk_expr(index));
+                if take_value {
+                    self.record_index_dup_site(base, index, *span);
+                }
                 r
             }
             Expr::Tuple(elements, _) => elements
