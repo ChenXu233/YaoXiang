@@ -4820,9 +4820,6 @@ impl OwnershipChecker {
                 let crate::ast::TypeBodyItem::Binding(binding) = item else {
                     continue;
                 };
-                let crate::ast::BindingKind::Anonymous { body: value, .. } = &binding.kind else {
-                    continue;
-                };
                 let Some((key, signature)) = method_binding(_env, name, &binding.name) else {
                     continue;
                 };
@@ -4832,15 +4829,39 @@ impl OwnershipChecker {
                 if !matches!(return_type.as_ref(), MonoType::Ref { .. }) {
                     continue;
                 }
-                let Some(method_summary) = summarize_method_declaration(
-                    signature,
-                    Some(value.as_ref()),
-                    stmt.span,
-                    &_env.types,
-                ) else {
-                    continue;
+                let (summary, formals) = match &binding.kind {
+                    crate::ast::BindingKind::Anonymous { body: value, .. } => {
+                        let Some(method_summary) = summarize_method_declaration(
+                            signature,
+                            Some(value.as_ref()),
+                            stmt.span,
+                            &_env.types,
+                        ) else {
+                            continue;
+                        };
+                        (method_summary.summary, method_summary.formals)
+                    }
+                    crate::ast::BindingKind::External {
+                        function,
+                        positions,
+                    } if positions.as_slice() == [0] => {
+                        let Some((summary, formals)) =
+                            self.fn_borrow_summaries.get(function).cloned()
+                        else {
+                            continue;
+                        };
+                        (summary, formals.into_iter().skip(1).collect())
+                    }
+                    crate::ast::BindingKind::DefaultExternal { function } => {
+                        let Some((summary, formals)) =
+                            self.fn_borrow_summaries.get(function).cloned()
+                        else {
+                            continue;
+                        };
+                        (summary, formals.into_iter().skip(1).collect())
+                    }
+                    _ => continue,
                 };
-                let (summary, formals) = (method_summary.summary, method_summary.formals);
                 match &summary {
                     FunctionBorrowSummary::LocalEscape { owner, span } => {
                         results.push(local_return_borrow_disproof(owner, *span));

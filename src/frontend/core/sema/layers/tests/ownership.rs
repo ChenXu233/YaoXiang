@@ -2075,6 +2075,54 @@ probe: () -> Void = {
 }
 
 #[test]
+fn test_external_bound_method_returned_borrow_invalidates_overlapping_write() {
+    // Arrange: 类型体外绑函数（positions [0]）的接收者来源字段必须映射到方法字段路径。
+    let source = r#"Point: Type = { x: Int, get_x = get_impl[0], }
+get_impl: (p: &Point) -> &Int = (p) => &p.x
+probe: () -> Void = {
+    mut p = Point(1)
+    r = p.get_x()
+    p.x = 9
+    val = r
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "writing a field while its external-bound returned borrow is live must be rejected: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_external_bound_method_returned_borrow_write_after_last_use_is_legal() {
+    // Arrange: 外部绑定方法导出的接收者来源在最后使用后写回应合法。
+    let source = r#"Point: Type = { x: Int, get_x = get_impl[0], }
+get_impl: (p: &Point) -> &Int = (p) => &p.x
+probe: () -> Void = {
+    mut p = Point(1)
+    r = p.get_x()
+    val = r
+    p.x = 9
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics.is_empty(),
+        "an external-bound returned borrow must allow a write after its last use: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn test_returned_borrow_parent_overwrite_invalidates() {
     // Arrange
     let source = r#"Pair: Type = { a: Int, b: Int }

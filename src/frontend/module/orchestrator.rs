@@ -1097,6 +1097,31 @@ pub(crate) fn parse_file(
 /// `namespace`：谓词名可见面（#522）——签名收集阶段不跑
 /// 第零遍、导入未并，谓词判定只能走声明级 namespace；调用方（driver 的
 /// Registry 臂）须传全部可见单元的 scan 并集。
+/// 登记方法借用摘要；重名/重载方法一律收敛为 `Unproven`，
+/// 让调用点在缺唯一来源时失败关闭。
+fn record_method_borrow_summary(
+    table: &mut HashMap<DefPath, (FunctionBorrowSummary, Vec<String>)>,
+    key: DefPath,
+    summary: FunctionBorrowSummary,
+    formals: Vec<String>,
+    span: crate::util::span::Span,
+) {
+    match table.entry(key) {
+        std::collections::hash_map::Entry::Occupied(mut entry) => {
+            entry.insert((
+                FunctionBorrowSummary::Unproven {
+                    reason: "overloaded method has no unique borrow summary".to_string(),
+                    span,
+                },
+                Vec::new(),
+            ));
+        }
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert((summary, formals));
+        }
+    }
+}
+
 pub(crate) fn extract_module_info(
     module_key: &str,
     ast: &Module,
@@ -1139,29 +1164,45 @@ pub(crate) fn extract_module_info(
     // 方法返回借用摘要与 method_bindings 同源：只在签名返回 Ref 时携带；
     // 重名/重载方法无法唯一选择来源，保留保守 Unproven 让调用点失败关闭。
     let mut method_borrow_summaries = HashMap::new();
-    let mut record_method = |key: DefPath,
-                             signature: &MonoType,
-                             value: Option<&Expr>,
-                             span: crate::util::span::Span| {
-        match method_borrow_summaries.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert((
-                    FunctionBorrowSummary::Unproven {
-                        reason: "overloaded method has no unique borrow summary".to_string(),
-                        span,
-                    },
-                    Vec::new(),
-                ));
-            }
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let Some(summary) = summarize_method_declaration(signature, value, span, &types)
-                else {
-                    return;
-                };
-                entry.insert((summary.summary, summary.formals));
-            }
+    // 类型体外部绑定引用的同模块函数摘要（含形参名），用于把函数来源映射为方法来源。
+    let mut function_borrow_summaries: HashMap<String, (FunctionBorrowSummary, Vec<String>)> =
+        HashMap::new();
+    for stmt in &ast.items {
+        let StmtKind::Assign { target, value, .. } = &stmt.kind else {
+            continue;
+        };
+        let Expr::Var(name, _) = target.as_ref() else {
+            continue;
+        };
+        let Some(poly) = checker.env().get_var(name) else {
+            continue;
+        };
+        let MonoType::Fn { return_type, .. } = &poly.body else {
+            continue;
+        };
+        if !matches!(return_type.as_ref(), MonoType::Ref { .. }) {
+            continue;
         }
-    };
+        let (summary, formals) = match value.as_deref() {
+            Some(Expr::Lambda { params, body, .. }) => (
+                summarize_single_shared_return_with_types(
+                    params,
+                    body,
+                    Some(&poly.body),
+                    Some(&types),
+                ),
+                params.iter().map(|param| param.name.clone()).collect(),
+            ),
+            _ => (
+                FunctionBorrowSummary::Unproven {
+                    reason: "function body is not a direct lambda declaration".to_string(),
+                    span: stmt.span,
+                },
+                Vec::new(),
+            ),
+        };
+        function_borrow_summaries.insert(name.clone(), (summary, formals));
+    }
     for stmt in &ast.items {
         let Some(declaration) = method_declaration(stmt) else {
             continue;
@@ -1175,7 +1216,17 @@ pub(crate) fn extract_module_info(
         let Some(signature) = checker.env().method_bindings.get(&key).cloned() else {
             continue;
         };
-        record_method(key, &signature, declaration.value, declaration.span);
+        if let Some(summary) =
+            summarize_method_declaration(&signature, declaration.value, declaration.span, &types)
+        {
+            record_method_borrow_summary(
+                &mut method_borrow_summaries,
+                key,
+                summary.summary,
+                summary.formals,
+                declaration.span,
+            );
+        }
     }
     // 类型体内联匿名方法没有语句级声明项；从类型体绑定取同一摘要输入。
     for stmt in &ast.items {
@@ -1191,16 +1242,46 @@ pub(crate) fn extract_module_info(
             let crate::ast::TypeBodyItem::Binding(binding) = item else {
                 continue;
             };
-            let crate::ast::BindingKind::Anonymous { body: value, .. } = &binding.kind else {
-                continue;
-            };
             let Some(key) = checker.env().resolve_method_key(name, &binding.name) else {
                 continue;
             };
             let Some(signature) = checker.env().method_bindings.get(&key).cloned() else {
                 continue;
             };
-            record_method(key, &signature, Some(value.as_ref()), stmt.span);
+            let external_function = match &binding.kind {
+                crate::ast::BindingKind::External {
+                    function,
+                    positions,
+                } if positions.as_slice() == [0] => Some(function),
+                crate::ast::BindingKind::DefaultExternal { function } => Some(function),
+                _ => None,
+            };
+            if let Some(function) = external_function {
+                if let Some((summary, formals)) = function_borrow_summaries.get(function).cloned() {
+                    record_method_borrow_summary(
+                        &mut method_borrow_summaries,
+                        key,
+                        summary,
+                        formals.into_iter().skip(1).collect(),
+                        stmt.span,
+                    );
+                }
+                continue;
+            }
+            let crate::ast::BindingKind::Anonymous { body: value, .. } = &binding.kind else {
+                continue;
+            };
+            if let Some(summary) =
+                summarize_method_declaration(&signature, Some(value.as_ref()), stmt.span, &types)
+            {
+                record_method_borrow_summary(
+                    &mut method_borrow_summaries,
+                    key,
+                    summary.summary,
+                    summary.formals,
+                    stmt.span,
+                );
+            }
         }
     }
     info.method_borrow_summaries = method_borrow_summaries;
