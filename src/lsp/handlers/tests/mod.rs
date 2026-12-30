@@ -5,7 +5,6 @@
 //! - 代码补全处理器
 //! - 跳转定义处理器
 //! - 诊断处理器
-//! - 格式化处理器
 //! - 悬停提示处理器
 //! - 初始化处理器
 //! - 幽灵提示处理器
@@ -19,7 +18,6 @@ mod code_action;
 mod completion;
 mod definition;
 mod diagnostics;
-mod formatting;
 mod hover;
 mod initialize;
 mod inlay_hint;

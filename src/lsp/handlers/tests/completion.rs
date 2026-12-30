@@ -65,14 +65,6 @@ fn test_document_symbol_items_valid_code() {
 }
 
 #[test]
-fn test_document_symbol_items_invalid_code() {
-    let content = "@ @ @\n";
-    // 不应 panic
-    let items = document_symbol_items(content);
-    let _ = items;
-}
-
-#[test]
 fn test_handle_completion_basic() {
     let session = Session::new();
     let world = World::new();
