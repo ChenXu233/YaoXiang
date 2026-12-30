@@ -2877,6 +2877,44 @@ fn test_native_nested_named_struct_fields_drop_recursively_once() {
 }
 
 #[test]
+fn test_native_nested_generic_struct_fields_drop_recursively_once() {
+    // Arrange: Holder(T) 的字段类型来自类型参数，Outer 字段为 Holder(LinearHandle)。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Holder: (T: Type) -> Type = { inner: T, }
+        Outer: Type = { holder: Holder(LinearHandle), }
+        main: () -> Void = { x: LinearHandle = LinearHandle(1); h = Holder(x); o = Outer(h); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "nested generic struct source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested generic struct fields must recursively drop LinearHandle once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "nested generic struct fields must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "nested generic struct fields must destroy payload once"
+    );
+}
+
+#[test]
 fn test_native_struct_field_read_borrow_argument_does_not_dup() {
     // Arrange: 字段读取按只读借用传参，不复制持有者（RFC-009 §2.1）。
     let source = r#"

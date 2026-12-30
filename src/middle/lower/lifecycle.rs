@@ -546,36 +546,60 @@ impl AstToIrGenerator {
         &self,
         ty: &MonoType,
     ) -> Option<LifecycleTypeView> {
-        let identity = match ty {
+        let (identity, args) = match ty {
             MonoType::TypeRef(name) => {
                 let identity = if name.module().is_empty() {
                     self.nominal_for_written(name.bare())?
                 } else {
                     name.clone()
                 };
-                identity
+                (identity, Vec::new())
             }
-            MonoType::Generic { name, args } if args.is_empty() && !ty.is_tuple() => {
+            MonoType::Generic { name, args } if !ty.is_tuple() => {
                 let identity = if name.module().is_empty() {
                     self.nominal_for_written(name.bare())?
                 } else {
                     name.clone()
                 };
-                identity
+                (identity, args.clone())
             }
             _ => return None,
         };
+        let params = if args.is_empty() {
+            Vec::new()
+        } else {
+            self.struct_type_params.get(&identity)?.clone()
+        };
+        let bindings: HashMap<String, MonoType> =
+            params.iter().cloned().zip(args.iter().cloned()).collect();
+        if bindings.len() != params.len() {
+            return None;
+        }
         let fields = self
             .struct_definitions
             .get(&identity)?
             .iter()
             .filter(|field| field.quantity != Some(crate::ast::Quantity::Zero))
-            .map(|field| self.lower_ast_type(&field.ty))
+            .map(|field| {
+                let lowered = self.lower_ast_type(&field.ty);
+                if bindings.is_empty() {
+                    lowered
+                } else {
+                    crate::frontend::core::types::mono::substitute_struct_field_type(
+                        &lowered, &bindings, &params, &args,
+                    )
+                }
+            })
             .collect();
-        Some(LifecycleTypeView {
-            ty: MonoType::TypeRef(identity),
-            fields,
-        })
+        let ty = if args.is_empty() {
+            MonoType::TypeRef(identity)
+        } else {
+            MonoType::Generic {
+                name: identity,
+                args,
+            }
+        };
+        Some(LifecycleTypeView { ty, fields })
     }
 
     /// 聚合操作由字段契约合成普通函数。先查显式实现，不能再额外结算同一批字段。

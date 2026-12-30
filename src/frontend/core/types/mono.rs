@@ -1927,14 +1927,10 @@ pub fn apply_params(
             ParamSlot::Const(_) => None,
         })
         .collect();
-    let head_map = crate::frontend::core::types::substitute::ctor_head_map(&type_names, args);
     body.fields
         .iter()
         .map(|field| StructFieldInfo {
-            ty: crate::frontend::core::types::substitute::substitute_ctor_heads(
-                &substitute_param_names(&field.ty, &bindings),
-                &head_map,
-            ),
+            ty: substitute_struct_field_type(&field.ty, &bindings, &type_names, args),
             name: field.name.clone(),
             quantity: field.quantity,
             is_mut: field.is_mut,
@@ -2011,6 +2007,23 @@ fn substitute_param_names(
         )),
         _ => ty.clone(),
     }
+}
+
+/// 单字段类型的一次泛型代入：先按形参名绑定，再做构造器头重绑。
+///
+/// `apply_params` 的字段展开与 lowering 的类型实参字段解析共用此实现，
+/// 避免两处分别遗漏构造器头替换。
+pub fn substitute_struct_field_type(
+    ty: &MonoType,
+    bindings: &HashMap<String, MonoType>,
+    type_param_names: &[String],
+    args: &[MonoType],
+) -> MonoType {
+    let head_map = crate::frontend::core::types::substitute::ctor_head_map(type_param_names, args);
+    crate::frontend::core::types::substitute::substitute_ctor_heads(
+        &substitute_param_names(ty, bindings),
+        &head_map,
+    )
 }
 
 /// 相等口径（R9 + 6.9.5-B.1a 的零行为约束）。

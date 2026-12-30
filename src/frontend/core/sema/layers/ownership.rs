@@ -133,9 +133,14 @@ fn lifecycle_type_view(
                 fields,
             })
         }
-        MonoType::Generic { name, args } if args.is_empty() && !ty.is_tuple() => {
+        MonoType::Generic { name, args } if !ty.is_tuple() => {
             let poly = env.types.get_by_identity(name)?;
-            let resolved = poly.body.clone();
+            let resolved = match &poly.body {
+                MonoType::Struct(structure) => MonoType::Struct(
+                    crate::frontend::core::types::mono::instantiate_struct(structure, args),
+                ),
+                other => other.clone(),
+            };
             let fields = lifecycle_fields(&resolved);
             Some(LifecycleTypeView {
                 ty: resolved,
