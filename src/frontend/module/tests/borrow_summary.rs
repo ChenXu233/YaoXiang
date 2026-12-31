@@ -171,6 +171,27 @@ fn test_borrow_summary_external_binding_position_one_exports() {
 }
 
 #[test]
+fn test_borrow_summary_identical_overloads_export() {
+    // Arrange
+    let info = module_from_source(
+        "Point: Type = { x: Int, y: Int }\nPoint.get_x: (self: &Point, scale: Int) -> &Int = (self, scale) => &self.x\nPoint.get_x: (self: &Point, scale: Float) -> &Int = (self, scale) => &self.x",
+    );
+
+    // Act
+    let summary = info
+        .method_borrow_summaries
+        .values()
+        .next()
+        .map(|(summary, formals)| (summary, formals));
+
+    // Assert
+    assert!(
+        matches!(summary, Some((FunctionBorrowSummary::SharedParam(origin), formals)) if origin.param == 0 && origin.path == AccessPath(vec![0]) && formals == &vec!["scale".to_string()]),
+        "identical overload candidates must export the shared borrow summary: {summary:?}"
+    );
+}
+
+#[test]
 fn test_borrow_summary_identical_branch_paths() {
     // Arrange
     let info = module_from_source("Point: Type = { x: Int, y: Int }\nget: (p: &Point, side: Bool, q: Point) -> &Int = { if side { &p.y } else { &p.y } }");

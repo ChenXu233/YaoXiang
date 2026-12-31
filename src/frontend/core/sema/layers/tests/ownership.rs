@@ -2171,6 +2171,56 @@ probe: () -> Void = {
 }
 
 #[test]
+fn test_overloaded_methods_with_identical_borrow_summary_invalidate_write() {
+    // Arrange: 同名重载候选的归还来源与形式参名完全一致时，可以共享同一份借用摘要。
+    let source = r#"Point: Type = { x: Int, y: Int }
+Point.get_x: (self: &Point, scale: Int) -> &Int = (self, scale) => &self.x
+Point.get_x: (self: &Point, scale: Float) -> &Int = (self, scale) => &self.x
+probe: () -> Void = {
+    mut p = Point(1, 2)
+    r = p.get_x(1)
+    p.x = 9
+    val = r
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E2018" && d.span.is_some()),
+        "identical overload summaries must still invalidate an overlapping write: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn test_overloaded_methods_with_different_borrow_summaries_stay_unproven() {
+    // Arrange: 同名重载候选若返回不同字段来源，仍必须按 Unproven 失败关闭。
+    let source = r#"Point: Type = { x: Int, y: Int }
+Point.get: (self: &Point, use_y: Bool) -> &Int = (self, use_y) => &self.x
+Point.get: (self: &Point, mode: Int) -> &Int = (self, mode) => &self.y
+probe: () -> Void = {
+    p = Point(1, 2)
+    r = p.get(true)
+    return
+}"#;
+
+    // Act
+    let diagnostics = returned_borrow_diagnostics(source);
+
+    // Assert
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "E4023" && d.span.is_some()),
+        "different overload summaries must remain fail-closed: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn test_returned_borrow_parent_overwrite_invalidates() {
     // Arrange
     let source = r#"Pair: Type = { a: Int, b: Int }

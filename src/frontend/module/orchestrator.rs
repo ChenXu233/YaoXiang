@@ -1109,6 +1109,9 @@ fn record_method_borrow_summary(
 ) {
     match table.entry(key) {
         std::collections::hash_map::Entry::Occupied(mut entry) => {
+            if entry.get().0 == summary && entry.get().1 == formals {
+                return;
+            }
             entry.insert((
                 FunctionBorrowSummary::Unproven {
                     reason: "overloaded method has no unique borrow summary".to_string(),

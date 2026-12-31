@@ -4961,6 +4961,14 @@ impl OwnershipChecker {
                 FunctionBorrowSummary::SharedParam(_) => {}
             }
             if is_method && !local_method_keys.insert(key.clone()) {
+                let same_summary = self.fn_borrow_summaries.get(&key).is_some_and(
+                    |(existing_summary, existing_formals)| {
+                        existing_summary == &summary && existing_formals == &formals
+                    },
+                );
+                if same_summary {
+                    continue;
+                }
                 let reason = "overloaded method has no unique borrow summary".to_string();
                 results.push(unproven_provenance(&reason, decl_span));
                 self.fn_borrow_summaries.insert(
@@ -5063,6 +5071,14 @@ impl OwnershipChecker {
                     FunctionBorrowSummary::SharedParam(_) => {}
                 }
                 if !local_method_keys.insert(key.clone()) {
+                    let same_summary = self.fn_borrow_summaries.get(&key).is_some_and(
+                        |(existing_summary, existing_formals)| {
+                            existing_summary == &summary && existing_formals == &formals
+                        },
+                    );
+                    if same_summary {
+                        continue;
+                    }
                     let reason = "overloaded method has no unique borrow summary".to_string();
                     results.push(unproven_provenance(&reason, stmt.span));
                     self.fn_borrow_summaries.insert(
