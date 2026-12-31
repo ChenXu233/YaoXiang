@@ -1397,6 +1397,118 @@ fn test_native_ctor_call_arg_temporary_drops_once() {
 }
 
 #[test]
+fn test_native_returned_move_param_drops_once() {
+    // Arrange: 被调函数直接返回 Move 形参，所有权随返回值转交，调用方不得再释放实参临时值。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        pass: (h: LinearHandle) -> LinearHandle = (h) => { return h }
+        main: () -> Void = { kept = pass(LinearHandle(1)); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "returned Move parameter source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "returned Move parameter must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "returned Move parameter must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "returned Move parameter must destroy its payload once"
+    );
+}
+
+#[test]
+fn test_native_move_param_embedded_in_returned_struct_drops_once() {
+    // Arrange: Move 形参被构造成返回值字段，字段由返回聚合持有，实参临时值不得再次释放。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        Holder: Type = { inner: LinearHandle, }
+        make_holder: (h: LinearHandle) -> Holder = (h) => { return Holder(h) }
+        main: () -> Void = { kept = make_holder(LinearHandle(1)); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "embedded Move parameter source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "embedded Move parameter must drop exactly once via the returned holder"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "embedded Move parameter must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "embedded Move parameter must destroy its payload once"
+    );
+}
+
+#[test]
+fn test_native_returned_move_param_from_variable_drops_once() {
+    // Arrange: 块体函数直接返回 Move 形参；实参是具名变量时同样只剩返回值持有者。
+    let _counter_guard = lock_counters(1);
+    let source = r#"
+        LinearHandle: Type = { value: Int, Drop(LinearHandle), drop = probe_drop[0], }
+        pass: (h: LinearHandle) -> LinearHandle = { return h }
+        main: () -> Void = { source = LinearHandle(1); kept = pass(source); return }
+        main()
+    "#;
+    let module = native_module(source, DUP_DROP_SIGNATURES);
+
+    // Act
+    let execution = native_interpreter().execute_module(&module);
+
+    // Assert
+    assert!(
+        execution.is_ok(),
+        "returned Move parameter from variable source must execute: {execution:?}"
+    );
+    assert_eq!(
+        DROP_CALLS.load(Ordering::SeqCst),
+        1,
+        "returned Move parameter from variable must drop exactly once"
+    );
+    assert_eq!(
+        LIVE_HOLDERS.load(Ordering::SeqCst),
+        0,
+        "returned Move parameter from variable must not leak"
+    );
+    assert_eq!(
+        DESTROY_CALLS.load(Ordering::SeqCst),
+        1,
+        "returned Move parameter from variable must destroy its payload once"
+    );
+}
+
+#[test]
 fn test_native_field_read_temporary_drops_once() {
     // Arrange: 新建资源的调用结果只用于读取字段，没有局部绑定，仍须用户 Drop 一次。
     let source = r#"

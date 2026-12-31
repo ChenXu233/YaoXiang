@@ -1034,6 +1034,17 @@ impl AstToIrGenerator {
                             _ => None,
                         }));
                     }
+                    Instruction::Call { args, span, .. } => {
+                        if let Some(indices) = self.release_plan.returned_param_args.get(span) {
+                            for (index, arg) in args.iter().enumerate() {
+                                if indices.contains(&index) {
+                                    if let Operand::Value(id) = arg {
+                                        transferred.insert(id.0);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Instruction::NewTuple { items, .. }
                     | Instruction::CreateStruct { fields: items, .. } => {
                         transferred.extend(items.iter().filter_map(|item| match item {

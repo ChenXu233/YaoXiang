@@ -361,6 +361,8 @@ pub struct ReleasePlan {
     pub moves: HashMap<Span, TypedDrop>,
     /// Move Consume 实参 Load 的 occurrence；其调用后临时值拥有真实 Drop。
     pub consume_value_moves: HashSet<Span>,
+    /// 调用实参所有权转移：Call span → 其所有权随返回值转交的形参位。
+    pub returned_param_args: HashMap<Span, HashSet<usize>>,
     /// 消费台账（与计划同体；4.5.2 的重载决议表共用同一实现）
     consumption: ConsumptionLedger<PlanId>,
     dup_consumption: ConsumptionLedger<Span>,
@@ -1367,6 +1369,129 @@ fn signature_returns_value(signature: Option<&MonoType>) -> bool {
     )
 }
 
+/// 返回表达式中所有权随结果转交的形参位：只接受直接形参、元组与构造器实参。
+fn returned_move_params_in_expr(
+    expr: &Expr,
+    params: &HashMap<&str, usize>,
+    constructors: &HashSet<String>,
+) -> Vec<usize> {
+    match expr {
+        Expr::Return(Some(inner), _) => returned_move_params_in_expr(inner, params, constructors),
+        Expr::Var(name, _) => params.get(name.as_str()).copied().into_iter().collect(),
+        Expr::Tuple(items, _) => items
+            .iter()
+            .flat_map(|item| returned_move_params_in_expr(item, params, constructors))
+            .collect(),
+        Expr::Call {
+            func,
+            args,
+            named_args,
+            ..
+        } if named_args.is_empty() => {
+            let Expr::Var(callee, _) = func.as_ref() else {
+                return Vec::new();
+            };
+            if !constructors.contains(callee) {
+                return Vec::new();
+            }
+            args.iter()
+                .flat_map(|arg| returned_move_params_in_expr(arg, params, constructors))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// 单返回路径函数把哪些 Move 形参转交给返回值（只收直线体，控制流保守跳过）。
+fn collect_returned_move_params(
+    module: &Module,
+    env: &crate::frontend::core::sema::environment::TypeEnvironment,
+    is_move_drop: &impl Fn(&MonoType) -> bool,
+) -> HashMap<String, (usize, Vec<usize>)> {
+    let constructors: HashSet<String> = module
+        .items
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::TypeDefinition { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut out: HashMap<String, Option<(usize, Vec<usize>)>> = HashMap::new();
+    for stmt in &module.items {
+        let StmtKind::Assign {
+            target,
+            value: Some(value),
+            type_annotation,
+            ..
+        } = &stmt.kind
+        else {
+            continue;
+        };
+        let Expr::Var(name, _) = target.as_ref() else {
+            continue;
+        };
+        let Some(poly) = env.get_var(name) else {
+            continue;
+        };
+        let MonoType::Fn {
+            params: param_types,
+            ..
+        } = &poly.body
+        else {
+            continue;
+        };
+        let (param_names, body) = match value.as_ref() {
+            Expr::Lambda { params, body, .. } => (
+                params.iter().map(|param| param.name.clone()).collect(),
+                body.as_ref(),
+            ),
+            Expr::Block(body) => {
+                let names = match type_annotation {
+                    Some(crate::ast::Type::Fn { params, .. }) => {
+                        params.iter().map(|param| param.name.clone()).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                (names, body)
+            }
+            _ => continue,
+        };
+        let param_names: Vec<String> = param_names;
+        if param_names.is_empty() || param_names.len() != param_types.len() {
+            continue;
+        }
+        let [only] = body.stmts.as_slice() else {
+            continue;
+        };
+        let return_expr = match &only.kind {
+            StmtKind::Return(Some(expr)) => expr.as_ref(),
+            StmtKind::Expr(expr) => expr.as_ref(),
+            _ => continue,
+        };
+        let param_index: HashMap<&str, usize> = param_names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.as_str(), index))
+            .collect();
+        let mut returned = returned_move_params_in_expr(return_expr, &param_index, &constructors);
+        returned.sort_unstable();
+        returned.dedup();
+        returned.retain(|index| is_move_drop(&param_types[*index]));
+        if returned.is_empty() {
+            continue;
+        }
+        let entry = Some((param_names.len(), returned));
+        if out.contains_key(name) {
+            out.insert(name.clone(), None);
+        } else {
+            out.insert(name.clone(), entry);
+        }
+    }
+    out.into_iter()
+        .filter_map(|(name, entry)| entry.map(|entry| (name, entry)))
+        .collect()
+}
+
 fn unproven_provenance(
     reason: &str,
     span: Span,
@@ -1741,6 +1866,10 @@ pub struct OwnershipChecker {
     /// 调用点所有权解析表（#335 G3 类型信息流接口；check_module 注入，
     /// 模块级数据不随函数 reset）
     call_ownership: CallOwnershipTable,
+    /// 模块级函数返回值中的 Move 形参位（check_module 注入，不随函数 reset）。
+    returned_move_params: HashMap<String, (usize, Vec<usize>)>,
+    /// 当前函数内已确认把实参所有权转交返回值的调用点。
+    returned_param_args: HashMap<Span, HashSet<usize>>,
     /// 变量名 → 定义语句键（镜像 scope_vars，随作用域 push/pop）
     scope_keys: Vec<HashMap<String, usize>>,
     /// 最近见过的绑定深度（含已弹出作用域），供越界 Read 报 UseAfterDrop。
@@ -1818,6 +1947,8 @@ impl OwnershipChecker {
             type_ledger: HashMap::new(),
             global_var_types: HashMap::new(),
             call_ownership: CallOwnershipTable::new(),
+            returned_move_params: HashMap::new(),
+            returned_param_args: HashMap::new(),
             scope_keys: vec![HashMap::new()],
             binding_depths: HashMap::new(),
             cur_stmt_key: 0,
@@ -1853,6 +1984,7 @@ impl OwnershipChecker {
         self.overwrite_drops.clear();
         self.move_sites.clear();
         self.consume_value_moves.clear();
+        self.returned_param_args.clear();
         self.loop_vars.clear();
         self.loop_depths.clear();
         self.early_drops.clear();
@@ -3747,6 +3879,25 @@ impl OwnershipChecker {
                             .unwrap_or_else(|| vec![ParamOwnership::Move; args.len()]),
                     },
                 };
+                if named_args.is_empty() {
+                    if let Expr::Var(callee, _) = func.as_ref() {
+                        let is_local_binding = self
+                            .scope_keys
+                            .iter()
+                            .rev()
+                            .any(|scope| scope.contains_key(callee));
+                        if !is_local_binding {
+                            if let Some((param_count, returned)) =
+                                self.returned_move_params.get(callee).cloned()
+                            {
+                                if args.len() == param_count && !returned.is_empty() {
+                                    self.returned_param_args
+                                        .insert(*call_span, returned.into_iter().collect());
+                                }
+                            }
+                        }
+                    }
+                }
                 // 和类型应用（`Result(Json, Error)`）：实参整体是类型实参，
                 // 同 #361 理由不参与 Move 分析——Error 类型族与 sum_types 里
                 // 的用户和类型不在 env.types/generic_type_defs，逐实参判定漏网
@@ -4389,6 +4540,7 @@ impl OwnershipChecker {
             overwrite_drops: std::mem::take(&mut self.overwrite_drops),
             moves: std::mem::take(&mut self.move_sites),
             consume_value_moves: std::mem::take(&mut self.consume_value_moves),
+            returned_param_args: std::mem::take(&mut self.returned_param_args),
             consumption: ConsumptionLedger::default(),
             dup_consumption: ConsumptionLedger::default(),
             early_drop_consumption: ConsumptionLedger::default(),
@@ -4676,6 +4828,25 @@ impl OwnershipChecker {
         self.type_ledger = type_ledger.clone();
         self.global_var_types = global_var_types.clone();
         self.call_ownership = call_ownership.clone();
+        let is_move_drop = |ty: &MonoType| {
+            let ty = resolve_lifecycle_type(_env, ty);
+            let drop = requires_lifecycle_call(
+                &_env.trait_table,
+                &_env.module_registry,
+                "Drop",
+                &ty,
+                &|ty| lifecycle_type_view(_env, ty),
+            );
+            let dup = requires_lifecycle_call(
+                &_env.trait_table,
+                &_env.module_registry,
+                "Dup",
+                &ty,
+                &|ty| lifecycle_type_view(_env, ty),
+            );
+            drop && !dup
+        };
+        self.returned_move_params = collect_returned_move_params(module, _env, &is_move_drop);
         let mut results = validate_lifecycle_contracts(module, _env);
         self.fn_borrow_summaries.clear();
         // 方法摘要与 method_bindings 同一可见面：导入模块携带的合法方法摘要先注入，
@@ -4917,6 +5088,7 @@ impl OwnershipChecker {
         let mut merged_overwrite_drops: HashMap<PlanId, Vec<TypedDrop>> = HashMap::new();
         let mut merged_moves: HashMap<Span, TypedDrop> = HashMap::new();
         let mut merged_consume_value_moves = HashSet::new();
+        let mut merged_returned_param_args: HashMap<Span, HashSet<usize>> = HashMap::new();
         let mut merged_escaped: HashSet<String> = HashSet::new();
         for stmt in &module.items {
             let StmtKind::Assign { target, value, .. } = &stmt.kind else {
@@ -4961,6 +5133,7 @@ impl OwnershipChecker {
             merged_overwrite_drops.extend(func_plan.overwrite_drops);
             merged_moves.extend(func_plan.moves);
             merged_consume_value_moves.extend(func_plan.consume_value_moves);
+            merged_returned_param_args.extend(func_plan.returned_param_args);
             merged_escaped.extend(escaped);
         }
 
@@ -4988,6 +5161,7 @@ impl OwnershipChecker {
                 overwrite_drops: merged_overwrite_drops,
                 moves: merged_moves,
                 consume_value_moves: merged_consume_value_moves,
+                returned_param_args: merged_returned_param_args,
                 consumption: ConsumptionLedger::default(),
                 dup_consumption: ConsumptionLedger::default(),
                 early_drop_consumption: ConsumptionLedger::default(),
