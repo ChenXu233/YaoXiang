@@ -5107,50 +5107,90 @@ impl OwnershipChecker {
         let mut merged_returned_param_args: HashMap<Span, HashSet<usize>> = HashMap::new();
         let mut merged_escaped: HashSet<String> = HashSet::new();
         for stmt in &module.items {
-            let StmtKind::Assign { target, value, .. } = &stmt.kind else {
-                continue;
-            };
-            let (params, body) = match value {
-                Some(v) => {
-                    if let Expr::Lambda { params, body, .. } = v.as_ref() {
-                        (params.clone(), body.stmts.clone())
-                    } else if let Expr::Block(block) = v.as_ref() {
-                        (Vec::new(), block.stmts.clone())
-                    } else {
-                        (Vec::new(), Vec::new())
+            let mut functions: Vec<(Vec<crate::ast::Param>, Vec<Stmt>, bool)> = Vec::new();
+            match &stmt.kind {
+                StmtKind::Assign { target, value, .. } => {
+                    let (params, body) = match value {
+                        Some(v) => {
+                            if let Expr::Lambda { params, body, .. } = v.as_ref() {
+                                (params.clone(), body.stmts.clone())
+                            } else if let Expr::Block(block) = v.as_ref() {
+                                (Vec::new(), block.stmts.clone())
+                            } else {
+                                (Vec::new(), Vec::new())
+                            }
+                        }
+                        None => (Vec::new(), Vec::new()),
+                    };
+                    if params.is_empty() && body.is_empty() {
+                        continue;
+                    }
+                    let returns_value = match target.as_ref() {
+                        Expr::Var(name, _) => {
+                            signature_returns_value(_env.get_var(name).map(|p| &p.body))
+                        }
+                        Expr::FieldAccess { expr, field, .. } => {
+                            let Expr::Var(type_name, _) = expr.as_ref() else {
+                                continue;
+                            };
+                            let Some((_, signature)) = method_binding(_env, type_name, field)
+                            else {
+                                continue;
+                            };
+                            signature_returns_value(Some(signature))
+                        }
+                        _ => continue,
+                    };
+                    functions.push((params, body, returns_value));
+                }
+                StmtKind::TypeDefinition {
+                    name,
+                    definition: crate::ast::Type::Struct { body },
+                    ..
+                } => {
+                    for item in body {
+                        let crate::ast::TypeBodyItem::Binding(binding) = item else {
+                            continue;
+                        };
+                        let crate::ast::BindingKind::Anonymous { body: value, .. } = &binding.kind
+                        else {
+                            continue;
+                        };
+                        let Expr::Lambda { params, body, .. } = value.as_ref() else {
+                            continue;
+                        };
+                        let Some((_, signature)) = method_binding(_env, name, &binding.name) else {
+                            continue;
+                        };
+                        functions.push((
+                            params.clone(),
+                            body.stmts.clone(),
+                            signature_returns_value(Some(signature)),
+                        ));
                     }
                 }
-                None => (Vec::new(), Vec::new()),
-            };
-            if params.is_empty() && body.is_empty() {
-                continue;
+                _ => {}
             }
-            let returns_value = match target.as_ref() {
-                Expr::Var(name, _) => signature_returns_value(_env.get_var(name).map(|p| &p.body)),
-                Expr::FieldAccess { expr, field, .. } => {
-                    let Expr::Var(type_name, _) = expr.as_ref() else {
-                        continue;
-                    };
-                    let Some((_, signature)) = method_binding(_env, type_name, field) else {
-                        continue;
-                    };
-                    signature_returns_value(Some(signature))
-                }
-                _ => continue,
-            };
-            let (func_results, func_plan, escaped) =
-                self.check_function(&params, &body, _env, returns_value, stmt.span.start.offset);
-            results.extend(func_results);
-            merged_drops.extend(func_plan.drops);
-            merged_dups.extend(func_plan.dups);
-            merged_typed_drops.extend(func_plan.typed_drops);
-            merged_early_drops.extend(func_plan.early_drops);
-            merged_return_drops.extend(func_plan.return_drops);
-            merged_overwrite_drops.extend(func_plan.overwrite_drops);
-            merged_moves.extend(func_plan.moves);
-            merged_consume_value_moves.extend(func_plan.consume_value_moves);
-            merged_returned_param_args.extend(func_plan.returned_param_args);
-            merged_escaped.extend(escaped);
+            for (params, body, returns_value) in functions {
+                let (func_results, func_plan, escaped) = self.check_function(
+                    &params,
+                    &body,
+                    _env,
+                    returns_value,
+                    stmt.span.start.offset,
+                );
+                results.extend(func_results);
+                merged_drops.extend(func_plan.drops);
+                merged_dups.extend(func_plan.dups);
+                merged_typed_drops.extend(func_plan.typed_drops);
+                merged_early_drops.extend(func_plan.early_drops);
+                merged_return_drops.extend(func_plan.return_drops);
+                merged_overwrite_drops.extend(func_plan.overwrite_drops);
+                merged_moves.extend(func_plan.moves);
+                merged_consume_value_moves.extend(func_plan.consume_value_moves);
+                merged_returned_param_args.extend(func_plan.returned_param_args);
+                merged_escaped.extend(escaped);
+            }
         }
 
         // 检测 spawn ref 循环

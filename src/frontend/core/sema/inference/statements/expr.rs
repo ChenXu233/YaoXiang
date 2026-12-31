@@ -340,4 +340,32 @@ impl StatementChecker {
             }
         }
     }
+
+    /// 带期望函数签名的表达式检查：供类型体内联匿名绑定展开 lambda 体，
+    /// 让形参类型与局部变量进入类型账本，供后续所有权检查消费。
+    pub(super) fn check_expr_with_expected(
+        &mut self,
+        expr: &Expr,
+        expected: Option<&MonoType>,
+    ) -> Result<MonoType, Box<Diagnostic>> {
+        let current_result_err = self.current_result_err();
+        let mut inferrer = super::super::ExpressionInferrer::with_full_context(
+            &mut self.scope,
+            &mut self.solver,
+            &self.overload_candidates,
+            &self.native_signatures,
+            current_result_err,
+            self.expected_return_type.clone(),
+            &self.method_bindings,
+        );
+        inferrer.set_return_annotation_span(self.tail_annotation_span);
+        apply_shared_inferrer_context!(self, inferrer);
+        let result = inferrer
+            .infer_expr_with_expected(expr, expected)
+            .map_err(Box::new);
+        flow_back_expr_delegation!(self, inferrer);
+        self.unevaluable_const_constraints
+            .extend(inferrer.unevaluable_const_constraints);
+        result
+    }
 }

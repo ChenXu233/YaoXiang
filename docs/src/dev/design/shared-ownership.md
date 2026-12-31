@@ -280,7 +280,8 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   生命周期方法体中的无捕获、带或不带显式函数类型标注的局部闭包（按声明签名展开参数类型）与已知具名函数值（含返回闭包后的再次调用）已由
   `call_contract.rs` 展开结构步骤并生成 `CallContract`；捕获、未知形参/类型、函数值实参等形态仍返回
   `Unproven` 并带位置拒绝；
-  方法声明的 ownership 检查已遍历方法体并合并其释放计划；方法返回借用由 `Type.method`
+  方法声明的 ownership 检查已遍历方法体并合并其释放计划；类型体内联匿名方法体由推断层按注解签名展开 lambda 后同样纳入遍历；方法返回借用由
+  `Type.method`
   规范键登记来源与字段路径摘要，同模块 `&self.field`
   的写入失效、局部逃逸与方法体局部 Drop 均有判据；方法摘要随 `ModuleInfo.method_borrow_summaries`
   导出，跨模块合法方法返回 `&T`

@@ -31,13 +31,13 @@ module
     Drop v8
     Drop %0
     Ret v7
-  fn closure_0(Int(64)) -> Void
+  fn closure_0(Int(64)) -> Bool
     slot[0] a : Int(64) @depth2
     locals_total=4
     values_total=4
     value v0: TypeRef("?") @block0
     value v1: Bool @block0
-    value v2: TypeRef("?") @block0
+    value v2: Int(64) @block0
     value v3: Int(64) @block0
     Load v2 <- %0
     Load v3 <- int(0)
@@ -47,7 +47,7 @@ module
     slot[0] arg0 : Int(64) @depth1
     locals_total=2
     values_total=1
-    value v0: TypeRef("?") @block0
+    value v0: Fn { params: [Int(64)], return_type: Bool } @block0
     Load %0 <- arg%0
     MakeClosure v0 <- closure_0 env=[] (def=d3)
     Ret v0

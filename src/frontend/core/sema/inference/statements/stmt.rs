@@ -389,10 +389,39 @@ impl StatementChecker {
                     match definition {
                         crate::ast::Type::Struct { body } => {
                             for item in body {
-                                if let crate::ast::TypeBodyItem::Field(f) = item {
-                                    if let Some(default) = &f.default {
-                                        self.check_expr(default)?;
+                                match item {
+                                    crate::ast::TypeBodyItem::Field(f) => {
+                                        if let Some(default) = &f.default {
+                                            self.check_expr(default)?;
+                                        }
                                     }
+                                    crate::ast::TypeBodyItem::Binding(binding) => {
+                                        if let crate::ast::BindingKind::Anonymous {
+                                            params,
+                                            return_type,
+                                            body,
+                                            ..
+                                        } = &binding.kind
+                                        {
+                                            let fn_ty = MonoType::Fn {
+                                                params: params
+                                                    .iter()
+                                                    .filter_map(|param| param.ty.as_ref())
+                                                    .map(|ty| {
+                                                        self.mono_from_annotation(&ty.clone())
+                                                    })
+                                                    .collect(),
+                                                return_type: Box::new(self.mono_from_annotation(
+                                                    &(**return_type).clone(),
+                                                )),
+                                            };
+                                            self.check_expr_with_expected(
+                                                body.as_ref(),
+                                                Some(&fn_ty),
+                                            )?;
+                                        }
+                                    }
+                                    _ => {}
                                 }
                             }
                         }

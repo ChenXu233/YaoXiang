@@ -2494,6 +2494,49 @@ fn test_typed_drop_bound_calldyn_local_registered() {
 }
 
 #[test]
+fn test_inline_anonymous_method_local_owned_value_registers_typed_drop() {
+    // Arrange: 类型体内联匿名方法体中的局部资源必须进入释放计划。
+    let source = r#"
+            ProbeHandle: Type = {
+                value: Int,
+                Dup(ProbeHandle),
+                Drop(ProbeHandle),
+                dup = self,
+                drop = self,
+            }
+            ProbeHandle.dup: (self: &ProbeHandle) -> ProbeHandle = (self) => {
+                return ProbeHandle(self.value)
+            }
+            ProbeHandle.drop: (self: ProbeHandle) -> Void = (self) => { return }
+            Point: Type = {
+                x: Int,
+                make: ((self: &Point) -> Void)[0] = (self) => {
+                    h = ProbeHandle(1)
+                    return
+                },
+            }
+            main: () -> Void = { return }
+        "#;
+
+    // Act
+    let plan = release_plan_for(source);
+    let drops: Vec<_> = plan
+        .typed_drops
+        .values()
+        .flatten()
+        .filter(|drop| drop.var == "h" && drop.ty.type_name() == "ProbeHandle")
+        .collect();
+
+    // Assert
+    assert_eq!(
+        drops.len(),
+        1,
+        "a local owned value in an inline anonymous method body must register one typed Drop: {:?}",
+        plan.typed_drops
+    );
+}
+
+#[test]
 fn test_check_ownership_entry_proves_valid_module() {
     // Arrange: 带 if 的合法模块——经证明管线入口 check_ownership 检查
     let cond = Expr::Var("c".into(), Span::default());
