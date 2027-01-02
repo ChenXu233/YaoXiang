@@ -151,18 +151,18 @@ tempfile = "3.27.0"
 # 锁定的兼容组合；prefer-dynamic 避免要求发行环境携带整套静态 LLVM 组件。
 inkwell = { version = "=0.11.0", optional = true, default-features = false, features = ["llvm23-1-prefer-dynamic", "target-x86"] }
 # 只初始化 x86；同时让 no-llvm-linking 的纯类型检查无需 llvm-config。
-llvm-sys = { version = "=231.0.4", optional = true, features = ["disable-alltargets-init"] }
+llvm-sys = { version = "=231.0.6", optional = true, features = ["disable-alltargets-init"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 inkwell = { version = "=0.11.0", optional = true, default-features = false, features = ["llvm23-1-prefer-dynamic", "target-aarch64"] }
-llvm-sys = { version = "=231.0.4", optional = true, features = ["disable-alltargets-init"] }
+llvm-sys = { version = "=231.0.6", optional = true, features = ["disable-alltargets-init"] }
 
 [target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
 # LLVM 官方 Windows 安装包只带 LLVM-C.dll / LLVM-C.lib，没有静态组件库与
 # llvm-config；llvm-sys 在 MSVC 下也不支持动态探测。让 llvm-sys 跳过链接，
 # 由 build.rs 直接链接 LLVM-C.lib，运行时依赖 PATH 上的 LLVM-C.dll。
 inkwell = { version = "=0.11.0", optional = true, default-features = false, features = ["llvm23-1-no-llvm-linking", "target-x86"] }
-llvm-sys = { version = "=231.0.4", optional = true, features = ["disable-alltargets-init"] }
+llvm-sys = { version = "=231.0.6", optional = true, features = ["disable-alltargets-init"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time = "1"
