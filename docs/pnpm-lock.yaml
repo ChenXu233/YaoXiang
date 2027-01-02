@@ -37,8 +37,8 @@ importers:
         specifier: ^6.1.3
         version: 6.1.3
       '@codemirror/view':
-        specifier: ^6.44.4
-        version: 6.44.4
+        specifier: ^6.44.5
+        version: 6.44.5
       '@nolebase/vitepress-plugin-git-changelog':
         specifier: ^2.21.1
         version: 2.21.1(vitepress@1.6.4(@algolia/client-search@5.49.0)(jiti@2.7.0)(less@4.9.1)(lightningcss@1.33.0)(nprogress@0.2.0)(postcss@8.5.35)(search-insights@2.17.3))(vue@3.5.48)
@@ -73,8 +73,8 @@ importers:
         specifier: ^1.6.4
         version: 1.6.4(@algolia/client-search@5.49.0)(jiti@2.7.0)(less@4.9.1)(lightningcss@1.33.0)(nprogress@0.2.0)(postcss@8.5.35)(search-insights@2.17.3)
       vitepress-mermaid-renderer:
-        specifier: ^1.2.3
-        version: 1.2.3(mermaid@13.0.0)(vue@3.5.48)
+        specifier: ^1.3.0
+        version: 1.3.0(mermaid@13.0.0)(vue@3.5.48)
       vitepress-plugin-back-to-top:
         specifier: ^1.0.1
         version: 1.0.1
@@ -234,8 +234,8 @@ packages:
   '@codemirror/theme-one-dark@6.1.3':
     resolution: {integrity: sha512-NzBdIvEJmx6fjeremiGp3t/okrLPYT0d9orIc7AFun8oZcRk58aejkqhv6spnz4MLAevrKNPMQYXEWMg4s+sKA==}
 
-  '@codemirror/view@6.44.4':
-    resolution: {integrity: sha512-maYm2JmzsFS2M48pVUJrWpUFb3DSt8NrmQXOhkov0poun+2ZWfVMm+46DhBmafTW1vK52pxXD7CMBZfhNMr8lA==}
+  '@codemirror/view@6.44.5':
+    resolution: {integrity: sha512-mFVeR1A4126S6l/N6kaCLENrbXu3JhLRC1ClR62l1vG8YtS8ACL5YM3WGvIM7SBezmFcrNvBVB+rnThHNM5iJQ==}
 
   '@docsearch/css@3.8.2':
     resolution: {integrity: sha512-y05ayQFyUmCXze79+56v/4HpycYF3uFqB78pLPrSV5ZKAlDuIAAJNhaRi8tTdRNXh05yxX/TyNnzD6LwSM89vQ==}
@@ -2116,6 +2116,10 @@ packages:
   trim-lines@3.0.1:
     resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
 
+  type-fest@4.41.0:
+    resolution: {integrity: sha512-TeTSQ6H5YHvpqVwBRcnLDCBnDOHWYu7IvGbHT6N8AOymcr9PJGjc1GTtiWZTYg0NCgYwvnYWEkVChQAr9bjfwA==}
+    engines: {node: '>=16'}
+
   uc.micro@3.0.0:
     resolution: {integrity: sha512-U3PppEkleoTnIfi8BozMx3yju3qc/L6SwqWo2Sw+54PX+PX0q9I+r1Um5HCmqD7n9VDX5/v3vQH/AjA6deDdtw==}
 
@@ -2201,12 +2205,12 @@ packages:
       yaml:
         optional: true
 
-  vitepress-mermaid-renderer@1.2.3:
-    resolution: {integrity: sha512-qcUM8CPLZSH920rAQctUPKwkbp+Pxc/ZnO6m1ne3k0Vyx/1T0svMlCfgH55ylVFHZgAiL70/OxR0TYDOyx8rKw==}
+  vitepress-mermaid-renderer@1.3.0:
+    resolution: {integrity: sha512-JtKXwXq4poNFL9GjY5lk/KBEPi7SMIXAQJo0O5rKEPU70+JAYbTNQl9JcYpD3CuYIBzrPT6AmQlEoDk9LPzM0w==}
     engines: {node: '>=16.0.0'}
     peerDependencies:
-      '@mermaid-js/mermaid-zenuml': ^1.0.0
-      mermaid: ^11.0.0 || ^12.0.0
+      '@mermaid-js/mermaid-zenuml': ^0.2.3 || ^1.0.0
+      mermaid: ^11.0.0 || ^12.0.0 || ^13.0.0
       vue: ^3.0.0
     peerDependenciesMeta:
       '@mermaid-js/mermaid-zenuml':
@@ -2431,21 +2435,21 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/common': 1.5.2
 
   '@codemirror/commands@6.11.2':
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/common': 1.5.2
 
   '@codemirror/language@6.13.1':
     dependencies:
       '@codemirror/state': 6.7.6
       '@codemirror/streamparser': 6.0.0
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/common': 1.5.2
       '@lezer/highlight': 1.2.3
       '@lezer/lr': 1.4.10
@@ -2454,13 +2458,13 @@ snapshots:
   '@codemirror/lint@6.9.7':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       crelt: 1.0.7
 
   '@codemirror/search@6.7.0':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       crelt: 1.0.7
 
   '@codemirror/state@6.7.6':
@@ -2473,10 +2477,10 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/highlight': 1.2.3
 
-  '@codemirror/view@6.44.4':
+  '@codemirror/view@6.44.5':
     dependencies:
       '@codemirror/state': 6.7.6
       crelt: 1.0.7
@@ -3292,7 +3296,7 @@ snapshots:
       '@codemirror/lint': 6.9.7
       '@codemirror/search': 6.7.0
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
 
   colorette@2.0.20: {}
 
@@ -4291,6 +4295,8 @@ snapshots:
 
   trim-lines@3.0.1: {}
 
+  type-fest@4.41.0: {}
+
   uc.micro@3.0.0: {}
 
   uncrypto@0.1.3: {}
@@ -4354,9 +4360,10 @@ snapshots:
       less: 4.9.1
       lightningcss: 1.33.0
 
-  vitepress-mermaid-renderer@1.2.3(mermaid@13.0.0)(vue@3.5.48):
+  vitepress-mermaid-renderer@1.3.0(mermaid@13.0.0)(vue@3.5.48):
     dependencies:
       mermaid: 13.0.0
+      type-fest: 4.41.0
       vue: 3.5.48
 
   vitepress-plugin-back-to-top@1.0.1:
