@@ -1,0 +1,3 @@
+[package]
+name = "borrow-choose-local-escape"
+version = "0.1.0"

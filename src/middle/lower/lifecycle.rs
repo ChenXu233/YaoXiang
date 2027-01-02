@@ -465,13 +465,13 @@ impl AstToIrGenerator {
         Ok(())
     }
 
-    /// 只有新 Drop 契约需要改变旧 IR 的 Ret 相对位置；旧通用 Drop 保持原路径。
+    /// 在 Ret 前消费该退出点的类型化计划和同一语句上已有的通用作用域结算。
     pub(in crate::middle) fn emit_early_release_drops(
         &mut self,
         statement: crate::util::plan_id::PlanId,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), Diagnostic> {
-        let Some(drops) = self
+        let drops = self
             .release_plan
             .consume_return_drops(statement)
             .map_err(|_| {
@@ -479,10 +479,8 @@ impl AstToIrGenerator {
                     .at(self.cur_span)
                     .build()
             })?
-        else {
-            return Ok(());
-        };
-        let drops = drops.to_vec();
+            .unwrap_or_default()
+            .to_vec();
         for drop in drops {
             self.emit_owned_drop(&drop, self.cur_span, instructions)?;
         }
@@ -490,7 +488,7 @@ impl AstToIrGenerator {
         Ok(())
     }
 
-    fn lifecycle_method(
+    pub(super) fn lifecycle_method(
         &self,
         trait_name: &str,
         ty: &MonoType,
@@ -602,7 +600,119 @@ impl AstToIrGenerator {
         Some(LifecycleTypeView { ty, fields })
     }
 
-    /// 聚合操作由字段契约合成普通函数。先查显式实现，不能再额外结算同一批字段。
+    fn resource_fields(
+        &self,
+        ty: &MonoType,
+    ) -> Vec<MonoType> {
+        self.lifecycle_type_view(ty)
+            .map(|view| view.fields)
+            .unwrap_or_else(|| lifecycle_fields(ty))
+    }
+
+    /// 字段是原聚合的载荷，不为这个临时槽另外生成语言级析构。
+    fn emit_resource_field(
+        instructions: &mut Vec<Instruction>,
+        field: usize,
+        input: Operand,
+        call: Option<(String, Operand)>,
+        span: Span,
+    ) -> Operand {
+        instructions.push(Instruction::LoadField {
+            dst: input.clone(),
+            src: Operand::Local(0),
+            field,
+            span,
+        });
+        match call {
+            Some((target, result)) => {
+                instructions.push(Instruction::Call {
+                    dst: Some(result.clone()),
+                    func: Operand::Const(ConstValue::String(target)),
+                    args: vec![input],
+                    span,
+                    def: None,
+                });
+                result
+            }
+            None => input,
+        }
+    }
+
+    /// 按类型检查选出的定义目标读取析构接收槽，不看作者写的形参名。
+    pub(super) fn declared_drop_receiver(
+        &self,
+        target: &str,
+    ) -> Option<MonoType> {
+        self.type_result
+            .as_deref()?
+            .trait_table
+            .all_implementations()
+            .find_map(|(_, implementation)| {
+                if implementation.trait_name != "Drop" {
+                    return None;
+                }
+                let method = implementation.methods.get("drop")?;
+                if !method.declared_drop_body
+                    || method.target.as_deref() != Some(target)
+                    || !method.proves_lifecycle("Drop")
+                {
+                    return None;
+                }
+                let MonoType::Fn { params, .. } = &method.signature else {
+                    return None;
+                };
+                let [receiver] = params.as_slice() else {
+                    return None;
+                };
+                Some(self.qualify_type(receiver))
+            })
+    }
+
+    /// 已验证的源码体不能移走接收槽或其拥有字段。所有正常返回共用字段结算，
+    /// 执行前已完成体内的语句与局部作用域清理。
+    pub(super) fn append_declared_drop_fields(
+        &mut self,
+        receiver: &MonoType,
+        instructions: &mut Vec<Instruction>,
+    ) -> Result<(), Diagnostic> {
+        let span = self.cur_span;
+        let mut fields = Vec::new();
+        for (field, ty) in self.resource_fields(receiver).into_iter().enumerate() {
+            let Some(target) = self.resource_target("Drop", &ty, span)? else {
+                continue;
+            };
+            let slot = self.next_local_slot();
+            self.note_slot_type(slot, ty);
+            let result = self.void_call_result();
+            Self::emit_resource_field(
+                &mut fields,
+                field,
+                Operand::Local(slot),
+                Some((target, result)),
+                span,
+            );
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
+        if matches!(instructions.last(), Some(Instruction::Ret { .. })) {
+            instructions.pop();
+        }
+        let entry = instructions.len();
+        for instruction in instructions.iter_mut() {
+            if let Instruction::Ret { span, .. } = instruction {
+                *instruction = Instruction::Jmp {
+                    target: entry,
+                    span: *span,
+                };
+            }
+        }
+        instructions.extend(fields);
+        instructions.push(Instruction::Ret { value: None, span });
+        Ok(())
+    }
+
+    /// 结构派生与外部绑定共用字段降级。直接声明的析构体已有字段出口。
     fn resource_target(
         &mut self,
         operation: &str,
@@ -614,8 +724,11 @@ impl AstToIrGenerator {
         }
         let duplicate = operation == "Dup";
         let method = if duplicate { "dup" } else { "drop" };
-        if let Some(implementation) = self.lifecycle_method(operation, ty, method, span)? {
-            return Ok(implementation.target);
+        let explicit = self.lifecycle_method(operation, ty, method, span)?;
+        if let Some(implementation) = &explicit {
+            if duplicate || implementation.declared_drop_body {
+                return Ok(implementation.target.clone());
+            }
         }
         let name = lifecycle_symbol(&format!("fields_{method}"), ty);
         if self.nested_functions.iter().any(|f| f.name == name) {
@@ -630,24 +743,36 @@ impl AstToIrGenerator {
         let mut items = Vec::new();
         let mut values = Vec::new();
         let mut value_slots = Vec::new();
-        let fields = self
-            .lifecycle_type_view(ty)
-            .map(|view| view.fields)
-            .unwrap_or_else(|| lifecycle_fields(ty));
-        for (field, field_ty) in fields.into_iter().enumerate() {
+        let mut fields = Vec::new();
+        for (field, field_ty) in self.resource_fields(ty).into_iter().enumerate() {
             let target = self.resource_target(operation, &field_ty, span)?;
-            if !duplicate && target.is_none() {
-                continue;
+            if duplicate || target.is_some() {
+                fields.push((field, field_ty, target));
             }
+        }
+        if let Some(target) = explicit.and_then(|method| method.target) {
+            if fields.is_empty() {
+                return Ok(Some(target));
+            }
+            value_slots.push(locals.len());
+            locals.push(LocalSlot::temp_in(MonoType::Void, self.cur_frame));
+            values.push(ValueInfo {
+                ty: MonoType::Void,
+                defining_block: 0,
+                debug_name: None,
+            });
+            instructions.push(Instruction::Call {
+                dst: Some(Operand::Value(ValueId(0))),
+                func: Operand::Const(ConstValue::String(target)),
+                args: vec![Operand::Local(0)],
+                span,
+                def: None,
+            });
+        }
+        for (field, field_ty, target) in fields {
             let input = Operand::Local(locals.len());
             locals.push(LocalSlot::temp_in(field_ty.clone(), self.cur_frame));
-            instructions.push(Instruction::LoadField {
-                dst: input.clone(),
-                src: Operand::Local(0),
-                field,
-                span,
-            });
-            let output = if let Some(target) = target {
+            let call = target.map(|target| {
                 let result_ty = if duplicate { field_ty } else { MonoType::Void };
                 let dst = Operand::Value(ValueId(values.len() as u32));
                 value_slots.push(locals.len());
@@ -657,17 +782,9 @@ impl AstToIrGenerator {
                     defining_block: 0,
                     debug_name: None,
                 });
-                instructions.push(Instruction::Call {
-                    dst: Some(dst.clone()),
-                    func: Operand::Const(ConstValue::String(target)),
-                    args: vec![input],
-                    span,
-                    def: None,
-                });
-                dst
-            } else {
-                input
-            };
+                (target, dst)
+            });
+            let output = Self::emit_resource_field(&mut instructions, field, input, call, span);
             if duplicate {
                 items.push(output);
             }
@@ -966,10 +1083,10 @@ impl AstToIrGenerator {
 
     pub(in crate::middle) fn lower_value_drops(
         &mut self,
-        blocks: &mut [BasicBlock],
+        mut blocks: Vec<BasicBlock>,
         values: &mut Vec<ValueInfo>,
         discarded_results: &HashSet<u32>,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<Vec<BasicBlock>, Diagnostic> {
         let mut owned_values: HashMap<u32, MonoType> = blocks
             .iter()
             .flat_map(|block| block.instructions.iter())
@@ -1112,8 +1229,9 @@ impl AstToIrGenerator {
             }
         }
         owned_values.retain(|id, _| !transferred.contains(id));
-        for block in blocks {
-            for instruction in &mut block.instructions {
+        let mut payload_releases = Vec::new();
+        for (index, block) in blocks.iter_mut().enumerate() {
+            for (offset, instruction) in block.instructions.iter_mut().enumerate() {
                 let Instruction::Drop { src, span } = instruction else {
                     continue;
                 };
@@ -1122,10 +1240,25 @@ impl AstToIrGenerator {
                 };
                 let ty = owned_values.get(&id.0).cloned();
                 if let Some(ty) = ty {
-                    *instruction = self.typed_drop(src.clone(), ty, *span)?;
+                    let value = *id;
+                    let span = *span;
+                    let record_payload = matches!(ty, MonoType::Struct(_))
+                        || self
+                            .lifecycle_type_view(&ty)
+                            .is_some_and(|view| !view.fields.is_empty());
+                    *instruction = self.typed_drop(src.clone(), ty, span)?;
                     // 无 dst 的字节码调用写回槽 0。给 Void 结果独立的 SSA 定义，
                     // 既不覆盖活跃局部，也不重复定义被消费的值。
                     if let Instruction::Call { dst, .. } = instruction {
+                        // 用户 Drop 结算语言所有权；记录的 SSA 仍有独立载荷持有。
+                        if record_payload {
+                            payload_releases.push(super::release::ValueRelease {
+                                block: index,
+                                after: offset,
+                                value,
+                                span,
+                            });
+                        }
                         *dst = Some(Operand::Value(ValueId(values.len() as u32)));
                         values.push(ValueInfo {
                             ty: MonoType::Void,
@@ -1136,6 +1269,9 @@ impl AstToIrGenerator {
                 }
             }
         }
-        Ok(())
+        Ok(super::release::apply_value_releases(
+            blocks,
+            &payload_releases,
+        ))
     }
 }

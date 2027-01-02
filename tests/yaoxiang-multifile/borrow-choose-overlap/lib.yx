@@ -1,0 +1,5 @@
+// 两个独立的来源；调用者只根据签名检查候选来源。
+Point: Type = { x: Int, y: Int }
+choose: (left: &mut Point, right: &mut Point, first: Bool) -> &mut Point = {
+    if first { left } else { right }
+}

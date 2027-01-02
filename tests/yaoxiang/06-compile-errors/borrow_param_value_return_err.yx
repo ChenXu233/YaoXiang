@@ -1,0 +1,14 @@
+// 06-compile-errors/borrow_param_value_return_err.yx
+// 覆盖: SPEC §12 / RFC-009 §2.1
+// 验证: 箭头体、块尾值和显式返回都不能把无复制证据的 &T 当作拥有型 T。
+// 状态: ❌ 应编译失败
+// expect: compile-error E1012
+
+// 箭头体：体是 `return x`（箭头糖）
+pick: (T: Type) -> (x: &T) -> T = (x) => x
+
+// 块体尾表达式：走 check_body_tail_type 那条出口对照
+pick_tail: (T: Type) -> (x: &T) -> T = { x }
+
+// 块体显式 return：走 check_return_value_type
+pick_ret: (T: Type) -> (x: &T) -> T = { return x }

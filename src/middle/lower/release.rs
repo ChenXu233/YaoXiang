@@ -104,6 +104,11 @@ pub(in crate::middle) fn plan_value_releases(
                 }
             }
             let anchor = &block.instructions[after];
+            // 显式结算已经消费了这个值，不能在其后再补一个同值的释放。
+            if matches!(anchor, Instruction::Drop { src: Operand::Value(id), .. } if id.0 == value)
+            {
+                continue;
+            }
             if matches!(
                 anchor,
                 Instruction::Ret { .. }

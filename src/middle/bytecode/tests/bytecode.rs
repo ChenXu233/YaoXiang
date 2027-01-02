@@ -463,8 +463,7 @@ fn decoder_match_arm_opcodes(decoder_src: &str) -> std::collections::BTreeSet<St
 ///
 /// 每个条目都经核查确认「解码/执行已实现、前端未接通」，详见 plan 文档 D8。
 const EXPECTED_UNENCODED: &[&str] = &[
-    // 借用令牌（RFC-009 v9）：解码器 + 执行器 + 往返测试齐备
-    "BORROW",
+    // 借用收尾标记（RFC-009 v9）：解码器 + 执行器 + 往返测试齐备
     "RELEASE",
     // 越界检查：有解码 + 执行，ir_gen 不产出
     "BOUNDS_CHECK",

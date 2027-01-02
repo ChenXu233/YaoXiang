@@ -646,8 +646,14 @@ impl AstToIrGenerator {
         &self,
         ty: &crate::ast::Type,
     ) -> MonoType {
-        let mono = MonoType::from(ty.clone());
-        crate::frontend::core::types::substitute::resolve_nominal_identities(&mono, &|written| {
+        self.qualify_type(&MonoType::from(ty.clone()))
+    }
+
+    pub(super) fn qualify_type(
+        &self,
+        ty: &MonoType,
+    ) -> MonoType {
+        crate::frontend::core::types::substitute::resolve_nominal_identities(ty, &|written| {
             self.nominal_for_written(written)
         })
     }

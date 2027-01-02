@@ -1074,9 +1074,12 @@ impl<'a> ExpressionInferrer<'a> {
                             1 => match (
                                 matches.first(),
                                 matches.first().map(|(i, _)| {
-                                    crate::frontend::core::sema::environment::method_ir_name(
-                                        key, *i,
-                                    )
+                                    group
+                                        .and_then(|group| group.targets.get(*i))
+                                        .and_then(Clone::clone)
+                                        .unwrap_or_else(|| {
+                                            crate::frontend::core::sema::environment::method_ir_name(key, *i)
+                                        })
                                 }),
                             ) {
                                 (Some((i, f)), Some(ir)) => {

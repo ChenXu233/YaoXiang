@@ -81,6 +81,7 @@ impl Interpreter {
                     RuntimeValue::Arc(_) => "Arc",
                     RuntimeValue::Weak(_) => "Weak",
                     RuntimeValue::Async(_) => "Async",
+                    RuntimeValue::Ref { .. } => "Ref",
                     RuntimeValue::Ptr { .. } => "Ptr",
                     RuntimeValue::OpaqueHandle(_) => "OpaqueHandle",
                 };

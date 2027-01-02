@@ -7,9 +7,35 @@ use crate::backends::common::RuntimeValue;
 use crate::backends::interpreter::executor::debug::StepOutcome;
 use crate::backends::interpreter::executor::Interpreter;
 use crate::backends::ExecutorError;
-use crate::middle::bytecode::BytecodeInstr;
+use crate::middle::bytecode::{BytecodeInstr, Reg};
 
 impl Interpreter {
+    fn referenced_field_base(
+        &self,
+        fi: usize,
+        src: Reg,
+    ) -> Option<(usize, usize)> {
+        match self.call_stack[fi].get_slot(src.0 as usize) {
+            Some(RuntimeValue::Ref { frame, slot }) => Some((*frame, *slot)),
+            _ => None,
+        }
+    }
+
+    fn field_base_at(
+        &self,
+        frame: usize,
+        slot: usize,
+    ) -> Result<&RuntimeValue, ExecutorError> {
+        self.call_stack
+            .get(frame)
+            .and_then(|frame| frame.get_slot(slot))
+            .ok_or_else(|| {
+                ExecutorError::runtime_only(
+                    "invalid bytecode: borrow target frame slot is absent".to_string(),
+                )
+            })
+    }
+
     /// 执行「字段与元素」族指令。
     ///
     /// 由 `execute_instr` 分派调用；`#[inline]` 保证不引入额外调用开销。
@@ -26,11 +52,17 @@ impl Interpreter {
                 src,
                 field_idx,
             } => {
-                let obj = self.force_slot(fi, *src)?;
+                let forced;
+                let obj = if let Some((frame, slot)) = self.referenced_field_base(fi, *src) {
+                    self.field_base_at(frame, slot)?
+                } else {
+                    forced = self.force_slot(fi, *src)?;
+                    &forced
+                };
                 // 元组值：`NewTuple` 产出 `RuntimeValue::Tuple(handle)`，索引即位置。
                 // 此前只处理 `Struct{fields: HeapValue::Tuple}`（另一条构造路径），
                 // 导致 `t.0` 静默写成 Void（#279 同类：不得静默）。
-                if let RuntimeValue::Tuple(handle) = &obj {
+                if let RuntimeValue::Tuple(handle) = obj {
                     let guard = handle.lock();
                     if let crate::backends::common::HeapValue::Tuple(items) = &*guard {
                         if (*field_idx as usize) < items.len() {
@@ -54,7 +86,7 @@ impl Interpreter {
                 // 内置集合值（`RuntimeValue::List/Array`）：`GetField` 的 field_idx 就是
                 // 元素下标。命中此处说明静态类型被当成了记录型（例如库里的 `List`
                 // 与内置 `List` 同名），按下标读元素而不是静默留 Void。
-                if let RuntimeValue::List(h) | RuntimeValue::Array(h) = &obj {
+                if let RuntimeValue::List(h) | RuntimeValue::Array(h) = obj {
                     let guard = h.lock();
                     if let crate::backends::common::HeapValue::List(items)
                     | crate::backends::common::HeapValue::Array(items) = &*guard
@@ -130,12 +162,22 @@ impl Interpreter {
                 field_idx,
                 value,
             } => {
-                let obj = self.force_slot(fi, *src)?;
+                let place = self.referenced_field_base(fi, *src);
+                let forced = if place.is_none() {
+                    Some(self.force_slot(fi, *src)?)
+                } else {
+                    None
+                };
                 let val = self.force_slot(fi, *value)?;
+                let obj = match (place, forced.as_ref()) {
+                    (Some((frame, slot)), _) => self.field_base_at(frame, slot)?,
+                    (_, Some(value)) => value,
+                    (None, None) => unreachable!("field base either has a place or a value"),
+                };
                 // `Vec(T).length = n`：把缓冲调整到 n 个元素（截断或补 Void）。
                 // 运行时用 `RuntimeValue::List/Array` 表示；按**运行时值类型**与
                 // 结构体字段写区分，故与 `Struct` 分支不冲突（见 resolve_field_index）。
-                if let RuntimeValue::List(h) | RuntimeValue::Array(h) = &obj {
+                if let RuntimeValue::List(h) | RuntimeValue::Array(h) = obj {
                     let n = match &val {
                         RuntimeValue::Int(i) if *i >= 0 => *i as usize,
                         _ => {

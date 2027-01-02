@@ -1,0 +1,9 @@
+// 06-compile-errors/ownership/terminal_drop_receiver_reentry_err.yx
+// 覆盖: SPEC §11.4 / RFC-009 §3.2
+// 验证: 正在析构的参数不能再次启动同一析构。
+// 状态: ❌ 应编译失败
+// expect: compile-error E4023
+
+Token: Type = { code: Int, Drop(Token), }
+Token.drop: (part: Token) -> Void = { part.drop(); return }
+

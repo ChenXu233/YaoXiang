@@ -282,6 +282,9 @@ impl AstToIrGenerator {
         instructions: &mut Vec<Instruction>,
         constants: &mut Vec<ConstValue>,
     ) -> Result<(), Diagnostic> {
+        if self.emit_addressed_argument(expr, &result_reg, instructions)? {
+            return Ok(());
+        }
         if let Some(iface) = self.lookup_existential_wrap(expr) {
             let group = format!("{}$Group", iface);
             let concrete = self.get_expr_struct_type_name(expr).ok_or_else(|| {

@@ -6,7 +6,7 @@
 use crate::util::span::Span;
 
 /// 从根所有者到被借用位置的字段路径。本切片只认具名字段。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AccessPath(pub Vec<usize>);
 
 impl AccessPath {
@@ -51,17 +51,17 @@ impl AccessPath {
 }
 
 /// 返回借用的来源形参序号与路径；调用点用声明的参数槽位还原实参。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BorrowOrigin {
     pub param: usize,
     pub path: AccessPath,
 }
 
-/// 单个直接 `&T` 返回的自由函数摘要。
+/// 单个直接引用结果的来源契约（自由函数与方法共用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FunctionBorrowSummary {
-    /// 所有已建模返回路径闭合到同一参数与字段路径。
-    SharedParam(BorrowOrigin),
+    /// 每条可达返回路径闭合到一个参数位置；按槽位及路径排序去重。
+    Parameters(Vec<BorrowOrigin>),
     /// 返回借用来自局部所有者，离开函数即失效。
     LocalEscape { owner: String, span: Span },
     /// 当前切片不能闭合该返回来源，必须按 Unproven 拒绝。

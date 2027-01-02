@@ -1,4 +1,6 @@
 //! 项目入口、诊断、多文件与基础控制流测试（自 native_aot.rs 拆分）
+//! 非拥有引用跨单元：SPEC §12 / RFC-009 §2.1–2.2。
+//! 终结析构：SPEC §11.4 / RFC-009 §3.2。
 
 use super::*;
 
@@ -203,6 +205,193 @@ fn test_native_multifile_use_constant_cli_and_api() {
 
     // Assert
     // helper 已断言 CLI 与 API 的 native/VM 状态码和 stdout 一致。
+}
+
+#[test]
+fn test_native_multifile_returned_reference_writes_only_selected_owner() {
+    // Arrange
+    let (project, entry) = repo_project("borrow-choose-mutable");
+
+    // Act & Assert — 源码断言覆盖两条路径、未选择对象不变及最后使用后写入。
+    assert_native_project_matches_vm(&project, &entry);
+}
+
+#[test]
+fn test_native_multifile_returned_reference_does_not_own_payload() {
+    // Arrange
+    let (_, entry) = repo_project("borrow-choose-mutable");
+    let dir = TempDir::new().expect("record borrow trace tempdir");
+    for optimize in [false, true] {
+        let exe = dir
+            .path()
+            .join(format!("borrow_trace_{}", u8::from(optimize)));
+
+        // Act
+        build_native_project_with_options(&entry, &exe, false, optimize, CompileConfig::default())
+            .unwrap_or_else(|error| panic!("build record borrow fixture: {error:#}"));
+        let output = run_native_with_rc_trace(&exe);
+
+        // Assert
+        assert!(
+            output.status.success(),
+            "record borrow must execute: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let trace = parse_rc_trace(&output.stderr);
+        assert!(
+            trace.alloc <= 4,
+            "the four source records are the only possible allocations; got {}",
+            trace.alloc
+        );
+        assert_eq!(
+            trace.free, trace.alloc,
+            "every owning allocation must be freed once"
+        );
+        assert_eq!(
+            trace.live, 0,
+            "no borrower may retain a record after owner exit"
+        );
+    }
+}
+
+const TERMINAL_DROP_SOURCE: &str = r#"
+use std.assert
+use std.io
+mut count = 0
+Token: Type = { code: Int, Drop(Token), }
+Token.drop: (part: Token) -> Void = {
+    io.println(part.code)
+    count = count + 1
+    return
+}
+Owner: Type = { code: Int, left: Token, right: Token, Drop(Owner), }
+Owner.drop: (item: Owner) -> Void = {
+    io.println(item.code)
+    count = count + 1
+    return
+}
+test_drop: () -> Void = {
+    record = Owner(99, Token(11), Token(22))
+    assert.assert(record.code == 99, "the record is alive before scope exit")
+    assert.assert(count == 0, "no resource may be finalized before its owner exits")
+    return
+}
+test_drop()
+assert.assert(count == 3, "parent and two children must each be finalized")
+"#;
+
+fn assert_terminal_drop_events(output: &[u8]) {
+    let output = std::str::from_utf8(output).expect("destructor events are UTF-8");
+    let mut events = output.lines();
+    assert_eq!(events.next(), Some("99"), "the parent body must run first");
+    let mut fields: Vec<_> = events.collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        ["11", "22"],
+        "each child identity must appear exactly once"
+    );
+}
+
+/// SPEC §11.4 / RFC-009 §3.2：自定义析构先运行，仍持有的字段各结算一次。
+#[test]
+fn test_terminal_drop_runs_before_owned_fields() {
+    // Arrange
+    let source = TERMINAL_DROP_SOURCE;
+
+    // Act
+    let output = assert_native_matches_vm(source, "terminal_drop_order");
+
+    // Assert
+    assert_terminal_drop_events(&output);
+}
+
+/// SPEC §11.4 / RFC-009 §3.2：显式结算已注册析构的拥有值也要回收实体载荷。
+#[test]
+fn test_terminal_drop_explicit_releases_heap_payload() {
+    // Arrange
+    let source = TERMINAL_DROP_SOURCE
+        .replace(
+            "code: Int, Drop(Token)",
+            "code: Int, label: String, Drop(Token)",
+        )
+        .replace(
+            "Token(11), Token(22)",
+            "Token(11, \"left\"), Token(22, \"right\")",
+        )
+        .replace(
+            "    return\n}\ntest_drop()",
+            "    record.drop()\n    return\n}\ntest_drop()",
+        );
+
+    // Act & Assert：字段各结算一次，两个原生档的物理持有全部回收。
+    assert_native_rc_balanced(&source, "terminal_drop_explicit_heap");
+}
+
+/// RFC-004 / RFC-009 §3.2：显式析构命中外部绑定目标，不按方法名另造调用。
+#[test]
+fn test_terminal_drop_uses_bound_function_target() {
+    // Arrange
+    let source = TERMINAL_DROP_SOURCE
+        .replace(
+            "right: Token, Drop(Owner),",
+            "right: Token, Drop(Owner), drop = observe_owner[0],",
+        )
+        .replace("Owner.drop:", "observe_owner:")
+        .replace(
+            "    return\n}\ntest_drop()",
+            "    record.drop()\n    return\n}\ntest_drop()",
+        );
+
+    // Act
+    let events = assert_native_matches_vm(&source, "terminal_drop_bound_target");
+
+    // Assert
+    assert_terminal_drop_events(&events);
+}
+
+/// SPEC §11.4 / RFC-009 §3.2：跨模块结算调用定义侧析构，不会遗失或重复字段。
+#[test]
+fn test_terminal_drop_uses_definition_module_for_nested_fields() {
+    // Arrange
+    let root = TempDir::new().expect("cross-module terminal drop project");
+    write_project(
+        root.path(),
+        &[
+            (
+                "yaoxiang.toml",
+                "[package]\nname = \"terminal-drop-project\"\nversion = \"0.1.0\"\n",
+            ),
+            (
+                "lib.yx",
+                r#"
+use std.io
+Token: Type = { tag: Int, Drop(Token), }
+Token.drop: (piece: Token) -> Void = { io.println(piece.tag); return }
+Owner: Type = { tag: Int, left: Token, right: Token, Drop(Owner), }
+Owner.drop: (thing: Owner) -> Void = { io.println(thing.tag); return }
+"#,
+            ),
+            (
+                "main.yx",
+                r#"
+use lib.{Token, Owner}
+use std.assert
+main = () => {
+    record = Owner(99, Token(11), Token(22))
+    assert.assert(record.tag == 99, "the imported owner starts alive")
+    return
+}
+"#,
+            ),
+        ],
+    );
+
+    // Act
+    let events = assert_native_project_matches_vm(root.path(), &root.path().join("main.yx"));
+
+    // Assert
+    assert_terminal_drop_events(&events);
 }
 
 #[test]

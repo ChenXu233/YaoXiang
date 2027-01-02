@@ -19,7 +19,8 @@ description:
 
 本计划把共享所有权从语言专用机制迁移到普通标准库类型，同时保留直觉化语法：
 
-- 删除语言级 `ref`，保留第一阶段的 `&T`/`&mut T`；
+- 删除语言级 `ref`，保留 `&T`/`&mut T` 与自动借用。按
+  [RFC-009「借用」](../../rfc/accepted/009-ownership-model.md#_2-借用)交付独立于共享句柄的运行期引用；
 - 在类型或构造处一次确认共享策略，后续按类型自动执行 Dup/Drop；
 - 共享、Weak、区域和环策略由标准库提供；
 - 类型签名直接承载资源、访问与跨任务能力；
@@ -69,16 +70,16 @@ TaskScope、Future 的正式模块与函数名由并行专项裁决（#647）；
 
 ## 4. 总体工作分解
 
-| 工作项 | 内容                                                | 依赖          | 放行条件                                                                         |
-| ------ | --------------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |
-| A0     | 裁决、文档映射与度量基线                            | 本计划与 #640 | 范围、删除/替换/保留账和兼容性口径完整                                           |
-| B0     | 普通 Call、CallDyn 与 owned dead def 的独立安全修复 | 无            | 未修修订红判据、当前修订绿判据、O0/O2 与 VM 对照齐备                             |
-| C1     | 通用类型、Dup/Drop 降级、`TaskSafe` 与可信资源 ABI  | A0            | 无具体共享类型名特判；证明失败关闭；资源 ABI、任务边界值隔离及跨后端边界有正负例 |
-| C2     | 本地 Shared/Weak 纵向切片                           | C1            | 类型→IR→VM/AOT 全链路通过；未知形态与旧 spawn 捕获共享句柄带位置拒绝             |
-| E1     | 旧语料迁移与语言级 ref 删除                         | C2            | 迁移覆盖完整；无旧语法和 escaped_refs 生产者                                     |
-| E2     | 旧 RC/Weak IR、字节码与 VM 面删除                   | E1            | 字节码升版、旧产物拒绝、opcode 与义务门禁对账                                    |
-| F2     | AOT 通用库调用                                      | C2、B0        | 声明支持集内 VM/O0/O2 等价，未支持形态带位置拒绝                                 |
-| G0     | 文档、兼容性与净缩减收口                            | E2、F2        | 本计划工作项全部终端化，账本和文档无欠账                                         |
+| 工作项 | 内容                                                        | 依赖          | 放行条件                                                                                |
+| ------ | ----------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------- |
+| A0     | 裁决、文档映射与度量基线                                    | 本计划与 #640 | 范围、删除/替换/保留账和兼容性口径完整                                                  |
+| B0     | 普通 Call、CallDyn 与 owned dead def 的独立安全修复         | 无            | 未修修订红判据、当前修订绿判据、O0/O2 与 VM 对照齐备                                    |
+| C1     | 通用类型、Dup/Drop、普通借用引用、`TaskSafe` 与可信资源 ABI | A0            | 类型驱动；普通借用、按值交接和终结析构在 VM/AOT 贯通；资源 ABI 和任务边界值隔离有正负例 |
+| C2     | 本地 Shared/Weak 纵向切片                                   | C1            | 类型→IR→VM/AOT 全链路通过；未知形态与旧 spawn 捕获共享句柄带位置拒绝                    |
+| E1     | 旧语料迁移与语言级 ref 删除                                 | C2            | 迁移覆盖完整；无旧语法和 escaped_refs 生产者                                            |
+| E2     | 旧 RC/Weak IR、字节码与 VM 面删除                           | E1            | 字节码升版、旧产物拒绝、opcode 与义务门禁对账                                           |
+| F2     | AOT 通用库调用                                              | C2、B0        | 声明支持集内 VM/O0/O2 等价，未支持形态带位置拒绝                                        |
+| G0     | 文档、兼容性与净缩减收口                                    | E2、F2        | 本计划工作项全部终端化，账本和文档无欠账                                                |
 
 B0 与 A0 可以并行。C2 的施工可以与 C1 收尾交叠，C2 验收以 C1 验收为前提。C2 的 VM 与 AOT 适配可以分开施工，但在 C2 总体验收前不得宣称 Shared 已具备双后端支持。
 
@@ -116,15 +117,16 @@ A0 只建立计划和对账，不改语言行为。
 
 ### 5.2 用户可见迁移表
 
-| 当前形态                                                                                       | 目标形态                                                                       | 迁移与验收                                                                                                |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `value = ref input`，由编译器选择 Rc/Arc                                                       | 在构造或类型声明处选择标准库共享策略                                           | C2 验证构造、赋值、传参、返回与聚合均按该类型 Dup/Drop 执行                                               |
-| `Arc(T)`、`Option(Arc(T))` 类型注解                                                            | 使用所选共享句柄及其升级结果类型                                               | 迁移 `option.yx`、`option_annotation_mismatch_err.yx` 与 `ref_shared.yx`，保留泛型匹配正负例              |
-| `weak.new` / `weak.upgrade`                                                                    | Weak 观察共享句柄，升级返回 Some/None                                          | `weak_ops.yx` 同时覆盖存活升级、释放后 None、控制块存活和原子升级竞态                                     |
-| `shared = ref data` 后在 spawn 中捕获                                                          | 删除 `ref` 构造；旧 spawn 捕获共享句柄带位置拒绝，跨任务共享捕获由并行专项提供 | E1 重写 `spawn_ref.yx` 删除 `ref` 行；C2 增加旧 spawn 捕获 LocalShared、AtomicShared 与 Weak 的拒绝用例   |
-| `ref` 作为保留关键字                                                                           | `ref` 成为普通标识符                                                           | 退役 `ref_keyword_bug.yx` 的旧诊断判据，并以普通绑定用例覆盖新行为                                        |
-| type-system 的任务内静默、跨任务 lint，RFC-008 的环策略，以及 manifesto-wtf 的“不会泄漏”旧叙述 | 使用 Weak、满足所有权与逃逸契约的区域或专用环策略                              | 覆盖强环生命周期、Weak 断环和区域关闭时的集中析构                                                         |
-| 含旧 RC/Weak opcode 的字节码                                                                   | 使用新版本字节码与普通库调用编码                                               | E2 将 VERSION 从 5 升为 6，验证旧产物诊断、79→73 的 opcode 库存和编解码边界；Spawn 组的升版由并行专项结算 |
+| 当前形态                                                                                       | 目标形态                                                                       | 迁移与验收                                                                                              |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `value = ref input`，由编译器选择 Rc/Arc                                                       | 在构造或类型声明处选择标准库共享策略                                           | C2 验证构造、赋值、传参、返回与聚合均按该类型 Dup/Drop 执行                                             |
+| `Arc(T)`、`Option(Arc(T))` 类型注解                                                            | 使用所选共享句柄及其升级结果类型                                               | 迁移 `option.yx`、`option_annotation_mismatch_err.yx` 与 `ref_shared.yx`，保留泛型匹配正负例            |
+| `weak.new` / `weak.upgrade`                                                                    | Weak 观察共享句柄，升级返回 Some/None                                          | `weak_ops.yx` 同时覆盖存活升级、释放后 None、控制块存活和原子升级竞态                                   |
+| `shared = ref data` 后在 spawn 中捕获                                                          | 删除 `ref` 构造；旧 spawn 捕获共享句柄带位置拒绝，跨任务共享捕获由并行专项提供 | E1 重写 `spawn_ref.yx` 删除 `ref` 行；C2 增加旧 spawn 捕获 LocalShared、AtomicShared 与 Weak 的拒绝用例 |
+| `ref` 作为保留关键字                                                                           | `ref` 成为普通标识符                                                           | 退役 `ref_keyword_bug.yx` 的旧诊断判据，并以普通绑定用例覆盖新行为                                      |
+| 自动借用与返回借用使用 `&T`/`&mut T`                                                           | 保持源码写法；运行期跨调用传递必要的访问位置                                   | C1 对照非内联跨模块调用；不能混用采用不同借用 ABI 的产物，字节码按实际兼容边界迁移                      |
+| type-system 的任务内静默、跨任务 lint，RFC-008 的环策略，以及 manifesto-wtf 的“不会泄漏”旧叙述 | 使用 Weak、满足所有权与逃逸契约的区域或专用环策略                              | 覆盖强环生命周期、Weak 断环和区域关闭时的集中析构                                                       |
+| 含旧 RC/Weak opcode 的字节码                                                                   | 使用新版本字节码与普通库调用编码                                               | E2 单独对账六个退役 opcode、编解码、升版和旧产物诊断；C1 借用编码与并行专项 Spawn 组变更各自结算        |
 
 受影响文档见 §12，初始删除、替换与保留账见 §14。生产者/消费者表给出每项证据所在路径与符号。
 
@@ -138,7 +140,7 @@ A0 只建立计划和对账，不改语言行为。
 | Weak 活跃路径与死 opcode  | `std.weak` native 直接产生 `RuntimeValue::Weak` 与 Arc 结果                                                                 | `WeakNew`/`WeakUpgrade` 只有 BytecodeInstr/opcode/decode/VM，列入 `EXPECTED_UNENCODED`，没有 IR 变体或 translator 编码器。native 语料不依赖这两个 opcode                                                              | C2 迁移 native 库路径与全部 Weak 测试；E2 回收未编码 opcode，不能把 native 路径当作零生产者删除                              |
 | 义务、诊断与工具面        | `Obligation::EscapedRefs`、E2029 的 proof verdict/码表/locales；bindgen `sanitize_ident`、LSP `KEYWORDS`、VSCode tmLanguage | Driver 义务 17 项，LSP 关键字 17 项、补全总数 24 项；opcode 与文档表还有机械对账                                                                                                                                      | E1/E2 分别变为 16、16、23；义务测试改用其它样例，E0018 继续服务其它关键字；bindgen 允许普通 `ref` 标识符，grammar 走同步生成 |
 | Arc/Weak 类型特判与序列化 | `mono.rs::is_arc/is_weak/type_name`、`TraitData::satisfies`、`ownership.rs::classify_mono`；`.42` 类型号 Arc=45、Weak=46    | 目前按类型名赋予 Dup；借用 `MonoType::Ref=49` 属于另一通道。`is_weak`、`ValueType::Ref`、`RuntimeValue::is_arc` 有零消费候选                                                                                          | C1 改为普通泛型库类型与通用 Dup 注册；45/46 由新序列化契约决定，49 保留；零消费候选在删除前复核公共 API                      |
-| 借用与现有内部 RC         | `Type::Ref`、`MonoType::Ref`、`PtrFromRef`、Borrow/Release；String/Bytes、闭包环境、Vec/Dict 的 RC                          | 与 `Expr::Ref` 和 RcNew/ArcNew 分属不同生产链                                                                                                                                                                         | 全部进入 K；按符号核对，不做词面删除                                                                                         |
+| 普通借用与内部 RC         | `Type::Ref`、`MonoType::Ref`、`PtrFromRef`、Borrow/Release；String/Bytes、闭包环境、Vec/Dict 的 RC                          | 两者均与 `Expr::Ref` 和 RcNew/ArcNew 分属不同通道；静态借用事实不等于后端持有份额                                                                                                                                     | 语义和守护判据进入 K；普通借用降级接线与新表示同时进入 R；内部 RC 不随关键词退役删除                                         |
 
 `spawn_ref_graph`
 还在每个函数开始时重置，却在模块末尾检环，因此现有图只保留最后被检查函数；SpawnFor 不建图，字段写也只覆盖特定赋值形状。这些路径进入 R 的捕获与环策略迁移，E2029 按 D 退役，通用借用证明继续保留。
@@ -236,13 +238,31 @@ Dup/Drop 可以是普通 YX 函数或 native 实现。隐式调用遵循公开�
 
 ### 证明与调用契约
 
-- 返回借用必须记录派生自哪个参数；
-- 写入必须使受影响访问路径上的旧假设失效；
-- 分支汇合只保留所有路径共同成立的事实；
-- 循环和提前返回必须结算同一份所有权事实；
-- 跨模块调用只依赖导出类型签名，不反查实现体。
+按 [RFC-009「来源、返回与存储」](../../rfc/accepted/009-ownership-model.md#_2-2-来源、返回与存储)与
+[RFC-009a「所有者、返回来源与字段访问路径」](../../rfc/accepted/009a-borrow-proof-pipeline.md#所有者、返回来源与字段访问路径)交付普通借用：
+
+1. **签名与证明**：调用解析确定实体和实参槽位；导出契约按结果位置记录可能的来源和路径。定义侧验证实现，跨模块调用只消费导出契约。分支汇合保留共同保证、合并候选来源；写入使重叠路径的旧假设失效。
+2. **IR 与执行**：lowering 把已验证的借用访问降级为非拥有位置，保留
+   `Call`/`CallDyn`、投影、返回、存储和汇合所需的访问位置；VM 和 AOT 消费相同的交接事实。品牌、路径与义务用于编译期，后端不因借用产生分配、retain、release、载荷 Drop 或运行时借用检查。
+3. **边界结算**：正常退出、`return`、`?`
+   和循环出口复用借用活性与拥有值结算。未转出的临时借用结束；结果携带的借用继续约束来源。IR/VM 保留非拥有访问的区分，原生端按
+   [RFC-018「类型映射」](../../rfc/accepted/018-llvm-aot-compiler.md#_3-类型映射)落实调用约定。
+
+普通值按类型交接析构责任；返回借用仅交出访问位置。B0 的拥有型结果接管和死值回归继续有效，不能把借用结果接入持有者回收路径。函数、方法、外部绑定与重载复用同一份已解析的契约。
 
 新资源路径只接受结构证明或经内核检查的证书。现有 legacy 证明路径的行为迁移另案处理，不在本计划中顺便改变。
+
+### 按值调用与终结析构
+
+按 [RFC-009「Move」](../../rfc/accepted/009-ownership-model.md#_1-1-move)和
+[RFC-009「Drop 与释放」](../../rfc/accepted/009-ownership-model.md#_3-2-drop-与释放)交付普通按值调用：
+
+1. 先完成普通借用的跨模块首片，验证调用与结果区分非拥有引用和拥有值。
+2. 接通自定义 `Drop(Self)` 的终结入口及剩余字段结算，统一检查显式 Dup 与聚合派生。先证明同一 `self`
+   不会再次进入析构，再切换普通按值形参。
+3. 按
+   [RFC-007「实参求值顺序」](../../rfc/accepted/007-function-syntax-unification.md#实参求值顺序)统一普通调用、方法和重载的实参求值。显式实参按书写序求值，求值所得的值按已解析的形参槽位交接。省写的位置仍按原有命名规则绑定并按类型结算；没有体内名字的位置也保留责任。L3 交付各路径的接收、转移和结算事实，VM/AOT 消费该事实。
+4. 新路径通过「按值调用与终结析构验收」后，退役被新路径替代的返回形参摘要、调用方补释放和形态特判。B0 的拥有型结果接管与死值回归继续守护，不为同一结果并设两条释放路径。
 
 ### 可信 ABI
 
@@ -267,7 +287,7 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   `CallDyn`
   丢弃结果、具名绑定结果、返回/转发与循环出口的用户 Drop 均有 VM 直驱；调用点实参的 Dup/Move/借用复用
   `CallOwnership`
-  事实；函数沿直线单返回路径直接返回、经元组或构造器转交 Move 形参时，实参所有权随返回值转交，调用方不再单独释放实参临时值（仅 Drop-only 形参；控制流等未证明形态保守维持原状）；B0 独占旧调用族的返回接管，C1 只补参数消费与新类型调用事实；
+  事实；函数沿直线单返回路径直接返回、经元组或构造器转交 Move 形参时，实参所有权随返回值转交，调用方不再单独释放实参临时值。这是 Drop-only 形参的回归切片，普通按值调用的完整交接按「按值调用与终结析构」实施；
   `wrapped`
   中定义块支配全部使用、且定义先于同块使用的跨轮回边 SSA 值，按块级活跃性在本轮最后使用后且不再活出时发
   `Drop(Value)`（寄存器分配仍把 `wrapped` 整值保守扩到函数末）；入口路径可绕过定义或同块先用后定义的
@@ -289,23 +309,23 @@ native/unsafe 实现属于信任边界。调用方证明不替代对 ABI 实现�
   `Unproven`；多绑定位置与导入函数外部绑定仍缺精确摘要；函数或方法返回
   `&mut T`
   时来源必须是同权限的 `&mut` 形参及其字段路径，调用方绑定写令牌，来源权限不匹配仍按 `Unproven`
-  拒绝；上述缺摘要形态继续按后续切片处理；结构或元组字段读取按字段路径登记并发射隐式 Dup，根绑定与调用结果等非变量根的元组下标读取按元素类型登记隐式 Dup，结构体构造器字段实参按所有权转交，避免构造期临时值双重 Drop；具名嵌套 Struct 字段按声明身份递归解析并结算 Drop，泛型实参实例化后的字段类型先代入再递归判定；
+  拒绝。单一来源摘要是当前切片证据；按结果位置传播多候选来源、返回实际引用和两端消费仍需交付；结构或元组字段读取按字段路径登记并发射隐式 Dup，根绑定与调用结果等非变量根的元组下标读取按元素类型登记隐式 Dup，结构体构造器字段实参按所有权转交，避免构造期临时值双重 Drop；具名嵌套 Struct 字段按声明身份递归解析并结算 Drop，泛型实参实例化后的字段类型先代入再递归判定；
 - C1B 已交付 `std.ownership.LocalShared` 的真正非原子 Rc/Weak 底座及任务值隔离，并通过独立复审；root
   live
   Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝，Heap 为逐节点快照，生产任务接线归并行专项；其 TypeVar 快照与测试普查随集成统一再生；
 - C1C 的 AtomicShared/Atomic Weak
   VM 原生底座已交付并通过独立复审；C1 范围内承接共享底座的跨后端消费边界接合，同步可变载荷、root
   live Weak 没有图内强所有者、构造期强 Arc 回边继续显式拒绝；
-- B0 独占旧调用族的返回接管与死结果释放，C1 只增加参数消费和新类型调用事实，避免同一函数形成两套结果释放；
+- B0 的拥有型结果接管与死结果判据保留；C1 的按值调用交接与新类型生命周期按同一份结算事实接入；
 - C1 完成需要通用类型契约、`Call`/`CallDyn`
-  的 Dup/Drop 降级、来源与访问路径证明、`LocalShared`/`AtomicShared`/`Weak`
+  的 Dup/Drop 降级、按值形参交接与终结析构、来源与访问路径证明、普通借用引用的运行期接线、`LocalShared`/`AtomicShared`/`Weak`
   普通库类型接入、`TaskSafe`
   类型约束、失败关闭、最小 ABI 与跨后端边界证据全部到位；首个测试句柄通过只代表切片完成；
 - C1 的“任务边界”范围是 `TaskSafe`
   类型约束与任务边界值的隔离契约（`src/backends/runtime/task_value.rs`），两者构成并行专项消费的扩展接口。任务创建、等待、结果和错误传递原语、`TaskScope`/`Future`
   库协议、`spawn` 糖与生产任务接线归并行专项；
-- C1 的“跨后端证据”范围是通用类型契约驱动的普通 `Call` 与用户 `Drop`
-  调用、以及共享句柄底座在声明支持集内的 VM 与 AOT 消费边界，支持形态通过且未支持形态带位置拒绝。完整 Shared/Weak 源级纵向切片的 AOT 最终 destroy 判据归 C2，原生结构化任务支持归并行专项。
+- C1 的跨后端证据覆盖通用类型契约驱动的普通调用与用户
+  `Drop`、普通借用引用的传参与返回、共享句柄底座的 VM 与 AOT 消费边界。未支持形态带位置拒绝。完整 Shared/Weak 源级纵向切片的 AOT 最终 destroy 判据归 C2，原生结构化任务支持归并行专项。
 
 ## 8. C2：Shared/Weak 纵向切片
 
@@ -337,12 +357,13 @@ spawn 与任务协议由并行专项另行实施。本计划交付并行专项�
 
 ### 保留的扩展接口
 
-| 接口                    | 载体                                                                                    | 本计划内交付                                                |
-| ----------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `TaskSafe` 类型约束     | `src/frontend/core/sema/task_safe.rs`；条款见 RFC-011 与 RFC-024 §2.1「类型化捕获环境」 | C1：递归派生与 Safe/Unsafe/Unproven 三态判定                |
-| 任务边界值隔离          | `src/backends/runtime/task_value.rs`                                                    | C1：拒绝 LocalShared 与本地 Weak，AtomicShared 生成隔离快照 |
-| 通用闭包环境            | `SynthEnv`、`capture_operand`、MakeClosure/LoadUpvalue                                  | 保留现状；并行专项扩展为类型化捕获事实                      |
-| 共享句柄与通用 Dup/Drop | `std.ownership` 与 `src/middle/lower/lifecycle.rs`                                      | C1/C2；并行专项在任务环境中复用                             |
+| 接口                    | 载体                                                                                    | 本计划内交付                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `TaskSafe` 类型约束     | `src/frontend/core/sema/task_safe.rs`；条款见 RFC-011 与 RFC-024 §2.1「类型化捕获环境」 | C1：递归派生与 Safe/Unsafe/Unproven 三态判定                   |
+| 任务边界值隔离          | `src/backends/runtime/task_value.rs`                                                    | C1：拒绝 LocalShared 与本地 Weak，AtomicShared 生成隔离快照    |
+| 普通借用引用            | RFC-009 的引用表示与 RFC-009a 的来源、访问路径及活性事实                                | C1 交付普通 VM/AOT 接线；任务存续、权限交接与 close 由 D1 接入 |
+| 通用闭包环境            | `SynthEnv`、`capture_operand`、MakeClosure/LoadUpvalue                                  | 保留现状；并行专项扩展为类型化捕获事实                         |
+| 共享句柄与通用 Dup/Drop | `std.ownership` 与 `src/middle/lower/lifecycle.rs`                                      | C1/C2；并行专项在任务环境中复用                                |
 
 ### 冻结的旧通道
 
@@ -464,16 +485,17 @@ F1 的退役清单：
 `Type::Ref`、`MonoType::Ref`、`PtrFromRef` 和普通借用/Release 保留。
 
 旧 RC 指令已有真实生产者。E2 回收 `RcNew`、`ArcNew`、`ArcClone`、`ArcDrop`、`WeakNew`、`WeakUpgrade`
-六个 opcode，`check-boundary.py` 库存从 79 项变为 73 项，`.42` 的 `file::VERSION`
-从 5 升为 6。同步删除 `EXPECTED_UNENCODED`
-中两个 Weak 条目，版本测试由 4/5 更新为 5/6，读取端对旧版本给出重新构建诊断；不得静默解释旧 opcode。这里的 79→73 与 VERSION
-6 是 E2 完成后的对账值，G0 以该值收口；`Spawn`/`SpawnFromList`
-的 opcode 删除与升版由并行专项结算。`std.weak` native 与对应运行时测试按新库路径保留。
+六个 opcode，`check-boundary.py` 按执行该批次前的库存核减六项。移除 `EXPECTED_UNENCODED`
+中两个 Weak 条目，提升 `.42` 的
+`file::VERSION`，并同步编解码、库存与旧产物重建诊断。版本号按该批次实际入口版本递增。
+C1 的借用布局或编码不兼容时由 C1 先升版；`Spawn`/`SpawnFromList`
+的 opcode 删除与升版由并行专项结算。G0 对账实际产物版本和 opcode 库存。`std.weak`
+native 与对应运行时测试按新库路径保留。
 
 ## 11. F2：AOT 通用库调用
 
 - 共享库调用走普通 Call/CallDyn；
-- 所有调用族共用结果接管；
+- 所有调用族共用按类型区分的结果交接；扩展支持集时沿用 C1 的非拥有引用表示，不把借用结果接入拥有型释放；
 - 通用 Drop 和类型化析构替代 ref 专用指令；
 - 未支持的动态形态在构建期带位置拒绝，不回退 VM。
 
@@ -488,7 +510,8 @@ String/Bytes、闭包环境、Vec/Dict 的 RC 退役或保留分别由后续工�
 | 执行与 FFI RFC        | `accepted/018` 的 ref 胖指针、RC 指令、静态 spawn 与资源串行；`accepted/026` 以 `.drop` 识别资源并自动串行                                                                                                                                    | E1/E2/F2 把 ref 胖指针与 RC 指令改为普通 Call/CallDyn 与通用 Dup/Drop；静态 spawn、资源串行与任务 ABI 归并行专项；借用 Ref 与内部 RC 保留                                         |
 | 诊断 RFC 与文案       | `accepted/013` 的 E2029；`proof/verdict.rs`、`util/diagnostic/codes/e2xxx.rs` 与六个 locales 的 spawn ref 环条目                                                                                                                              | 撤销生产者后保留码号且永不复用；同提交核对码表、六个 locale、测试和 RFC 生命周期，错误码页构建期生成                                                                              |
 | 条件 RFC              | `010a` 的 `spawn {}` 尾表达式值出口与 `return` 归块表述；draft `002` 的 FilePath/HttpUrl/Console 同路径自动串行、`034` 的 `ref 共享` 展示；`011c`/`027b`/`027c` 的 q/证书/关系规格；`039` 与 `architecture/02` 的阶段模型                     | 只在对应工作推进时改接线；`impl ≡ ref`、`total_ref`、参考实现和借用 Ref 保持原义                                                                                                  |
-| SPEC concurrency      | `reference/language-spec/concurrency.md` 整篇仍有普通块依赖排序、借用不可跨任务、自动 Rc/Arc、否定 spawn while、资源名串行与旧运行时文法                                                                                                      | E1 删除自动 Rc/Arc 叙述；统一 spawn 形状、捕获矩阵、作用域借用、TaskScope/Future、提交序结果/首错和 close 的整篇改写归并行专项                                                    |
+| 借用引用              | RFC-009、RFC-009a、RFC-018、类型系统「借用引用」与并发规范「作用域借用」                                                                                                                                                                      | C1 按「证明与调用契约」交付实际引用、证明擦除、跨模块和跨后端判据；作用域任务接线归 D1                                                                                            |
+| SPEC concurrency      | `reference/language-spec/concurrency.md` 的普通块依赖排序、自动 Rc/Arc、否定 spawn while、资源名串行与旧运行时文法                                                                                                                            | E1 删除自动 Rc/Arc 叙述；统一 spawn 形状、捕获矩阵、TaskScope/Future、提交序结果/首错和 close 的整篇改写归并行专项                                                                |
 | SPEC 类型、语法与 FFI | `syntax.md` 的 RefExpr/关键字与共享写回；`type-system.md` 的 ref Dup、环策略和借用限制；`ffi.md` 的资源自动串行                                                                                                                               | C1/E1 按 ValueCopy/Move/Dup 与借用重写 RefExpr、ref Dup 与环策略；共享写回、跨任务借用限制与资源自动串行归并行专项；顶层初始化依赖序和 `ref_data = &value` 借用保留               |
 | 标准库参考            | `reference/stdlib/weak.md` 的 ref/Arc 与 upgrade 缺口；`stdlib/index.md`、`language-spec/stdlib.md` 的模块全景；`concurrent.md`/`net.md` 的任务链接                                                                                           | C2 写正式强弱句柄、Some/None、控制块和原子升级；任务 API 由并行专项按实际 exports 更新。生成区与手写区分别处理                                                                    |
 | 开发契约              | `architecture/01` 的 17 项义务；`architecture/03` 的版本与等价判据；`llvm-aot-execution.md` 的旧布局/RC/ExecutionPlan；`verification.md` 的 ref/spawn 资源；formatter `types.md` 的 ref 规则                                                  | C1/E2/F2/G0 同步义务字段、版本、布局、普通调用与 Drop 次数；任务 ABI、结果/错误顺序与父路径恢复归并行专项；Γ 隔离负例保留                                                         |
@@ -515,12 +538,33 @@ references 和模块循环引用。通用规则文件、deprecated/rejected/arch
 6. 不支持形态是否带位置拒绝；
 7. 是否改变原先合规程序的对外表现。
 
+### 普通借用引用验收
+
+- 真实源码驱动自动 `&T`/`&mut T`
+  调用、固定字段和运行时选中的返回借用；在不依赖内联的跨模块调用中，读取或更新实际选中的原对象。覆盖条件汇合以及经聚合存取的借用位置。
+- 保留活跃借用时，拒绝局部来源逃逸、冲突写入、释放或使位置失效的移动与容器变更；最后一次使用后，对应合法操作通过。运行时选择有多个尚不能排除的来源时，对全部候选验证冲突。
+- 对照 IR 与声明支持集内的 VM、AOT
+  O0 和 O2：定长原生引用需要物化时使用目标指针布局；运行期不携带品牌、活性和证书。创建、复制或结束借用不增加分配、retain、release、借用检查或被借值的 Drop 次数。
+- 编码变更按实际兼容边界升版或证明兼容；不兼容的旧产物给出重新构建诊断。原生编译与链接两端使用同一借用 ABI，受影响模块必须用同一 ABI 重新构建。
+
+### 按值调用与终结析构验收
+
+- 对照位置调用、命名顺序与声明不同的直接调用和方法重载：有副作用的显式实参按书写顺序各执行一次，结果落入正确的形参。格式化不重排实参表达式。统一求值顺序引起的行为差异单独审查。
+- 以声明签名驱动实际调用。对比实现头写全、只写前缀和不写任何形参的合法形式：有副作用的实参仍求值；未转出的拥有值在函数出口恰好析构一次。带名实参的绑定和声明名的体内可见性保留。
+- 用带可观察析构的资源区分退出路径：实参求值途中 `?`
+  退出时，后续实参和被调方均不执行，调用方回收已准备但未交接的值；进入普通调用后，由被调方结算仍持有的值。覆盖正常退出、提前
+  `return`、`?` 及条件转交或返回资源。
+- 追踪被析构对象与字段的资源身份：`Drop(Self)`
+  的自定义析构体只进入一次，之后结算仍持有的字段。覆盖析构体合法接管资源后原聚合不再结算该份责任，并拒绝再次析构或整体移出
+  `self`。自定义 Drop 无显式 Dup 时，字段可复制也不派生 Dup。
+- 在未修修订确认红例；用真实源码贯通直接调用、间接调用与跨模块调用，声明支持集内比较 VM、AOT
+  O0 和 O2 的析构次数与可观察顺序。基线只记录条款允许的变化。
+
 基线直接受影响快照共 18 个：`src/middle/ir/tests/snapshots/` 下 `tests/yaoxiang/04-concurrency/`
 的 12 个 spawn 用例，`99-demos/` 下
 `closure_concurrency`、`compare_concurrency`、`spawn_pipeline`，以及
 `05-ownership/ref_shared`、`02-type-system/sum-types/option` 与
-`src/std/tests/weak_ops.snap`。其中 5 个含 RcNew。其余借用 Ref 快照继续保留。本计划内，这些快照只因
-`ref` 删除与 RC/Weak 通道替换而再生；spawn 调度、捕获与结果协议引起的再生由并行专项承担。
+`src/std/tests/weak_ops.snap`。其中 5 个含 RcNew。普通借用 Ref 判据继续保留；C1 按实际引用降级的影响同批再生相关快照与语料基线。spawn 调度、捕获与结果协议引起的再生由并行专项承担。
 
 `tests/baselines/corpus-parity.jsonl` 与 `examples/corpus_probe.rs`
 含有并行修改，再生前必须基于当前工作树合并并人工 review。
@@ -574,6 +618,7 @@ references 和模块循环引用。通用规则文件、deprecated/rejected/arch
 | R   | Async 表示与依赖来源         | `RuntimeValue::Async`、`AsyncState`、`make_async_pending`、`force_value_in_place/clone`、`deps_from_args`                                                                                                                                                                                                 | 统一迁移为 Future 的状态、读取和结果协议，证明依赖只从 Future read 产生                                                                                  | 并行专项     |
 | R   | spawn 语法与执行             | `Expr::Spawn`、`Expr::SpawnFor`、lower 与 VM 任务闭包                                                                                                                                                                                                                                                     | RFC-032 统一语法、显式环境、TaskScope/Future 与 close 同时入账；旧 `Instruction::Spawn`/`SPAWN` 在 TaskScope/Future 落地后删除，并由并行专项单独结算格式 | 并行专项     |
 | R   | AOT 所有权事实来源           | `OwnedValueRule`、分散的调用结果接管、按 ScalarType 特判                                                                                                                                                                                                                                                  | 类型驱动 Dup/Drop 与所有调用族统一结果接管；B0 独立结算                                                                                                  | B0、C1、F2   |
+| R   | 普通借用运行期降级           | 普通借用的访问位置形成、调用和结果表示；不计入下面 K 项的借用证明                                                                                                                                                                                                                                         | 旧新接线按实际 diff 同计；通过「普通借用引用验收」后结算                                                                                                 | C1、F2       |
 | R   | 原生结构化任务               | LLVM 当前对 Spawn 使用带位置拒绝                                                                                                                                                                                                                                                                          | Task ABI、环境所有权、返回与错误编码属于新增替换面                                                                                                       | 并行专项     |
 | R   | 文档、语料与生成物           | RFC/SPEC、七个 `ref` 关键字语料、spawn 快照、义务与 opcode 表                                                                                                                                                                                                                                             | 迁移与再生同时记录，英文镜像和生成表走工作流                                                                                                             | E1、G0       |
 | K   | 借用与活性证明               | `&T`、`&mut T`、`Type::Ref`、`MonoType::Ref`、`PtrFromRef`、`ref_bindings`、`last_created_token`、`classify_var` 的普通借用分支、RFC-009a DAG                                                                                                                                                             | 补来源接线，保留借用证明能力；TaskScope 与 close 接线归并行专项                                                                                          | C1           |
@@ -605,7 +650,8 @@ references 和模块循环引用。通用规则文件、deprecated/rejected/arch
 - [x] A0 完成生产者/消费者与度量基线；
 - [x] B0 完成独立内存安全红绿证据；
 - [x] RFC-009 与 RFC-024 完成就地修订；
-- [ ] C1 通用类型、证明与资源 ABI 通过评审（实现 Issue #645）；
+- [ ] C1 通用类型、普通借用引用与资源 ABI 通过评审（实现 Issue
+      #645）；须通过「普通借用引用验收」和「按值调用与终结析构验收」；
 - [ ] C2 本地 Shared/Weak 纵向切片通过（实现 Issue #646）；AOT 首个切片已合入，总体验收未完成；
 - [ ] E1 完成语料迁移与语言级 ref 删除（实现 Issue #648）；
 - [ ] E2 完成旧 RC/Weak IR、字节码与 VM 面删除（实现 Issue #649）；
@@ -620,7 +666,7 @@ D1（#647）、F1（#650）与原生结构化任务移交并行专项，不在�
 
 - 作用域可变借用的路径拆分（C1 来源/路径证明，#645）；
 - 可选作用域区域的归属、逃逸提升和集中析构（C2 扩面，#646）；
-- 字节码版本迁移和旧产物诊断（E2，#649）；
+- 旧 RC/Weak 字节码版本迁移和旧产物诊断（E2，#649）；普通借用编码兼容由 C1 验证；
 - wasm、无 OS 线程和无 AOT 目标的库导出边界（C1 #645 与 C2 #646 按导出模块归属裁决）。
 
 任务相关的库设计见本计划 §9「并行专项：移交边界」。

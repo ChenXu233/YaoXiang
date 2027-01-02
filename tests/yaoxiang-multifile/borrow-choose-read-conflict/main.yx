@@ -1,0 +1,18 @@
+// borrow-choose-read-conflict/main.yx
+// 覆盖: SPEC §12 / RFC-009a「所有者、返回来源与字段访问路径」
+// 验证: 返回借用最后一次使用前，读取尚未排除的右来源会冲突。
+// 状态: ❌ 应编译失败
+// expect: compile-error E2018
+
+use lib.{Point, choose}
+
+conflict: (first: Bool) -> Void = {
+    mut left = Point(1, 2)
+    mut right = Point(3, 4)
+    mut selected = choose(left, right, first)
+    previous = right.x
+    selected.x = previous
+    return
+}
+
+main = () => { conflict(true) }

@@ -1,0 +1,10 @@
+// 06-compile-errors/ownership/terminal_drop_receiver_move_err.yx
+// 覆盖: SPEC §11.4 / RFC-009 §3.2
+// 验证: 正在析构的整个参数不能交给普通拥有形参。
+// 状态: ❌ 应编译失败
+// expect: compile-error E4023
+
+Token: Type = { code: Int, Drop(Token), }
+consume: (discarded: Token) -> Void = { return }
+Token.drop: (part: Token) -> Void = { consume(part); return }
+

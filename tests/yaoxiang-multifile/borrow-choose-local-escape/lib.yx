@@ -1,0 +1,6 @@
+// 即使另一条返回路径安全，局部记录也不能逃出函数。
+Point: Type = { x: Int, y: Int }
+choose: (left: &mut Point, first: Bool) -> &mut Point = {
+    mut local = Point(3, 4)
+    if first { left } else { &mut local }
+}

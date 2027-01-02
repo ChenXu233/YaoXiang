@@ -68,7 +68,7 @@ test_step_out_returns_to_caller	src/backends/interpreter/executor/tests/debug.rs
 test_run_to_completion	src/backends/interpreter/executor/tests/debug.rs	assertx2 is_okx1 is_nonex1	待判	两门皆不过；断言只有 is_ok/is_some/unwrap 一类弱断言	退役候选
 test_run_stops_at_breakpoint	src/backends/interpreter/executor/tests/debug.rs	assert_eqx1 assertx1 is_okx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_current_function_returns_name	src/backends/interpreter/executor/tests/debug.rs	assert_eqx1	待判	两门皆不过；含强断言，证明门需人工复核	待判
-test_borrow_copies_value_immutable	src/backends/interpreter/executor/tests/execute.rs	assert_eqx1 unwrapx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_materializes_location_without_retaining_record	src/backends/interpreter/executor/tests/execute.rs	assert_eqx2 expectx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 spawn_concurrent_standard_mode	src/backends/interpreter/executor/tests/execute.rs	assertx1 is_okx1 helperx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_new_array_bytecode_roundtrip_decode	src/backends/interpreter/executor/tests/execute.rs	matchesx1 assertx1 expectx1 helperx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_load_constant_library_ref_rejected_without_panic	src/backends/interpreter/executor/tests/ffi_compile_time_constant.rs	assertx2	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1229,7 +1229,7 @@ test_fn_annotation_const_generic_curry_still_passes	src/frontend/core/sema/tests
 test_fn_annotation_paren_return_closure_stays_valid	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_curry_impl_arity_counts_flattened_slots	src/frontend/core/sema/tests/fn_annotation_binding.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_fn_annotation_curry_impl_within_slots_still_passes	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_fn_annotation_borrow_param_value_return_aligned	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_fn_annotation_rejects_borrow_as_owned_return	src/frontend/core/sema/tests/fn_annotation_binding.rs	assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_used_in_own_return_type_still_rejects_bad_body	src/frontend/core/sema/tests/fn_annotation_binding.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_param_used_in_own_return_type_keeps_annotation_alignment	src/frontend/core/sema/tests/fn_annotation_binding.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_dependent_value_param_stays_runtime_slot	src/frontend/core/sema/tests/fn_annotation_binding.rs	assert_eqx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -1846,7 +1846,6 @@ test_type_path_guard_owner_and_disambiguator	src/frontend/core/types/tests/ident
 test_nominal_debug_matches_string_debug	src/frontend/core/types/tests/identity.rs	assert_eqx7 expectx6	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_type_path_hash_matches_string_hash	src/frontend/core/types/tests/identity.rs	assert_eqx2 expectx2	待判	两门皆不过；含强断言，证明门需人工复核	待判
 test_mono_type_debug_goldens_literal	src/frontend/core/types/tests/identity.rs	assert_eqx4 expectx4	待判	两门皆不过；含强断言，证明门需人工复核	待判
-test_borrow_value_forms_match_aligns_only_generic_positions	src/frontend/core/types/tests/mono.rs	assertx4	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_container_element_slot_replaces_length_literal_with_base_type	src/frontend/core/types/tests/mono.rs	assert_eqx2 expectx1	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_container_length_slot_reads_only_literal_arguments	src/frontend/core/types/tests/mono.rs	matchesx2 assertx4 is_nonex2 expectx4	病史	函数体/注释点名 issue/回归/缺陷/事故	留
 test_from_ast_type_name	src/frontend/core/types/tests/mono.rs	assert_eqx1 expectx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -2004,16 +2003,16 @@ test_compare_version_identical_versions_are_equal	src/frontend/module/orchestrat
 test_resolve_in_vendor_prefers_release_over_prerelease	src/frontend/module/orchestrator/tests/vendor_version_resolution.rs	assertx1 expectx4	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_resolve_in_vendor_picks_highest_numeric_version	src/frontend/module/orchestrator/tests/vendor_version_resolution.rs	assertx1 expectx4	待判	文件头只引整篇 RFC/规范而无节号（收紧后不算条款门）——需人工核	待核
 test_borrow_summary_rejects_by_value_parameter_as_origin	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_field_projection_respects_nested_indices	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_direct_field_projection_records_index	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_direct_parameter_survives_registry_export	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_inline_anonymous_method_exports	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_external_bound_method_exports	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_external_binding_position_one_exports	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_identical_overloads_export	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_identical_branch_paths	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_early_exit_matches_tail	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
-test_borrow_summary_loop_exit_matches_tail	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_field_projection_respects_nested_indices	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_direct_field_projection_records_index	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_direct_parameter_survives_registry_export	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_inline_anonymous_method_exports	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_external_bound_method_exports	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_external_binding_position_one_exports	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_identical_overloads_export	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_identical_branch_paths	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_early_exit_matches_tail	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
+test_borrow_summary_loop_exit_matches_tail	src/frontend/module/tests/borrow_summary.rs	matchesx2 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_borrow_summary_different_branch_paths	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_borrow_summary_local_exit_precedes_good_tail	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
 test_borrow_summary_call_forwarding_is_unproven	src/frontend/module/tests/borrow_summary.rs	matchesx1 assertx1	条款	文件头有可核条目（§<数字>），引用未经人工确认（0.6-19 起抽样审计已废止）	待核
@@ -3570,6 +3569,12 @@ test_native_script_without_main_still_builds	tests/integration/native_aot/enable
 test_native_multifile_dependency_init_diagnostic_uses_real_file	tests/integration/native_aot/enabled/projects_and_control.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_multifile_dependency_function_diagnostic_uses_real_file	tests/integration/native_aot/enabled/projects_and_control.rs	expectx1 helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_multifile_use_constant_cli_and_api	tests/integration/native_aot/enabled/projects_and_control.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_multifile_returned_reference_writes_only_selected_owner	tests/integration/native_aot/enabled/projects_and_control.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_native_multifile_returned_reference_does_not_own_payload	tests/integration/native_aot/enabled/projects_and_control.rs	assert_eqx2 assertx2 expectx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_terminal_drop_runs_before_owned_fields	tests/integration/native_aot/enabled/projects_and_control.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_terminal_drop_explicit_releases_heap_payload	tests/integration/native_aot/enabled/projects_and_control.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_terminal_drop_uses_bound_function_target	tests/integration/native_aot/enabled/projects_and_control.rs	helperx2	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
+test_terminal_drop_uses_definition_module_for_nested_fields	tests/integration/native_aot/enabled/projects_and_control.rs	expectx1 helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_multifile_subdirectory_module_cli_and_api	tests/integration/native_aot/enabled/projects_and_control.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_multifile_init_order_cli_and_api	tests/integration/native_aot/enabled/projects_and_control.rs	helperx1	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留
 test_native_arithmetic_matches_o0_and_o2	tests/integration/native_aot/enabled/projects_and_control.rs	assertx1 helperx3	证明	spec-shaped 判据面（语料/集成/格式化/runner），走进程边界	留

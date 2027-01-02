@@ -1,0 +1,18 @@
+// borrow-choose-overlap/main.yx
+// 覆盖: SPEC §12 / RFC-009a「所有者、返回来源与字段访问路径」
+// 验证: 返回借用最后一次使用前，写入尚未排除的左来源会冲突。
+// 状态: ❌ 应编译失败
+// expect: compile-error E2018
+
+use lib.{Point, choose}
+
+conflict: (first: Bool) -> Void = {
+    mut left = Point(1, 2)
+    mut right = Point(3, 4)
+    mut selected = choose(left, right, first)
+    left.x = 10
+    selected.x = 30
+    return
+}
+
+main = () => { conflict(true) }

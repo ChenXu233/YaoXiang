@@ -1161,6 +1161,11 @@ feature 分别验收。默认切换后，官方发行引擎必须提供 LLVM；�
 §4 的指令翻译表（`String` 是 `{ ptr, len }`）与
 [RFC-026](../../rfc/accepted/026-ffi-core-mechanism.md) 的 C 编组方向。
 
+YaoXiang 函数之间的借用调用约定见
+[RFC-018「类型映射」](../../rfc/accepted/018-llvm-aot-compiler.md#_3-类型映射)。S4.8 的结构体方法接收者切片不覆盖一般借用引用的返回或存储；这些形态和跨模块调用按
+[共享所有权改造计划「普通借用引用验收」](shared-ownership.md#普通借用引用验收)交付。借用引用的布局不改变对外 C
+ABI 的受信编组规则。
+
 ### 值种类与传递方式
 
 | 语言值      | LLVM 表示      | 传递方式 | 备注                                                                                                                                      |

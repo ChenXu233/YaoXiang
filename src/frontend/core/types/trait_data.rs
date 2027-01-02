@@ -29,6 +29,8 @@ pub struct TraitMethodImplementation {
     pub signature: MonoType,
     pub contract: Option<CallContract>,
     pub span: Option<crate::util::span::Span>,
+    /// 直接声明的 Drop 方法在自己的 IR 出口结算字段；外部绑定的普通函数不改体。
+    pub declared_drop_body: bool,
 }
 
 impl TraitMethodImplementation {
@@ -53,6 +55,7 @@ impl TraitMethodImplementation {
             contract: None,
             signature,
             span: None,
+            declared_drop_body: false,
         }
     }
 
@@ -67,6 +70,7 @@ impl TraitMethodImplementation {
             contract,
             signature,
             span: Some(span),
+            declared_drop_body: false,
         }
     }
 }

@@ -699,15 +699,20 @@ impl TypeChecker {
                             .unwrap_or_else(|| {
                                 super::super::environment::method_ir_name(&key, ordinal)
                             });
-                        callable_methods.insert(
-                            member.clone(),
+                        let declared_drop_body = interface_name == "Drop"
+                            && self
+                                .method_def_ir_names
+                                .values()
+                                .any(|name| name == &target);
+                        let mut implementation =
                             crate::frontend::core::types::TraitMethodImplementation::resolved(
                                 target,
                                 found.clone(),
                                 None,
                                 span,
-                            ),
-                        );
+                            );
+                        implementation.declared_drop_body = declared_drop_body;
+                        callable_methods.insert(member.clone(), implementation);
                     }
                     matched = true;
                     break;

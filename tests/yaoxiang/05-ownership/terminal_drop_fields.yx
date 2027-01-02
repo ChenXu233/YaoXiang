@@ -1,0 +1,32 @@
+// 05-ownership/terminal_drop_fields.yx
+// 覆盖: SPEC §11.4 / RFC-009 §3.2
+// 验证: 退出时只执行一次自定义析构，并分别结算仍持有的字段。
+// 状态: ✅ 可运行
+
+use std.assert
+
+mut parent_calls = 0
+mut left_calls = 0
+mut right_calls = 0
+
+Left: Type = { id: Int, Drop(Left), }
+Left.drop: (part: Left) -> Void = { left_calls = left_calls + 1; part.id; return }
+Right: Type = { id: Int, Drop(Right), }
+Right.drop: (part: Right) -> Void = { right_calls = right_calls + 1; part.id; return }
+Parent: Type = { left: Left, right: Right, Drop(Parent), }
+Parent.drop: (record: Parent) -> Void = { record.left.id; parent_calls = parent_calls + 1 }
+
+probe: () -> Void = {
+    parent = Parent(Left(11), Right(22))
+    assert.assert(parent.left.id == 11, "left belongs to the live parent")
+    assert.assert(parent.right.id == 22, "right belongs to the live parent")
+    assert.assert(parent_calls == 0, "the parent is live until scope exit")
+    assert.assert(left_calls == 0, "construction does not finalize the left field")
+    assert.assert(right_calls == 0, "construction does not finalize the right field")
+    return
+}
+
+probe()
+assert.assert(parent_calls == 1, "the custom body runs exactly once")
+assert.assert(left_calls == 1, "the left resource is finalized exactly once")
+assert.assert(right_calls == 1, "the right resource is finalized exactly once")

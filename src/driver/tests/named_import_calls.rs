@@ -154,15 +154,21 @@ fn test_whole_module_import_qualified_call() {
 }
 
 /// 矩阵 4：跨单元泛型的**借用内层**形态（`x: &T`）经具名导入调用。
+/// RFC-009 §2.1：T 只从借用形参推断，不把借用返回成新的拥有值。
 #[test]
 fn test_named_import_borrowed_param_generic() {
+    // Arrange
+    let declaration = "peek: (T: Type) -> (x: &T, answer: Int) -> Int = (x, answer) => answer\n";
+    let single = format!("{declaration}v = peek(9, 17)\n");
+
+    // Act & Assert — 具名导入必须特化借用内层，并与单文件同一调用等价。
     assert_multi_matches_single(
         &[
-            ("lib.yx", "peek: (T: Type) -> (x: &T) -> T = (x) => x\n"),
-            ("main.yx", "use lib.{peek}\nv = peek(9)\n"),
+            ("lib.yx", declaration),
+            ("main.yx", "use lib.{peek}\nv = peek(9, 17)\n"),
         ],
-        "peek: (T: Type) -> (x: &T) -> T = (x) => x\nv = peek(9)\n",
-        "Int(9)",
+        &single,
+        "Int(17)",
         "具名导入·借用内层",
     );
 }

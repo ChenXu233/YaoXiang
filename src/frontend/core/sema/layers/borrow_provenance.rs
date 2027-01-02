@@ -1,7 +1,7 @@
 //! 函数返回借用的来源摘要 — RFC-009 §2.2 / RFC-009a §所有者、返回来源与字段访问路径。
 //!
-//! 摘要只保存相对参数序号和字段路径。提前返回、循环和尾值必须证明同一投影；
-//! 不支持的转发或来源变化保留为 `Unproven`。
+//! 摘要只保存相对参数序号和字段路径。记录根引用可从多个形参之一返回；
+//! 无法验证的转发与更复杂的投影保持 `Unproven`。
 
 use crate::ast::{Block, Expr, Param, Stmt, StmtKind};
 use crate::frontend::core::types::eval::written_table::TypeTable;
@@ -61,12 +61,7 @@ pub fn summarize_method_declaration(
         return None;
     }
     if let Some(Expr::Lambda { params, body, .. }) = value {
-        let summary = summarize_single_shared_return_with_types(
-            params,
-            body,
-            Some(signature),
-            Some(type_table),
-        );
+        let summary = summarize_return_borrow(params, body, Some(signature), Some(type_table));
         let formals = params
             .iter()
             .skip(1)
@@ -90,18 +85,20 @@ enum Projection {
 }
 
 /// 只从声明的借用形参及已经解析的字段路径导出来源。
-pub fn summarize_single_shared_return_with_types(
+pub fn summarize_return_borrow(
     params: &[Param],
     body: &Block,
     function_type: Option<&MonoType>,
     type_table: Option<&TypeTable>,
 ) -> FunctionBorrowSummary {
-    let mut result = None;
+    let mut origins = Vec::new();
+    let mut failure = None;
     let mut record = |expr: Option<&Expr>, span| {
         let exit =
             match expr.map(|e| projection_of_return_expr(e, params, function_type, type_table)) {
                 Some(Projection::Param { index, path }) => {
-                    FunctionBorrowSummary::SharedParam(BorrowOrigin { param: index, path })
+                    origins.push(BorrowOrigin { param: index, path });
+                    return;
                 }
                 Some(Projection::Local { owner, span }) => {
                     FunctionBorrowSummary::LocalEscape { owner, span }
@@ -114,25 +111,38 @@ pub fn summarize_single_shared_return_with_types(
                     span,
                 },
             };
-        // 确定的局部逃逸优先于未知；只有所有出口一致才能导出形参投影。
-        result = Some(match (result.take(), exit) {
-            (None, next) => next,
-            (Some(bad @ FunctionBorrowSummary::LocalEscape { .. }), _)
-            | (_, bad @ FunctionBorrowSummary::LocalEscape { .. })
-            | (Some(bad @ FunctionBorrowSummary::Unproven { .. }), _)
-            | (_, bad @ FunctionBorrowSummary::Unproven { .. }) => bad,
-            (Some(prev), next) if prev == next => prev,
-            _ => FunctionBorrowSummary::Unproven {
-                reason: "reachable return paths disagree on borrow origin".into(),
-                span,
-            },
-        });
+        if failure.is_none() || matches!(exit, FunctionBorrowSummary::LocalEscape { .. }) {
+            failure = Some(exit);
+        }
     };
     visit_exits(body, true, &mut record);
-    result.unwrap_or_else(|| FunctionBorrowSummary::Unproven {
-        reason: "no closed borrow origin at function exit".into(),
-        span: body.span,
-    })
+    if let Some(failure) = failure {
+        return failure;
+    }
+    origins.sort_unstable();
+    origins.dedup();
+    if origins.is_empty() {
+        return FunctionBorrowSummary::Unproven {
+            reason: "no closed borrow origin at function exit".into(),
+            span: body.span,
+        };
+    }
+    if origins.len() > 1 {
+        let record_return = match (function_type, type_table) {
+            (Some(MonoType::Fn { return_type, .. }), Some(table)) => {
+                resolved_fields(return_type, table).is_some()
+            }
+            _ => false,
+        };
+        if !record_return || origins.iter().any(|origin| !origin.path.0.is_empty()) {
+            return FunctionBorrowSummary::Unproven {
+                reason: "multiple return borrow origins must address whole record parameters"
+                    .into(),
+                span: body.span,
+            };
+        }
+    }
+    FunctionBorrowSummary::Parameters(origins)
 }
 
 /// 外部绑定到被绑函数时的来源参数重排。
@@ -169,20 +179,23 @@ pub fn adapt_external_binding_summary(
             .collect()
     };
     let mapped_summary = match summary {
-        FunctionBorrowSummary::SharedParam(origin) if origin.param < total => {
-            let param = if origin.param == bound {
-                0
-            } else if origin.param < bound {
-                origin.param + 1
-            } else {
-                origin.param
-            };
-            FunctionBorrowSummary::SharedParam(BorrowOrigin {
-                param,
-                path: origin.path.clone(),
-            })
+        FunctionBorrowSummary::Parameters(origins) => {
+            let mut mapped = origins.clone();
+            for origin in &mut mapped {
+                if origin.param >= total {
+                    return None;
+                }
+                origin.param = if origin.param == bound {
+                    0
+                } else if origin.param < bound {
+                    origin.param + 1
+                } else {
+                    origin.param
+                };
+            }
+            mapped.sort_unstable();
+            FunctionBorrowSummary::Parameters(mapped)
         }
-        FunctionBorrowSummary::SharedParam(_) => return None,
         other => other.clone(),
     };
     Some((mapped_summary, mapped_formals))
@@ -444,7 +457,7 @@ pub(in crate::frontend::core::sema) fn resolve_field(
 }
 
 /// 被引用类型按声明身份展开；递归别名不产生字段证据。
-fn resolved_fields<'a>(
+pub(in crate::frontend::core::sema) fn resolved_fields<'a>(
     mut ty: &'a MonoType,
     table: &'a TypeTable,
 ) -> Option<Vec<crate::frontend::core::types::mono::StructFieldInfo>> {

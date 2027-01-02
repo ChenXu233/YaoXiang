@@ -898,14 +898,15 @@ impl AstToIrGenerator {
         // 定义单元限定已在 typecheck 侧落进方法身份，这里不再改写
         let dispatch_name = func_name;
 
-        instructions.push(Instruction::Call {
-            dst: Some(result_reg.clone()),
-            func: Operand::Const(ConstValue::String(dispatch_name)),
-            args: final_args,
-            span: call.span(),
-            def: None,
-        });
-        Ok(())
+        self.emit_selected_method_call(
+            expr,
+            field,
+            dispatch_name,
+            final_args,
+            result_reg,
+            call.span(),
+            instructions,
+        )
     }
 
     /// 形态⑥：普通与重载调用——不带 RFC-004 绑定的方法调用，以及函数形态。
@@ -948,6 +949,7 @@ impl AstToIrGenerator {
         //（typecheck 按实参兼容 + 期望返回决议，键 = 调用点 PlanId）
         if self.emit_overload_resolved_call(
             expr,
+            field,
             call,
             result_reg.clone(),
             instructions,
@@ -1074,6 +1076,7 @@ impl AstToIrGenerator {
     fn emit_overload_resolved_call(
         &mut self,
         expr: &Expr,
+        field: &str,
         call: &mut CallArgs<'_>,
         result_reg: Operand,
         instructions: &mut Vec<Instruction>,
@@ -1120,13 +1123,15 @@ impl AstToIrGenerator {
                 instructions,
                 constants,
             )?);
-            instructions.push(Instruction::Call {
-                dst: Some(result_reg.clone()),
-                func: Operand::Const(ConstValue::String(dispatch_name)),
-                args: call_args,
-                span: call.span(),
-                def: None,
-            });
+            self.emit_selected_method_call(
+                expr,
+                field,
+                dispatch_name,
+                call_args,
+                result_reg,
+                call.span(),
+                instructions,
+            )?;
             return Ok(true);
         }
         Ok(false)
@@ -1162,6 +1167,60 @@ impl AstToIrGenerator {
             }
         }
         Ok(false)
+    }
+
+    /// 已解析到注册析构的调用就是这个值的显式释放点。外部绑定的普通函数
+    /// 可从别处正常调用；这里仅识别其被选择为析构方法的这一处。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_selected_method_call(
+        &mut self,
+        receiver: &Expr,
+        member: &str,
+        target: String,
+        args: Vec<Operand>,
+        result: Operand,
+        span: Span,
+        instructions: &mut Vec<Instruction>,
+    ) -> Result<(), Diagnostic> {
+        let ownership = match (member, receiver, args.as_slice()) {
+            ("drop", Expr::Var(..), [Operand::Value(value)])
+                if self
+                    .release_plan
+                    .consume_value_moves
+                    .contains(&receiver.span())
+                    || self.release_plan.dup_type(receiver.span()).is_some() =>
+            {
+                self.get_expr_mono_type(receiver).map(|ty| (*value, ty))
+            }
+            _ => None,
+        };
+        if let Some((value, ty)) = ownership {
+            if self
+                .lifecycle_method("Drop", &ty, member, span)?
+                .is_some_and(|method| method.target.as_deref() == Some(target.as_str()))
+            {
+                self.owned_move_values.insert((self.cur_frame, value.0));
+                self.note_value_type(&Operand::Value(value), ty);
+                instructions.push(Instruction::Drop {
+                    src: Operand::Value(value),
+                    span,
+                });
+                instructions.push(Instruction::Load {
+                    dst: result,
+                    src: Operand::Const(ConstValue::Void),
+                    span,
+                });
+                return Ok(());
+            }
+        }
+        instructions.push(Instruction::Call {
+            dst: Some(result),
+            func: Operand::Const(ConstValue::String(target)),
+            args,
+            span,
+            def: None,
+        });
+        Ok(())
     }
 
     /// 接收者三路：编译期可定具体类型 → 直调；约束类型 → 虚表；其余 → 普通方法名。
@@ -1282,13 +1341,15 @@ impl AstToIrGenerator {
 
             // 调用名即上游给出的名字（D-8）：不再按接收者二次限定
             let dispatch_name = func_name;
-            instructions.push(Instruction::Call {
-                dst: Some(result_reg.clone()),
-                func: Operand::Const(ConstValue::String(dispatch_name)),
-                args: final_args,
-                span: call.span(),
-                def: None,
-            });
+            self.emit_selected_method_call(
+                expr,
+                field,
+                dispatch_name,
+                final_args,
+                result_reg,
+                call.span(),
+                instructions,
+            )?;
         }
         Ok(())
     }

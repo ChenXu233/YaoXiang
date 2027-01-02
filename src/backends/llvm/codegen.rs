@@ -936,6 +936,37 @@ impl<'ctx> Emitter<'ctx> {
                 }
                 self.write(&mut *locals, values, dst, value, analysis)?;
             }
+            Instruction::Borrow { dst, src, .. } => {
+                let Operand::Local(index) = src else {
+                    bail!("non-addressable Borrow reached LLVM emission");
+                };
+                let slot = locals[index];
+                let (layout, address) = match slot.ty {
+                    ScalarType::Struct(layout) if layout.flat => (
+                        layout,
+                        slot.pointer
+                            .ok_or_else(|| anyhow!("borrowed flat record has no slot"))?,
+                    ),
+                    ScalarType::Struct(layout) | ScalarType::RecordRef(layout) => (
+                        layout,
+                        self.load_slot(slot)?
+                            .repr
+                            .expect("record pointer verified")
+                            .into_pointer_value(),
+                    ),
+                    other => bail!("non-record Borrow reached LLVM emission: {other:?}"),
+                };
+                self.write(
+                    locals,
+                    values,
+                    dst,
+                    Value {
+                        ty: ScalarType::RecordRef(layout),
+                        repr: Some(address.into()),
+                    },
+                    analysis,
+                )?;
+            }
             Instruction::Add {
                 dst,
                 lhs,
@@ -2064,7 +2095,7 @@ impl<'ctx> Emitter<'ctx> {
                 // 可变堆 Struct 走 GEP + load。
                 let container = self.read(&*locals, values, src, analysis)?;
                 let (field_ty, loaded) = match container.ty {
-                    ScalarType::Struct(layout) => {
+                    ScalarType::Struct(layout) | ScalarType::RecordRef(layout) => {
                         let field_ty = layout
                             .field(*field)
                             .ok_or_else(|| {
@@ -2077,7 +2108,9 @@ impl<'ctx> Emitter<'ctx> {
                         let repr = container
                             .repr
                             .ok_or_else(|| anyhow!("Struct value has no LLVM representation"))?;
-                        let loaded = if layout.flat {
+                        let loaded = if layout.flat
+                            && !matches!(container.ty, ScalarType::RecordRef(_))
+                        {
                             llvm(self.builder.build_extract_value(
                                 repr.into_struct_value(),
                                 *field as u32,
@@ -2127,7 +2160,11 @@ impl<'ctx> Emitter<'ctx> {
                     ty: field_ty,
                     repr: Some(loaded),
                 };
-                if field_ty == ScalarType::String && !borrows {
+                // 写入本帧拥有槽的堆记录字段需要自己的物理引用。聚合稍后
+                // 仍回收字段原有的引用；SSA 投影继续只借用聚合里的载荷。
+                let owned_record_slot = matches!(field_ty, ScalarType::Struct(layout) if !layout.flat)
+                    && matches!(dst, Operand::Local(slot) if !analysis.temp_locals.contains(slot));
+                if !borrows && (field_ty == ScalarType::String || owned_record_slot) {
                     self.retain_owned_value(field_val)?;
                 }
                 self.write(&mut *locals, values, dst, field_val, analysis)?;
@@ -2137,10 +2174,11 @@ impl<'ctx> Emitter<'ctx> {
             } => {
                 // S4.5 + Phase 2 A4：字段写仅在可变堆句柄 Struct 上发生（分析层保证其 flat == false）。
                 let container = self.read(&*locals, values, dst, analysis)?;
-                let ScalarType::Struct(layout) = container.ty else {
+                let (ScalarType::Struct(layout) | ScalarType::RecordRef(layout)) = container.ty
+                else {
                     bail!("StoreField destination is {:?}, not a Struct", container.ty)
                 };
-                if layout.flat {
+                if layout.flat && !matches!(container.ty, ScalarType::RecordRef(_)) {
                     bail!("StoreField targeted a flat read-only Struct; analysis must mark mutated structs as heap handles");
                 }
                 let field_ty = layout
@@ -2720,12 +2758,11 @@ impl<'ctx> Emitter<'ctx> {
             }
             other => bail!("unsupported instruction reached LLVM emission: {other:?}"),
         }
-        if let Some(id) = analysis.dead_owned_after_mutation.get(&instruction_index) {
-            // 容器必须先完成最后一次初始化/变更，再结清这个没有其他消费者的
-            // SSA 引用；release 只可能跟在 StoreIndex/StoreField 之后。
-            let value = values
-                .remove(id)
-                .ok_or_else(|| anyhow!("dead mutated ValueId({id}) has no live LLVM definition"))?;
+        if let Some(id) = analysis.dead_owned_after_access.get(&instruction_index) {
+            // Finish the last mutation or scalar projection before releasing the base.
+            let value = values.remove(id).ok_or_else(|| {
+                anyhow!("dead access base ValueId({id}) has no live LLVM definition")
+            })?;
             self.release_owned_value(value)?;
         }
         Ok((matches!(instruction, Instruction::Ret { .. }), split_exit))
@@ -6541,7 +6578,10 @@ impl<'ctx> Emitter<'ctx> {
                 Some(enum_struct_type(self.context, layout).get_undef().into())
             }
             ScalarType::Closure => Some(closure_type(self.context).get_undef().into()),
-            ScalarType::OpaquePtr | ScalarType::LocalShared(_) | ScalarType::LocalWeak(_) => Some(
+            ScalarType::OpaquePtr
+            | ScalarType::LocalShared(_)
+            | ScalarType::LocalWeak(_)
+            | ScalarType::RecordRef(_) => Some(
                 self.context
                     .ptr_type(AddressSpace::default())
                     .const_null()
@@ -6996,9 +7036,10 @@ pub(super) fn llvm_type(
         }
         ScalarType::Enum(layout) => Some(enum_struct_type(context, layout).into()),
         ScalarType::Closure => Some(closure_type(context).into()),
-        ScalarType::OpaquePtr | ScalarType::LocalShared(_) | ScalarType::LocalWeak(_) => {
-            Some(context.ptr_type(AddressSpace::default()).into())
-        }
+        ScalarType::OpaquePtr
+        | ScalarType::LocalShared(_)
+        | ScalarType::LocalWeak(_)
+        | ScalarType::RecordRef(_) => Some(context.ptr_type(AddressSpace::default()).into()),
     }
 }
 

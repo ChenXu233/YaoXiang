@@ -1,0 +1,17 @@
+// 06-compile-errors/ownership/terminal_drop_no_derived_dup_err.yx
+// 覆盖: SPEC §11.2 / RFC-009 §1.3
+// 验证: 有自定义析构的记录即使字段可复制，也不能在整值移动后继续访问。
+// 状态: ❌ 应编译失败
+// expect: compile-error E2014
+
+use std.assert
+Token: Type = { code: Int, Drop(Token), }
+Token.drop: (part: Token) -> Void = { return }
+check_move: () -> Void = {
+    first = Token(11)
+    second = first
+    assert.assert(second.code == 11, "the new owner gets the object")
+    assert.assert(first.code == 11, "reading the moved owner must be rejected")
+}
+check_move()
+

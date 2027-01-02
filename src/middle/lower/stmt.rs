@@ -603,7 +603,14 @@ impl AstToIrGenerator {
         // 生成指令序列
         let mut instructions = Vec::new();
 
+        let drop_receiver = frame.declared_drop_receiver(&func_name);
+        if let Some(receiver) = &drop_receiver {
+            frame.note_slot_type(0, receiver.clone());
+        }
         frame.generate_callable_body_ir(body, &mut instructions, constants)?;
+        if let Some(receiver) = &drop_receiver {
+            frame.append_declared_drop_fields(receiver, &mut instructions)?;
+        }
 
         // 退出作用域
         frame.exit_scope();

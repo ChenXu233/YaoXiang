@@ -647,6 +647,7 @@ fn test_trait_contract_import_missing_proof_rejects_local_same_name_in_check_mod
                     },
                     target: Some("consumer.ProbeHandle.dup".to_string()),
                     span: None,
+                    declared_drop_body: false,
                 },
             )]),
         },
@@ -703,6 +704,7 @@ fn test_trait_contract_generic_import_missing_proof_rejects_local_same_name() {
                 "dup".to_string(),
                 TraitMethodImplementation {
                     contract: None,
+                    declared_drop_body: false,
                     signature: MonoType::Fn {
                         params: vec![MonoType::Ref {
                             mutable: false,

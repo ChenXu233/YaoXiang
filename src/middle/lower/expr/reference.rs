@@ -4,11 +4,49 @@
 
 use crate::ast;
 use crate::ast::Expr;
+use crate::frontend::core::types::MonoType;
 use crate::middle::ir::ir::{ConstValue, Instruction, Operand};
 use crate::middle::lower::AstToIrGenerator;
-use crate::util::diagnostic::Diagnostic;
+use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 
 impl AstToIrGenerator {
+    pub(super) fn emit_addressed_argument(
+        &mut self,
+        expr: &Expr,
+        dst: &Operand,
+        instructions: &mut Vec<Instruction>,
+    ) -> Result<bool, Diagnostic> {
+        let span = expr.span();
+        let Some(ty @ MonoType::Ref { mutable, .. }) =
+            self.release_plan.addressed_args.get(&span).cloned()
+        else {
+            return Ok(false);
+        };
+        let target = match expr {
+            Expr::Borrow { expr, .. } => expr.as_ref(),
+            _ => expr,
+        };
+        let slot = match target {
+            Expr::Var(name, _) => self.lookup_local(name),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            ErrorCodeDefinition::ir_internal_error(
+                "verified record borrow is missing its frame slot",
+            )
+            .at(span)
+            .build()
+        })?;
+        self.note_value_type(dst, ty);
+        instructions.push(Instruction::Borrow {
+            dst: dst.clone(),
+            src: Operand::Local(slot),
+            mutable,
+            span,
+        });
+        Ok(true)
+    }
+
     pub(super) fn generate_unsafe_expr_ir(
         &mut self,
         body: &ast::Block,

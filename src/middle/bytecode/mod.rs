@@ -414,13 +414,13 @@ pub enum BytecodeInstr {
     // =====================
     // Borrow Token Operations
     // =====================
-    /// Create borrow token (ZST, runtime ≈ Mov)
+    /// Materialize a non-owning reference to an addressable frame slot.
     Borrow {
         dst: Reg,
         src: Reg,
         mutable: bool,
     },
-    /// Release borrow token (ZST, runtime ≈ Nop)
+    /// Legacy end-of-borrow marker; does not release the owner.
     Release {
         src: Reg,
     },

@@ -312,7 +312,7 @@ fn repo_project(name: &str) -> (PathBuf, PathBuf) {
 fn assert_native_project_matches_vm(
     project: &Path,
     entry: &Path,
-) {
+) -> Vec<u8> {
     let vm = Command::new(test_yx_bin())
         .current_dir(project)
         .arg("run")
@@ -381,6 +381,7 @@ fn assert_native_project_matches_vm(
         "CLI native/VM status mismatch"
     );
     assert_eq!(native.stdout, vm.stdout, "CLI native/VM stdout mismatch");
+    vm.stdout
 }
 
 fn assert_diagnostic(

@@ -553,6 +553,7 @@ fn owned_dup_value(
         | RuntimeValue::Bytes(_)
         | RuntimeValue::Range(_)
         | RuntimeValue::NativeFunction(_)
+        | RuntimeValue::Ref { .. }
         | RuntimeValue::Ptr { .. } => Ok(value.clone()),
     }
 }

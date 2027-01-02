@@ -123,18 +123,18 @@ fn test_function_upvalue_count_round_trips_through_dot42() {
 
 /// 条款门（.42 升版「升版后旧 .42 被读取侧按既有行为拒绝」）：旧版本文件必须
 /// 得到可分类、可定位的诊断，且不得 panic、不得按新布局继续读（回归风险：
-/// 版本校验一旦失效，v4 产物的字段会按 v5 布局错位解释）。
+/// 版本校验一旦失效，旧的值复制指令会按非拥有位置解释）。
 #[test]
 fn test_old_format_version_file_is_rejected_with_diagnostic() {
-    // Arrange：合法魔数 + 旧版本号 4（当前格式版本的前一代）
+    // Arrange：合法魔数 + 旧版本号 5（Borrow 尚不表示非拥有位置）
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0x5958_4243u32.to_be_bytes());
-    bytes.extend_from_slice(&4u32.to_le_bytes());
+    bytes.extend_from_slice(&5u32.to_le_bytes());
 
     // Act
     let mut cursor = io::Cursor::new(bytes);
     let err = BytecodeFile::read_from(&mut cursor)
-        .expect_err("旧版本 .42 必须被拒绝，不得按 v5 布局继续读");
+        .expect_err("旧版本 .42 必须被拒绝，不得按新借用语义继续读");
 
     // Assert：错误码（ErrorKind）与消息都能定位「版本不匹配」
     assert_eq!(
@@ -143,7 +143,7 @@ fn test_old_format_version_file_is_rejected_with_diagnostic() {
         "版本不匹配必须是 Unsupported，与魔数错误的 InvalidData 分开；实际 {err:?}"
     );
     let msg = format!("{err}");
-    for needle in ["unsupported", "4", "5"] {
+    for needle in ["unsupported", "5", "6"] {
         assert!(
             msg.contains(needle),
             "诊断消息必须给出文件版本与当前版本（缺 {needle:?}）：{msg}"

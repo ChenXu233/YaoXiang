@@ -10,7 +10,7 @@
 //! （`pub(super)`）与相对路径（`super::` 改指 crate 路径）。调用裁决族见 `super::call`。
 
 use crate::ast::BinOp;
-use crate::frontend::core::sema::judgement::decide;
+use crate::frontend::core::sema::judgement::{decide, return_borrow_form_compatible};
 use crate::frontend::core::types::{MonoType, PolyType};
 use crate::util::diagnostic::{ErrorCodeDefinition, Result};
 
@@ -1013,6 +1013,18 @@ impl<'a> ExpressionInferrer<'a> {
                 // E1002。此处改用 E1012 并把位置指向**注解**（#353 口径：真正该改的是
                 // 声明，不是体里那个可能完全正确的值）。
                 let at = self.return_annotation_span.unwrap_or(*span);
+                if !return_borrow_form_compatible(
+                    &self.solver.resolve_type(&ret_ty),
+                    &self.solver.resolve_type(expected),
+                ) {
+                    let names =
+                        crate::frontend::core::types::mono::render_type_names(&[expected, &ret_ty]);
+                    return Err(
+                        ErrorCodeDefinition::return_type_mismatch(&names[0], &names[1])
+                            .at(at)
+                            .build(),
+                    );
+                }
                 // 返回位若含**未绑定的类型参数**（`List(TypeRef "A")`，A 是所在
                 // 泛型的参数），先按名把该参数绑定到实际返回类型，再做常规 unify。
                 // 否则 `unify(List(Int), List(TypeRef "A"))` 因「TypeRef 与具体类型

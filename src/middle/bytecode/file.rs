@@ -32,7 +32,8 @@ const MAGIC: u32 = 0x59584243;
 ///   生产者**（codegen 不产出、语言层无 try 语义）⇒ 旧 `.42` 不可能含这两个字节；
 ///   读取侧对未知 opcode 已是 panic（#271）而不是静默兜底 ⇒ 回收**不需要再升版**，
 ///   `VERSION` 保持 5。该回收不改变任何格式观测量（字节布局、段数、记录形状都没动）。
-pub const VERSION: u32 = 5;
+/// - v6：`Borrow` 产生非拥有位置而不再复制值；旧读取器不能执行此语义。
+pub const VERSION: u32 = 6;
 
 const FLAG_DEBUG_INFO: u32 = 0x02;
 

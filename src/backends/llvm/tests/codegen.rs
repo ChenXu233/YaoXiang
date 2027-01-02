@@ -67,7 +67,8 @@ fn test_only_void_scalar_has_no_llvm_form() {
             | ScalarType::Closure
             | ScalarType::OpaquePtr
             | ScalarType::LocalShared(_)
-            | ScalarType::LocalWeak(_) => llvm_type(&context, ty),
+            | ScalarType::LocalWeak(_)
+            | ScalarType::RecordRef(_) => llvm_type(&context, ty),
         };
         if ty == ScalarType::Void {
             assert!(

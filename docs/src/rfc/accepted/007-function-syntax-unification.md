@@ -98,6 +98,9 @@ factorial: (n: Int) -> Int = (n) => {
 | **空参简写**       | `name: () -> Void = { return ... }`                    | 省略 Lambda 头        |
 | **空参最简**       | `name = { return ... }`                                | 无参无返最简          |
 
+显式 Lambda 头可以少写运行期形参。头部已写出的形参按位绑定；未写出的运行期形参若有声明名，沿用声明名进入函数体作用域。调用方仍按声明签名提供实参。未写出的参数位置按
+[RFC-009「Move」](009-ownership-model.md#_1-1-move)接收并结算。
+
 **注意**：代码块 `{ ... }` 的值由**尾表达式**给出（唯一出口）；`return` 是 `Never`
 型的非局部退出，退出最近的函数边界。表达式形式 `= expr` 直接给出值。详见
 [RFC-010a](010a-tail-expression-and-return.md)。
@@ -113,6 +116,13 @@ if n <= 1 { return 1 } else { return n * factorial(n - 1) }
 # 错误：不支持 then/else 关键字
 # if n <= 1 then return 1 else return n * factorial(n - 1)
 ```
+
+### 实参求值顺序
+
+同一次调用中，调用方按书写顺序从左到右求值显式提供的运行期实参。每个到达的实参表达式只求值一次。位置实参按位置绑定，命名实参按名称绑定；形参槽位的排列不改变求值顺序。
+
+实参求值提前退出时，调用方不再求值后续实参，也不进入被调方。调用方按
+[RFC-009「Move」](009-ownership-model.md#_1-1-move)结算已求值但尚未交接的拥有值。
 
 ## 提案
 

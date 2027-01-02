@@ -1,4 +1,5 @@
 //! **声明驱动的 Fn 标注 ↔ 函数体对照**（形参维度 + 出口统一）
+//! 借用出口：SPEC §12 / RFC-009 §2.1–2.2。
 //!
 //! 背景：声明驱动对照（2026-10-05）报告的「同一语义不同语法、check 绿运行期红」在
 //! 出口维度已于 #501 修复轮（48e25ca6）堵上，**剩余面在形参维度**：`=>` 后的
@@ -252,29 +253,25 @@ none: (A: Int) -> (B: String) -> Int = () => 1
 }
 
 #[test]
-fn test_fn_annotation_borrow_param_value_return_aligned() {
-    // Arrange — 声明形参是借用、返回位是**同一个**类型变量：`&T` 与 `T` 形不同而
-    // 语义同（借用是编译期零大小类型，值位是同一个值）。两种出口形态都要覆盖：
-    // 箭头体（尾表达式）与块体（显式 return）。
-    const SRC: &str = r#"
-pick: (T: Type) -> (x: &T) -> T = (x) => x
-pick_block: (T: Type) -> (x: &T) -> T = { x }
-pick_ret: (T: Type) -> (x: &T) -> T = { return x }
-"#;
-    // Act
-    let codes = compile_codes(SRC);
-    // Assert — 出口对照必须认「借用形 ↔ 值形同形态」，不得误报 E1012。
-    //
-    // 因果链订正（验证轮实测）：本条**不是**递归修复的承重判据。修复前
-    // （函数体形参取值级签名替换结果）`unify(&t, t)` 会建自指绑定、`expand_type`
-    // 无限自递归；6.8.3 把体内绑定改成取声明标注原文（`TypeRef` 名义类型）后，出口
-    // unify 直接成功、走不到那条 bind（闸掉入口对齐与 occurs check 的 Ref 臂，全量
-    // 用例仍绿）。故本条的职责只剩**语义**：借用形与值形在值位是同一个值，三种出口
-    // 形态都不得报错。判据承重在单元级（`types::tests::mono` 的同形态真值表）。
-    assert!(
-        codes.is_empty(),
-        "借用形参的返回值必须与值形返回位相容（不得误报 E1012）：{codes:?}"
-    );
+fn test_fn_annotation_rejects_borrow_as_owned_return() {
+    // Arrange — 三种出口都不能从没有复制证据的 `&T` 得到拥有型 `T`。
+    let sources = [
+        "pick: (T: Type) -> (x: &T) -> T = (x) => x",
+        "pick: (T: Type) -> (x: &T) -> T = { x }",
+        "pick: (T: Type) -> (x: &T) -> T = { return x }",
+        "pick: (x: &Int) -> Int = (x) => x",
+        "pick: (x: &Int) -> String = (x) => x",
+    ];
+    for source in sources {
+        // Act
+        let codes = compile_codes(source);
+
+        // Assert
+        assert!(
+            codes.iter().any(|code| code == "E1012"),
+            "借用不能充当拥有型返回值：{source}，实际诊断 {codes:?}"
+        );
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -380,20 +377,18 @@ g: (N: Int) -> (n: N) -> Int = { n }
 //
 // 形参标注冲突用「求解器克隆沙箱」判定：沙箱里的统一结论**不回写**主求解器。
 // 两个方向都必须钉住：
-// - 不泄漏：沙箱若把声明的类型变量先绑到实现头的 TypeRef 上，体内 return 的
-//   对照会拿到错口径（`pick: (T: Type) -> (x: &T) -> T = (x) => x` 会被误报 E1012）；
+// - 不泄漏：兼容性判定不能让实现头的标注改变声明的泛型绑定。
 // - 不吞错：沙箱只是「兼容性探测」，真实的类型错误仍必须照常报出。
 
 #[test]
 fn test_fn_annotation_conflict_sandbox_does_not_leak_into_solver() {
-    // Arrange：声明返回 T、形参 &T，体内直接返回形参（T 是类型参数的新鲜变量）
+    // Arrange：保持声明的 T，并返回与借用形参不同的拥有型形参。
     const SRC: &str = r#"
-pick: (T: Type) -> (x: &T) -> T = (x) => x
+pick: (T: Type) -> (x: &T, val: T) -> T = (x: &T, val: T) => val
 "#;
     // Act
     let codes = compile_codes(SRC);
-    // Assert：沙箱探测后主求解器仍保持「T 未绑定」——不得冒出错口径的 E1012
-    //（若泄漏，T 会被绑成 &T，随后 return 的对照必然报 E1012）
+    // Assert：沙箱探测后，返回类型仍可用声明的 T 对照。
     assert!(
         !codes.iter().any(|c| c == "E1012"),
         "冲突判定的沙箱统一不得泄漏进主求解器（否则误报 E1012）：{codes:?}"

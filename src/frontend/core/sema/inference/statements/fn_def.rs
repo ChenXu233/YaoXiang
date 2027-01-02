@@ -6,7 +6,7 @@
 
 use super::StatementChecker;
 use crate::ast::{classify_generic_params, Block, Expr, Param, Stmt};
-use crate::frontend::core::sema::judgement::decide;
+use crate::frontend::core::sema::judgement::{decide, return_borrow_form_compatible};
 use crate::frontend::core::types::{MonoType, PolyType};
 use crate::util::diagnostic::{Diagnostic, ErrorCodeDefinition};
 
@@ -594,8 +594,7 @@ impl StatementChecker {
             return Ok(());
         }
         let expected = self.solver.resolve_type(expected);
-        // 出口对照统一走 `exit_type_matches`（借用形 ↔ 值形对齐后判；与显式
-        // `return` 的载荷对照同一份判据，见该方法的文档）。
+        // 如同显式 return，出口按声明类型判定，不隐式借用或复制载荷。
         if !self.exit_type_matches(&tail_ty, &expected) {
             // #353：用 E1012（尾表达式与声明返回类型不符）而非 E1002，
             // 并把位置**指向注解**——真正该改的是注解，不是体的最后一行。
@@ -617,37 +616,16 @@ impl StatementChecker {
         }
         Ok(())
     }
-    /// 出口对照：先原样 unify，失败再做**借用形 ↔ 值形**对齐（RFC-010a 规则①②）。
-    ///
-    /// 判据顺序固定：
-    /// 1. 原样 `unify`（成功即相容）；
-    /// 2. 失败时按 [`MonoType::borrow_value_forms_match`] 判**形态**——只对**泛型位**
-    ///    剥借用（`&T` 与 `T` 同形态），具体类型上的借用（`&Int` 与 `Int`）不算同形。
-    ///
-    /// 触发形态（合法程序）：`pick: (T: Type) -> (x: &T) -> T = (x) => x`。
-    /// 体的返回值类型是 `&t`、声明的返回位是 `t`：直接 `unify(&t, t)` 会把 `t`
-    /// 绑成 `&t`（occurs check 穿透借用位后改为报错）。
-    ///
-    /// **不是**「剥后还能统一」——那会把 `pick: (T: Type) -> (x: &T) -> Int = (x) => x`
-    /// 这类真实不符也放行（`t` 被绑成 `Int`）。也不是「无条件剥借用」（见该判据的文档）。
-    ///
-    /// 因果链订正（验证轮实测）：6.8.3 之前这条对齐是**止崩的必需品**——
-    /// 那时函数体形参的类型取自值级签名的替换结果，`&T` 与 `T` 都还是求解器变量，
-    /// `unify(&t, t)` 会建立自指绑定 `t ↦ &t`，随后 `expand_type` 无限自递归爆栈；
-    /// 只补 `contains_var` 的 `Ref` 臂（病灶 A）虽止崩但会把合法程序判成 E1012，
-    /// 故当时记的是「A+B 必须同批」。6.8.3 把体内绑定改成取**声明标注原文**
-    ///（`TypeRef("T")` 名义类型）之后，出口 unify 直接成功、走不到 bind ⇒ 自指绑定
-    /// 与 `expand_type` 自递归都不可达（验证轮实测：关掉本对齐后 2950 条用例全过、
-    /// 57 格借用矩阵零差异）。因此：**A 仍有承重**（`contains_var` / `contains_type_vars`
-    /// 各有一条单元判据），**B 是防御性对齐**——它保住「借用形与值形同形态」这条语义
-    ///（`&T` 与 `T` 在值位是同一个值），并拦住具体类型上的形态不符；承重判据在单元级
-    ///（`types::tests::mono` 的真值表），端到端区分不了这一层。
+    /// 函数出口类型判定。`&T` 不是拥有型 `T`，不能剥掉借用包装再判。
     fn exit_type_matches(
         &mut self,
         found: &MonoType,
         expected: &MonoType,
     ) -> bool {
-        if decide(
+        if !return_borrow_form_compatible(found, expected) {
+            return false;
+        }
+        decide(
             &mut self.solver,
             found,
             expected,
@@ -656,15 +634,6 @@ impl StatementChecker {
             Some(&self.dep_env),
         )
         .is_ok()
-        {
-            return true;
-        }
-        // 判定前先解析到当前形态：`unify` 可能已部分绑定，形态判据看的是解析后的样子。
-        let (found, expected) = (
-            self.solver.resolve_type(found),
-            self.solver.resolve_type(expected),
-        );
-        MonoType::borrow_value_forms_match(&found, &expected)
     }
     /// 清空尾表达式类型记录（进入新函数体前调用）。
     fn clear_tail_ty(&mut self) {
@@ -703,8 +672,7 @@ impl StatementChecker {
         // 先推进推断再比较：载荷若是组合表达式，类型可能还是未解的约束变量
         let found = self.solver.resolve_type(found);
         let expected = self.solver.resolve_type(&expected);
-        // 与块尾表达式对照同一份判据（`exit_type_matches`）：借用形与值形在
-        // 值位是同一个值，先对齐再判。
+        // 显式 return 与块尾值按相同的声明类型判定。
         if !self.exit_type_matches(&found, &expected) {
             let at = self.tail_annotation_span.unwrap_or(stmt_span);
             return Err(Box::new({

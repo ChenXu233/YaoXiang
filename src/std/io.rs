@@ -280,6 +280,7 @@ pub(crate) fn format_value_with_prefix(
         RuntimeValue::Arc(inner) => prefix_fn(&format!("arc({})", inner)),
         RuntimeValue::Weak(_) => prefix_fn("weak(...)"),
         RuntimeValue::Async(_) => prefix_fn("async"),
+        RuntimeValue::Ref { .. } => prefix_fn("borrowed location"),
         RuntimeValue::Ptr { kind, address, .. } => {
             prefix_fn(&format!("ptr({:?}, {:#x})", kind, address))
         }

@@ -1,0 +1,13 @@
+// borrow-choose-local-escape/main.yx
+// 覆盖: SPEC §12 / RFC-009 §2.2
+// 验证: 有任何候选来源属于被调方局部值时，拒绝逃逸。
+// 状态: ❌ 应编译失败
+// expect: compile-error E2018
+
+use lib.{Point, choose}
+
+main = () => {
+    mut left = Point(1, 2)
+    mut selected = choose(left, false)
+    selected.x = 30
+}

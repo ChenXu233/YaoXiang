@@ -61,6 +61,8 @@ pub(super) enum ScalarType {
     /// - `layout.flat == false`（存在 `StoreField` 写入的可变记录）：
     ///   保持 `ptr` 堆句柄与对象头 RC，确保 `&mut` 别名写回对所有引用可见。
     Struct(StructLayout),
+    /// The address of the record payload, without any ownership of that payload.
+    RecordRef(StructLayout),
     /// `Enum` / 和类型（Phase 2 A5）：栈/寄存器扁平标签联合 `{ i32 }`（全单位变体）
     /// 或 `{ i32, [N x i64] }`（带载荷变体），零堆对象头。无 owned 载荷时零 RC；
     /// 含 `String` 载荷时按 tag 条件执行 retain/release。支持 1–8 个变体。
@@ -572,10 +574,7 @@ fn nested_struct_layout_from_decl(
             MonoType::Float(64) => ContainerScalar::Float,
             other if other.is_string() => ContainerScalar::String,
             MonoType::TypeRef(name) => {
-                let bare = name.bare();
-                let child = layouts
-                    .get(bare)
-                    .or_else(|| bare.rsplit('.').next().and_then(|short| layouts.get(short)))?;
+                let (_, child) = native_struct_entry(layouts, name)?;
                 ContainerScalar::Struct(intern_struct_field_layout(*child))
             }
             _ => return None,
@@ -654,17 +653,30 @@ fn struct_shape_from_mono(ty: &MonoType) -> Result<StructShape> {
     .map_err(|reason| anyhow!("{reason}; got {ty:?}"))
 }
 
-/// 提取 `MonoType`（含 `Ref` / `Refined` / `Literal` 包装）指向的结构体裸名。
-fn struct_type_name_of_mono(ty: &MonoType) -> Option<&str> {
+/// 提取原始名义身份，不把跨模块记录当成同名的裸类型。
+fn struct_nominal_of_mono(ty: &MonoType) -> Option<&Nominal> {
     match ty {
-        MonoType::TypeRef(name) => Some(name.as_str()),
-        MonoType::Struct(st) => Some(st.identity.bare()),
-        MonoType::Ref { inner, .. } => struct_type_name_of_mono(inner),
+        MonoType::TypeRef(name) => Some(name),
+        MonoType::Struct(st) => Some(&st.identity),
+        MonoType::Ref { inner, .. } => struct_nominal_of_mono(inner),
         MonoType::Refined { base, .. }
         | MonoType::Literal {
             base_type: base, ..
-        } => struct_type_name_of_mono(base),
+        } => struct_nominal_of_mono(base),
         _ => None,
+    }
+}
+
+fn native_struct_entry<'a, T>(
+    types: &'a HashMap<String, T>,
+    ty: &Nominal,
+) -> Option<(&'a String, &'a T)> {
+    if ty.module().is_empty() {
+        types.get_key_value(ty.bare())
+    } else {
+        types
+            .get_key_value(&ty.project())
+            .or_else(|| types.get_key_value(ty.bare()))
     }
 }
 
@@ -688,11 +700,12 @@ fn collect_mutated_struct_names(
             Operand::Arg(index) => params.get(*index),
             _ => None,
         };
-        if let Some(name) = ty.and_then(struct_type_name_of_mono) {
-            if known_structs.contains_key(name) {
-                mutated.insert(name.to_string());
-                return true;
-            }
+        if let Some((name, _)) = ty
+            .and_then(struct_nominal_of_mono)
+            .and_then(|id| native_struct_entry(known_structs, id))
+        {
+            mutated.insert(name.clone());
+            return true;
         }
         false
     };
@@ -908,7 +921,8 @@ fn c_abi_type_from_mono(
             base_type: base, ..
         } => c_abi_type_from_mono(base, structs, opaque_types, refinement_bases, allow_void),
         other => {
-            if let Some(name) = struct_type_name_of_mono(other) {
+            if let Some(identity) = struct_nominal_of_mono(other) {
+                let name = identity.bare();
                 if is_opaque_type_name(name, opaque_types, structs) {
                     return Ok((ScalarType::OpaquePtr, CAbiType::OpaquePtr));
                 }
@@ -982,14 +996,11 @@ fn scalar_type_with_types_and_opaque(
     enums: &HashMap<String, EnumLayout>,
     opaque_types: &HashSet<String>,
 ) -> Result<ScalarType> {
-    if let Some(name) = struct_type_name_of_mono(ty) {
-        if is_opaque_type_name(name, opaque_types, structs) {
+    if let Some(identity) = struct_nominal_of_mono(ty) {
+        if is_opaque_type_name(&identity.project(), opaque_types, structs) {
             return Ok(ScalarType::OpaquePtr);
         }
-        if let Some(layout) = structs
-            .get(name)
-            .or_else(|| name.rsplit('.').next().and_then(|b| structs.get(b)))
-        {
+        if let Some((_, layout)) = native_struct_entry(structs, identity) {
             return Ok(ScalarType::Struct(*layout));
         }
     }
@@ -1015,6 +1026,41 @@ fn scalar_type_with_types(
 ) -> Result<ScalarType> {
     let empty_opaque = HashSet::new();
     scalar_type_with_types_and_opaque(ty, structs, enums, &empty_opaque)
+}
+
+fn native_record_ref(
+    ty: &MonoType,
+    lowered: ScalarType,
+) -> ScalarType {
+    match (ty, lowered) {
+        (MonoType::Ref { .. }, ScalarType::Struct(layout)) => ScalarType::RecordRef(layout),
+        _ => lowered,
+    }
+}
+
+fn lower_native_signature(
+    params: &[MonoType],
+    return_type: &MonoType,
+    convert: impl Fn(&MonoType) -> Result<ScalarType>,
+) -> Result<(Vec<ScalarType>, ScalarType)> {
+    let returned = native_record_ref(return_type, convert(return_type)?);
+    let nominal = struct_nominal_of_mono(return_type);
+    let params = params
+        .iter()
+        .map(|param| {
+            let lowered = convert(param)?;
+            // Only the borrow-returning record ABI needs addresses in the frame prefix.
+            // Non-returning borrow parameters keep their existing representation.
+            if matches!(returned, ScalarType::RecordRef(_))
+                && struct_nominal_of_mono(param) == nominal
+            {
+                Ok(native_record_ref(param, lowered))
+            } else {
+                Ok(lowered)
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((params, returned))
 }
 
 impl ScalarType {
@@ -1526,14 +1572,10 @@ pub(super) fn fn_signature_with_types(
     else {
         return Ok(None);
     };
-    let params = params
-        .iter()
-        .map(|param| scalar_type_with_types(param, struct_shapes, enum_layouts))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Some((
-        params,
-        scalar_type_with_types(return_type, struct_shapes, enum_layouts)?,
-    )))
+    lower_native_signature(params, return_type, |ty| {
+        scalar_type_with_types(ty, struct_shapes, enum_layouts)
+    })
+    .map(Some)
 }
 
 #[derive(Clone)]
@@ -1643,9 +1685,9 @@ pub(super) struct FunctionAnalysis {
     pub(super) dead_variant_payloads: HashSet<u32>,
     /// 0 次使用且无 `Drop(Value)` 的 owned SSA 结果集合，发射层在定义点立即释放。
     pub(super) dead_owned_results: HashSet<u32>,
-    /// 仅有 `StoreIndex`/`StoreField` 变更使用、无其他使用与 Drop 的 owned SSA：
-    /// 键是同一基本块内最后一个变更指令的扁平序号，值是待释放的 SSA。
-    pub(super) dead_owned_after_mutation: HashMap<usize, u32>,
+    /// 只用作同块变更或标量字段读取基址、没有其他消费者或 Drop 的持有值。
+    /// 键是最后一次基址访问的指令序号，值是该次访问后结算的 SSA。
+    pub(super) dead_owned_after_access: HashMap<usize, u32>,
     /// Void 函数在尾 `Ret` 丢弃的 owned SSA：键是 Ret 的扁平指令序号。
     /// 每个运行路径在自己的出口结算，不能按全函数使用数在定义点提前释放。
     pub(super) discarded_owned_ret_values: HashMap<usize, u32>,
@@ -1714,40 +1756,13 @@ impl FunctionAnalysis {
         }
         let ty = self.value_mono(id)?;
         let ty = unwrap_refinement_alias(ty, &self.refinement_bases);
-        if let Some(name) = struct_type_name_of_mono(ty) {
-            if is_opaque_type_name(name, &self.opaque_types, &self.struct_shapes) {
-                return Ok(ScalarType::OpaquePtr);
-            }
-            if let Some(layout) = self.struct_shapes.get(name).or_else(|| {
-                name.rsplit('.')
-                    .next()
-                    .and_then(|b| self.struct_shapes.get(b))
-            }) {
-                return Ok(ScalarType::Struct(*layout));
-            }
-        }
-        if let Some(name) = enum_type_name_of_mono(ty) {
-            if let Some(layout) = self.enum_layouts.get(name) {
-                return Ok(ScalarType::Enum(*layout));
-            }
-        }
-        if let Some(res) = builtin_enum_layout_from_mono(ty) {
-            return res.map(ScalarType::Enum).map_err(|e| {
-                anyhow!(
-                    "ValueId({}) has unsupported enum type {ty:?} for native AOT: {e}",
-                    id.0
-                )
-            });
-        }
-        if let Some(result) = generic_struct_instance_scalar(ty, &self.struct_shapes) {
-            return result.map_err(|e| {
-                anyhow!(
-                    "ValueId({}) has unsupported type {ty:?} for native AOT: {e}",
-                    id.0
-                )
-            });
-        }
-        ScalarType::from_mono(ty).map_err(|e| {
+        scalar_type_with_types_and_opaque(
+            ty,
+            &self.struct_shapes,
+            &self.enum_layouts,
+            &self.opaque_types,
+        )
+        .map_err(|e| {
             anyhow!(
                 "ValueId({}) has unsupported type {ty:?} for native AOT: {e}",
                 id.0
@@ -2036,25 +2051,18 @@ pub(super) fn analyze_module(
                 function.name
             );
         }
+        let (params, return_type) =
+            lower_native_signature(&function.params, &function.return_type, |ty| {
+                scalar_type_with_types_and_opaque(
+                    unwrap_refinement_alias(ty, &refinement_bases),
+                    &struct_shapes,
+                    &enum_layouts,
+                    &opaque_types,
+                )
+            })?;
         let signature = OwnedSignature {
-            params: function
-                .params
-                .iter()
-                .map(|ty| {
-                    scalar_type_with_types_and_opaque(
-                        unwrap_refinement_alias(ty, &refinement_bases),
-                        &struct_shapes,
-                        &enum_layouts,
-                        &opaque_types,
-                    )
-                })
-                .collect::<Result<Vec<_>>>()?,
-            return_type: scalar_type_with_types_and_opaque(
-                unwrap_refinement_alias(&function.return_type, &refinement_bases),
-                &struct_shapes,
-                &enum_layouts,
-                &opaque_types,
-            )?,
+            params,
+            return_type,
             // 闭包函数的 ABI 在第一位多一个隐藏 env 指针；env 布局由创建点的
             // `MakeClosure.env` 给出（见下文的创建者依赖序分析），这里先记空布局。
             closure_env: closure_functions.contains(&function.name).then(Vec::new),
@@ -3506,8 +3514,8 @@ fn analyze_stream(
     // 统计 SSA 值的使用次数与 Drop 集合（供 VariantPayload 所有权判定使用）。
     let mut value_use_counts: HashMap<u32, usize> = HashMap::new();
     let mut value_single_consuming_use: HashMap<u32, bool> = HashMap::new();
-    let mut value_mutation_uses: HashMap<u32, Vec<usize>> = HashMap::new();
-    let mut value_non_mutation_uses: HashSet<u32> = HashSet::new();
+    let mut value_base_uses: HashMap<u32, Vec<(usize, Option<usize>)>> = HashMap::new();
+    let mut value_other_uses: HashSet<u32> = HashSet::new();
     let mut dropped_values: HashSet<u32> = HashSet::new();
     for (index, instruction) in instructions.iter().copied().enumerate() {
         if let Instruction::Drop {
@@ -3526,7 +3534,7 @@ fn analyze_stream(
                 | Instruction::NewTuple { .. }
                 | Instruction::CreateVariant { .. }
         );
-        let mutation_dst = match instruction {
+        let base_access = match instruction {
             Instruction::StoreIndex {
                 dst: dst @ Operand::Value(id),
                 ..
@@ -3534,7 +3542,12 @@ fn analyze_stream(
             | Instruction::StoreField {
                 dst: dst @ Operand::Value(id),
                 ..
-            } => Some((id.0, dst)),
+            } => Some((id.0, dst, None)),
+            Instruction::LoadField {
+                src: src @ Operand::Value(id),
+                field,
+                ..
+            } => Some((id.0, src, Some(*field))),
             _ => None,
         };
         for operand in instruction.use_operands() {
@@ -3546,14 +3559,17 @@ fn analyze_stream(
                 } else {
                     value_single_consuming_use.insert(id.0, false);
                 }
-                if mutation_dst
-                    .is_some_and(|(target, dst)| target == id.0 && std::ptr::eq(operand, dst))
+                if let Some((_, _, field)) = base_access
+                    .filter(|(target, base, _)| *target == id.0 && std::ptr::eq(operand, *base))
                 {
-                    value_mutation_uses.entry(id.0).or_default().push(index);
+                    value_base_uses
+                        .entry(id.0)
+                        .or_default()
+                        .push((index, field));
                 } else {
-                    // Void Ret 由 discarded_owned_ret_values 在出口结算；这里把 Ret
-                    // 记为其他使用，避免同块 after-mutation 与 Ret 双重释放。
-                    value_non_mutation_uses.insert(id.0);
+                    // Void Ret has its own cleanup; an escaping or otherwise consumed
+                    // value must not also be released as a temporary projection base.
+                    value_other_uses.insert(id.0);
                 }
             }
         }
@@ -3674,6 +3690,16 @@ fn analyze_stream(
                     if ty == ScalarType::Void && result.is_explicit_unknown_value(*id)? {
                         return Ok(());
                     }
+                    if let ScalarType::RecordRef(layout) = ty {
+                        let mono = result.value_mono(*id)?;
+                        if is_explicit_unknown_type(mono)
+                            || (matches!(mono, MonoType::Ref { .. })
+                                && result.value_type(*id)? == ScalarType::Struct(layout))
+                        {
+                            result.instruction_typed_values.insert(id.0, ty);
+                            return Ok(());
+                        }
+                    }
                     // Phase 2 A5：若本指令消费了变体模式解构绑定值（lower 对其下游
                     // 算术/比较结果常记 `TypeRef("?")`），则沿已证明的操作数类型向下投影。
                     if instruction_uses_variant_derived
@@ -3733,6 +3759,24 @@ fn analyze_stream(
         };
 
         match instruction {
+            Instruction::Borrow { dst, src, .. } => {
+                if !matches!(src, Operand::Local(_)) {
+                    return Err(unsupported(
+                        "Borrow source must be an addressable frame slot".to_string(),
+                    ));
+                }
+                let ty = match read(src, &result)? {
+                    ScalarType::Struct(layout) | ScalarType::RecordRef(layout) => {
+                        ScalarType::RecordRef(layout)
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "Borrow requires a record frame slot, got {other:?}"
+                        )))
+                    }
+                };
+                write(dst, ty, &mut result, globals)?;
+            }
             Instruction::Load {
                 dst: Operand::Local(slot),
                 src: Operand::Const(ConstValue::Void),
@@ -4640,7 +4684,7 @@ fn analyze_stream(
                 // 在分析层副本里补足类型。
                 let container = read(src, &result)?;
                 let field_ty = match container {
-                    ScalarType::Struct(shape) => shape
+                    ScalarType::Struct(shape) | ScalarType::RecordRef(shape) => shape
                         .field(*field)
                         .ok_or_else(|| {
                             unsupported(format!(
@@ -4689,11 +4733,9 @@ fn analyze_stream(
             Instruction::StoreField {
                 dst, field, src, ..
             } => {
-                // S4.5：字段写是原地写共享结构体；写路径的接收者允许是
-                // Ref<Struct>（lower 的自动借用），from_mono 把该 Ref 透明
-                // 映射成 Struct。
+                // 字段写的基址可以是拥有型记录或非拥有记录地址。
                 let container = read(dst, &result)?;
-                let ScalarType::Struct(shape) = container else {
+                let (ScalarType::Struct(shape) | ScalarType::RecordRef(shape)) = container else {
                     return Err(unsupported(format!(
                         "StoreField requires a Struct destination in the S4.5 slice; got {container:?}"
                     )));
@@ -4982,7 +5024,21 @@ fn analyze_stream(
                             ScalarType::Void
                         }
                     }
-                    Ok(ty) => ty,
+                    Ok(ty) => {
+                        let referenced = native_record_ref(raw_phi_type, ty);
+                        if let ScalarType::RecordRef(_) = referenced {
+                            if incoming.iter().any(|(_, operand)| {
+                                read(operand, &result).is_ok_and(|input| input == referenced)
+                            }) {
+                                result.instruction_typed_values.insert(id.0, referenced);
+                                referenced
+                            } else {
+                                ty
+                            }
+                        } else {
+                            ty
+                        }
+                    }
                     Err(_error) if raw_phi_type.is_tuple() => {
                         let mut inferred: Option<TupleShape> = None;
                         for (label, operand) in incoming {
@@ -5417,19 +5473,22 @@ fn analyze_stream(
             let use_count = value_use_counts.get(&id.0).copied().unwrap_or(0);
             if use_count == 0 {
                 result.dead_owned_results.insert(id.0);
-            } else if !value_non_mutation_uses.contains(&id.0) {
+            } else if !value_other_uses.contains(&id.0) {
                 let block_end = block_starts
                     .iter()
                     .copied()
                     .find(|start| *start > index)
                     .unwrap_or(instructions.len());
-                if let Some(uses) = value_mutation_uses.get(&id.0) {
-                    if uses
-                        .iter()
-                        .all(|use_index| *use_index > index && *use_index < block_end)
-                    {
-                        if let Some(release_at) = uses.last().copied() {
-                            result.dead_owned_after_mutation.insert(release_at, id.0);
+                if let Some(uses) = value_base_uses.get(&id.0) {
+                    let scalar_field = |field| {
+                        matches!(ty, ScalarType::Struct(layout)
+                        if matches!(layout.field(field), Some(ContainerScalar::Int | ContainerScalar::Bool | ContainerScalar::Float)))
+                    };
+                    if uses.iter().all(|(at, field)| {
+                        *at > index && *at < block_end && field.is_none_or(scalar_field)
+                    }) {
+                        if let Some((release_at, _)) = uses.last() {
+                            result.dead_owned_after_access.insert(*release_at, id.0);
                         }
                     }
                 }

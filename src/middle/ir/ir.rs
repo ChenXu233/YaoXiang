@@ -95,6 +95,13 @@ pub enum Instruction {
         src: Operand,
         span: Span,
     },
+    /// Materialize a non-owning reference to a stable, addressable frame slot.
+    Borrow {
+        dst: Operand,
+        src: Operand,
+        mutable: bool,
+        span: Span,
+    },
     Load {
         dst: Operand,
         src: Operand,
@@ -591,6 +598,7 @@ impl Instruction {
     pub fn span(&self) -> Span {
         match self {
             Instruction::Move { span, .. } => *span,
+            Instruction::Borrow { span, .. } => *span,
             Instruction::Load { span, .. } => *span,
             Instruction::Store { span, .. } => *span,
             Instruction::Push { span, .. } => *span,
@@ -681,6 +689,7 @@ impl Instruction {
     ) {
         match self {
             Instruction::Move { dst, src, .. }
+            | Instruction::Borrow { dst, src, .. }
             | Instruction::Load { dst, src, .. }
             | Instruction::Store { dst, src, .. }
             | Instruction::Neg { dst, src, .. }
@@ -899,6 +908,7 @@ impl Instruction {
     pub fn def_operands(&self) -> Vec<&Operand> {
         match self {
             Instruction::Move { dst, .. }
+            | Instruction::Borrow { dst, .. }
             | Instruction::Load { dst, .. }
             | Instruction::Store { dst, .. }
             | Instruction::Pop { dst, .. }
@@ -980,6 +990,7 @@ impl Instruction {
     pub fn use_operands(&self) -> Vec<&Operand> {
         match self {
             Instruction::Move { src, .. }
+            | Instruction::Borrow { src, .. }
             | Instruction::Load { src, .. }
             | Instruction::Store { src, .. }
             | Instruction::Push { src, .. }

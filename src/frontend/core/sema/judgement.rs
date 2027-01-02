@@ -45,6 +45,15 @@ pub enum JudgementFailure {
     Unproven(Diagnostic),
 }
 
+/// RFC-009 §2.1: an exit cannot solve an owned return slot by binding it
+/// to the reference itself. Any payload copy must already be a value expression.
+pub(super) fn return_borrow_form_compatible(
+    found: &MonoType,
+    expected: &MonoType,
+) -> bool {
+    !matches!(found, MonoType::Ref { .. }) || matches!(expected, MonoType::Ref { .. })
+}
+
 impl JudgementFailure {
     /// 站点自撰「类型不匹配」报文的场合：`Mismatch` 用站点报文（零文本变化），
     /// `Unproven` 原样上抛。

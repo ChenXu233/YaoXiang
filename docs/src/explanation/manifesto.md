@@ -466,7 +466,7 @@ match point {
 }
 ```
 
-### 4.4 所有权模型（RFC-009 v9）
+### 4.4 所有权模型（RFC-009）
 
 ```yaoxiang
 Point: Type = { x: Float, y: Float }
@@ -475,9 +475,9 @@ Point: Type = { x: Float, y: Float }
 p1 = Point(1.0, 2.0)
 p2 = p1              # Move，p1 不可再读
 
-# &T / &mut T 令牌（编译期零开销）
-p2.print()           # 编译器自动创建 &Point 令牌
-p2.shift(1.0, 1.0)  # 编译器自动创建 &mut Point 令牌
+# &T / &mut T 借用（编译期检查权限；运行时传递必要的访问位置）
+p2.print()           # 自动建立 &Point 借用
+p2.shift(1.0, 1.0)  # 自动建立 &mut Point 借用
 
 # ref：共享持有（编译器自动选 Rc/Arc）
 shared = ref p2      # 跨作用域共享
@@ -497,8 +497,8 @@ unsafe {
 ```
 &T / &mut T    Move       ref        clone()    unsafe
     |             |          |           |          |
-借用令牌默认共享持有深拷贝裸指针
-零成本零拷贝自动Rc/Arc   显式系统级
+借用引用      默认移动   共享持有   深拷贝     裸指针
+静态检查      转移所有权 引用计数   显式       系统级
 ```
 
 ### 4.5 错误处理

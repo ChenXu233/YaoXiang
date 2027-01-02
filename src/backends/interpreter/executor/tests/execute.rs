@@ -2,7 +2,7 @@
 //!
 //! 测试覆盖内容：
 //! - Borrow/Release 字节码指令的执行
-//! - 借用令牌（ZST）的拷贝、释放及边界行为
+//! - 非拥有引用的位置及载荷持有（SPEC §12 / RFC-009 §2.1）
 //! - #299 §2: NewArray 定长数组指令——分配、Void 占位、字节码编解码往返
 
 use crate::backends::common::RuntimeValue;
@@ -11,31 +11,6 @@ use crate::backends::Executor;
 use crate::middle::bytecode::{BytecodeFunction, BytecodeInstr, ConstValue, Reg};
 use std::collections::HashMap;
 
-fn make_function(instrs: Vec<BytecodeInstr>) -> BytecodeFunction {
-    BytecodeFunction {
-        name: "test".to_string(),
-        params: vec![],
-        return_type: crate::frontend::core::sema::MonoType::Void,
-        local_count: 4,
-        local_names: HashMap::new(),
-        upvalue_count: 0,
-        instructions: instrs,
-        labels: HashMap::new(),
-        debug_map: HashMap::new(),
-    }
-}
-
-/// 辅助函数：创建预装一个常量的解释器
-fn make_interp_with_const(val: ConstValue) -> Interpreter {
-    let mut interp = Interpreter::new();
-    std::sync::Arc::get_mut(&mut interp.image)
-        .expect("interp.image 应独占（Arc 无其它引用）")
-        .constants
-        .push(val);
-    interp
-}
-
-/// Borrow copies value from src register to dst register (immutable)
 /// Helper: test_new_array_bytecode_roundtrip_decode 的完整夹具与断言（逐条断言见函数体）。
 /// Fixture: NEW_ARRAY(5) + RETURN_VALUE 的编码文件（编码：opcode + dst + count 小端）。
 fn new_array_roundtrip_file() -> crate::middle::bytecode::file::BytecodeFile {
@@ -227,30 +202,61 @@ fn assert_standard_runtime_config(interp: &Interpreter) {
 }
 
 #[test]
-fn test_borrow_copies_value_immutable() {
-    let func = make_function(vec![
-        // r0 = Int(42)
-        BytecodeInstr::LoadConst {
-            dst: Reg(0),
-            const_idx: 0,
-        },
-        // r1 = borrow r0 (immutable)
-        BytecodeInstr::Borrow {
-            dst: Reg(1),
-            src: Reg(0),
-            mutable: false,
-        },
-        // return r1
-        BytecodeInstr::ReturnValue { value: Reg(1) },
-    ]);
+fn test_borrow_materializes_location_without_retaining_record() {
+    use crate::backends::common::value::{StructValue, TypeId};
+    use crate::backends::common::HeapValue;
+    use crate::backends::interpreter::frames::Frame;
+    use std::sync::Arc;
 
-    let mut interp = make_interp_with_const(ConstValue::Int(42));
+    // Arrange
+    let mut interp = Interpreter::new();
+    let fields = interp
+        .heap
+        .allocate(HeapValue::Tuple(vec![RuntimeValue::Int(42)]));
+    let mut frame = Frame::new(0, 2);
+    frame.set_slot(
+        0,
+        RuntimeValue::Struct(Box::new(StructValue {
+            type_id: TypeId::STRUCT,
+            fields: fields.clone(),
+            vtable: Arc::from([]),
+        })),
+    );
+    interp.call_stack.push(frame);
+    let owner_count = Arc::strong_count(fields.arc());
 
-    let result = interp.execute_function(&func, &[]).unwrap();
+    // Act
+    interp
+        .exec_arc(
+            0,
+            &BytecodeInstr::Borrow {
+                dst: Reg(1),
+                src: Reg(0),
+                mutable: false,
+            },
+        )
+        .expect("create a reference to the owner slot");
+
+    // Assert
     assert_eq!(
-        result,
-        RuntimeValue::Int(42),
-        "不可变借用应拷贝源寄存器的值"
+        Arc::strong_count(fields.arc()),
+        owner_count,
+        "borrow must not retain the record"
+    );
+    interp
+        .exec_elem(
+            0,
+            &BytecodeInstr::GetField {
+                dst: Reg(1),
+                src: Reg(1),
+                field_idx: 0,
+            },
+        )
+        .expect("a borrowed field must read through the same slot");
+    assert_eq!(
+        interp.call_stack[0].get_slot(1),
+        Some(&RuntimeValue::Int(42)),
+        "read the actual field through the location"
     );
 }
 

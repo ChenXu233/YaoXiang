@@ -84,13 +84,14 @@ impl Interpreter {
                 Ok(StepOutcome::Continue)
             }
 
-            // ── Borrow (ZST, runtime equivalent to Mov) ─────────
+            // A reborrow preserves the original address, not the slot holding its reference.
             BytecodeInstr::Borrow { dst, src, .. } => {
-                let val = self.call_stack[fi]
-                    .get_slot(src.0 as usize)
-                    .cloned()
-                    .unwrap_or(RuntimeValue::Void);
-                self.call_stack[fi].set_slot(dst.0 as usize, val);
+                let slot = src.0 as usize;
+                let (frame, slot) = match self.call_stack[fi].get_slot(slot) {
+                    Some(RuntimeValue::Ref { frame, slot }) => (*frame, *slot),
+                    _ => (fi, slot),
+                };
+                self.call_stack[fi].set_slot(dst.0 as usize, RuntimeValue::Ref { frame, slot });
                 self.call_stack[fi].advance();
                 Ok(StepOutcome::Continue)
             }

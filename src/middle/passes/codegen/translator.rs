@@ -943,6 +943,24 @@ impl Translator {
             .at(*span)
             .build()),
             Swap { .. } => Ok(BytecodeInstruction::new(opcode::NOP, vec![])),
+            Borrow {
+                dst, src, mutable, ..
+            } => {
+                if !matches!(src, Operand::Local(_)) {
+                    return Err(ErrorCodeDefinition::ir_internal_error(
+                        "Borrow source is not an addressable local",
+                    )
+                    .at(instr.span())
+                    .build());
+                }
+                let dst = self.operand_resolver.to_reg(dst)? as u16;
+                let src = self.operand_resolver.to_reg(src)? as u16;
+                let mut operands = Vec::with_capacity(5);
+                operands.extend(dst.to_le_bytes());
+                operands.extend(src.to_le_bytes());
+                operands.push(u8::from(*mutable));
+                Ok(BytecodeInstruction::new(opcode::BORROW, operands))
+            }
 
             ArcNew { dst, src, .. } => self.translate_arc_new(dst, src),
             RcNew { dst, src, .. } => self.translate_rc_new(dst, src),

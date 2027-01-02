@@ -129,6 +129,7 @@ fn isolate_value(
     state: &mut SnapshotState,
 ) -> Result<RuntimeValue, ExecutorError> {
     match value {
+        RuntimeValue::Ref { .. } => Err(local_only_error(path, "borrowed location")),
         RuntimeValue::OpaqueHandle(handle) => {
             if let Some(kind) = atomic_ownership_kind(handle) {
                 return isolate_atomic_handle(value, kind, path, state);
@@ -484,6 +485,7 @@ fn validate_atomic_read_only(
             Ok(())
         }
         RuntimeValue::Async(_) => Err(atomic_access_error(path, "Async")),
+        RuntimeValue::Ref { .. } => Err(atomic_access_error(path, "borrowed location")),
         RuntimeValue::Ptr { .. } => Err(atomic_access_error(path, "Ptr")),
         RuntimeValue::Void
         | RuntimeValue::Bool(_)

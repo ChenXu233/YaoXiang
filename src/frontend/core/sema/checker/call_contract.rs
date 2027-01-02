@@ -102,7 +102,8 @@ enum Callable<'a> {
         body: &'a Block,
         span: Span,
         signature: Option<MonoType>,
-        creation_bound: HashSet<String>,
+        captured_scalars: HashMap<String, MonoType>,
+        captured_callables: HashMap<String, Callable<'a>>,
     },
 }
 
@@ -120,15 +121,6 @@ impl Scope<'_> {
         self.scalars.contains_key(name)
             || self.callables.contains_key(name)
             || self.outer_bound.contains(name)
-    }
-
-    fn bound_names(&self) -> HashSet<String> {
-        self.scalars
-            .keys()
-            .chain(self.callables.keys())
-            .chain(self.outer_bound.iter())
-            .cloned()
-            .collect()
     }
 }
 
@@ -194,7 +186,8 @@ impl<'a> FunctionBodies<'a> {
             Some(&**return_type),
             returns_value,
             returned,
-            &HashSet::new(),
+            &HashMap::new(),
+            &HashMap::new(),
             trace,
         )?;
         trace.stack.remove(name);
@@ -210,21 +203,24 @@ impl<'a> FunctionBodies<'a> {
         return_type: Option<&MonoType>,
         returns_value: bool,
         returned: bool,
-        outer_bound: &HashSet<String>,
+        captured_scalars: &HashMap<String, MonoType>,
+        captured_callables: &HashMap<String, Callable<'a>>,
         trace: &mut CallTrace,
     ) -> Option<ExprValue<'a>> {
         if params.len() != param_types.len() {
             return None;
         }
         let mut scope = Scope {
-            scalars: params
+            scalars: captured_scalars.clone(),
+            callables: captured_callables.clone(),
+            outer_bound: HashSet::new(),
+        };
+        scope.scalars.extend(
+            params
                 .iter()
                 .zip(param_types)
-                .map(|(param, ty)| (param.name.clone(), ty.clone()))
-                .collect(),
-            callables: HashMap::new(),
-            outer_bound: outer_bound.clone(),
-        };
+                .map(|(param, ty)| (param.name.clone(), ty.clone())),
+        );
         let transfers = returned && returns_value;
         let mut result = ExprValue::Scalar;
         for (i, stmt) in body.stmts.iter().enumerate() {
@@ -434,7 +430,8 @@ impl<'a> FunctionBodies<'a> {
             body,
             span,
             signature,
-            creation_bound: scope.bound_names(),
+            captured_scalars: scope.scalars.clone(),
+            captured_callables: scope.callables.clone(),
         };
         // 先在独立 trace 中验证无捕获且能由普通结构契约展开；验证步骤不计入真实证明。
         let mut dry = CallTrace::default();
@@ -469,7 +466,8 @@ impl<'a> FunctionBodies<'a> {
             body,
             span,
             signature,
-            creation_bound,
+            captured_scalars,
+            captured_callables,
         } = callable
         else {
             return None;
@@ -512,7 +510,8 @@ impl<'a> FunctionBodies<'a> {
             return_type,
             returns_value,
             returned,
-            creation_bound,
+            captured_scalars,
+            captured_callables,
             trace,
         )?;
         trace.stack.remove(&key);

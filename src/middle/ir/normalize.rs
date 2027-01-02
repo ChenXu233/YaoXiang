@@ -127,6 +127,14 @@ fn fmt_instruction(
     match instr {
         // ---- {dst, src} 族 ----
         Instruction::Move { dst, src, .. } => format!("Move {} <- {}", o(dst, f, m), o(src, f, m)),
+        Instruction::Borrow {
+            dst, src, mutable, ..
+        } => format!(
+            "Borrow{} {} <- {}",
+            if *mutable { "Mut" } else { "" },
+            o(dst, f, m),
+            o(src, f, m)
+        ),
         Instruction::Load { dst, src, .. } => format!("Load {} <- {}", o(dst, f, m), o(src, f, m)),
         Instruction::Store { dst, src, .. } => {
             format!("Store {} <- {}", o(dst, f, m), o(src, f, m))

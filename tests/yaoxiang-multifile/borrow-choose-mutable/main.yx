@@ -1,0 +1,24 @@
+// borrow-choose-mutable/main.yx
+// 覆盖: SPEC §12 / RFC-009 §2.1–2.3
+// 验证: 写入实际选择的原对象，不写另一个；最后使用后恢复访问。
+// 状态: ✅ 可运行
+
+use lib.{Point, choose}
+use std.assert
+
+probe: (first: Bool) -> Void = {
+    mut left = Point(1, 2)
+    mut right = Point(3, 4)
+    mut selected = choose(left, right, first)
+    selected.x = selected.x + 10
+    assert.assert(selected.y == (if first { 2 } else { 4 }), "return must address the chosen record")
+    assert.assert(left.x == (if first { 11 } else { 1 }), "only the chosen left record changes")
+    assert.assert(right.x == (if first { 3 } else { 13 }), "only the chosen right record changes")
+    left.x = 20
+    right.x = 30
+    assert.assert(left.x == 20, "the left record is writable after the last use")
+    assert.assert(right.x == 30, "the right record is writable after the last use")
+    return
+}
+
+main = () => { probe(true); probe(false) }

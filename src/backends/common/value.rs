@@ -119,9 +119,9 @@ pub enum ValueType {
     Function(FunctionId),
     /// 原生函数值（#492）：按限定名引用的原生导出（std 内建）
     NativeFunction,
-    /// Reference type (ref T) - thread-safe Arc
-    Ref(Box<ValueType>),
-    /// Arc reference (same as Ref in runtime)
+    /// A non-owning interpreter location; its target type lives in the compiler.
+    Ref,
+    /// Owning Arc reference
     Arc(Box<ValueType>),
     /// Weak reference (does not increase ref count)
     Weak(Box<ValueType>),
@@ -341,6 +341,10 @@ pub enum RuntimeValue {
     /// Thread-safe reference count (ref T keyword runtime representation)
     Arc(Arc<RuntimeValue>),
 
+    /// Non-owning location in the current interpreter stack (RFC-009 §2).
+    /// Neither copying the location nor discarding it touches the target.
+    Ref { frame: usize, slot: usize },
+
     /// Weak reference (does not increase ref count)
     Weak(std::sync::Weak<RuntimeValue>),
 
@@ -409,6 +413,7 @@ impl RuntimeValue {
             RuntimeValue::Arc(inner) => ValueType::Arc(Box::new(inner.value_type(_heap))),
             RuntimeValue::Weak(_) => ValueType::Weak(Box::new(ValueType::Void)),
             RuntimeValue::Async(v) => ValueType::Async(Box::new(v.value_type.clone())),
+            RuntimeValue::Ref { .. } => ValueType::Ref,
             RuntimeValue::Ptr { kind, .. } => ValueType::Ptr(*kind),
             RuntimeValue::OpaqueHandle(_) => ValueType::OpaqueHandle,
         }
@@ -527,6 +532,7 @@ impl RuntimeValue {
             RuntimeValue::Arc(arc) => RuntimeValue::Arc(arc.clone()),
             RuntimeValue::Weak(weak) => RuntimeValue::Weak(weak.clone()),
             RuntimeValue::Async(a) => RuntimeValue::Async(a.clone()),
+            RuntimeValue::Ref { .. } => self.clone(),
             RuntimeValue::Ptr {
                 kind,
                 address,
@@ -643,6 +649,7 @@ impl RuntimeValue {
             RuntimeValue::Arc(arc) => RuntimeValue::Arc(arc.clone()),
             RuntimeValue::Weak(weak) => RuntimeValue::Weak(weak.clone()),
             RuntimeValue::Async(a) => RuntimeValue::Async(a.clone()),
+            RuntimeValue::Ref { .. } => self.clone(),
             RuntimeValue::Ptr {
                 kind,
                 address,
@@ -735,6 +742,7 @@ impl fmt::Display for RuntimeValue {
             RuntimeValue::Arc(inner) => write!(f, "arc({})", inner),
             RuntimeValue::Weak(_) => write!(f, "weak(...)"),
             RuntimeValue::Async(_) => write!(f, "async"),
+            RuntimeValue::Ref { .. } => write!(f, "borrowed location"),
             RuntimeValue::Ptr { kind, address, .. } => write!(f, "ptr({:?}, {:#x})", kind, address),
             RuntimeValue::OpaqueHandle(o) => write!(f, "opaque<{}>", o.type_name),
         }
@@ -782,6 +790,9 @@ impl PartialEq for RuntimeValue {
             // Weak equality is based on pointer identity
             (RuntimeValue::Weak(a), RuntimeValue::Weak(b)) => a.ptr_eq(b),
             (RuntimeValue::Async(a), RuntimeValue::Async(b)) => a == b,
+            (RuntimeValue::Ref { frame: a, slot: x }, RuntimeValue::Ref { frame: b, slot: y }) => {
+                a == b && x == y
+            }
             (
                 RuntimeValue::Ptr {
                     kind: k1,
@@ -892,6 +903,10 @@ impl Hash for RuntimeValue {
             }
             RuntimeValue::Async(_) => {
                 core::mem::discriminant(self).hash(state);
+            }
+            RuntimeValue::Ref { frame, slot } => {
+                frame.hash(state);
+                slot.hash(state);
             }
             RuntimeValue::Ptr {
                 kind,

@@ -57,7 +57,7 @@ fn test_borrow_summary_field_projection_respects_nested_indices() {
 
     // Assert
     assert!(
-        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![1, 1])),
+        matches!(summary, Some(FunctionBorrowSummary::Parameters(origins)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![1, 1]))),
         "nested fields must carry both indices, got {summary:?}"
     );
 }
@@ -80,8 +80,8 @@ get_x: (p: &Point) -> &Int = (p) => &p.x"#,
     assert!(
         matches!(
             summary,
-            Some(FunctionBorrowSummary::SharedParam(origin))
-                if origin.param == 0 && origin.path == AccessPath(vec![0])
+            Some(FunctionBorrowSummary::Parameters(origins))
+                if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![0]))
         ),
         "direct field projection must record parameter 0 and field index 0: {summary:?}"
     );
@@ -102,7 +102,7 @@ fn test_borrow_summary_direct_parameter_survives_registry_export() {
 
     // Assert
     assert!(
-        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(Vec::new())),
+        matches!(summary, Some(FunctionBorrowSummary::Parameters(origins)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(Vec::new()))),
         "direct parameter summary must survive registry export: {summary:?}"
     );
 }
@@ -123,7 +123,7 @@ fn test_borrow_summary_inline_anonymous_method_exports() {
 
     // Assert
     assert!(
-        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![0])),
+        matches!(summary, Some(FunctionBorrowSummary::Parameters(origins)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![0]))),
         "inline anonymous method summary must be exported: {summary:?}"
     );
 }
@@ -144,7 +144,7 @@ fn test_borrow_summary_external_bound_method_exports() {
 
     // Assert
     assert!(
-        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![0])),
+        matches!(summary, Some(FunctionBorrowSummary::Parameters(origins)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![0]))),
         "external-bound method summary must be exported: {summary:?}"
     );
 }
@@ -165,7 +165,7 @@ fn test_borrow_summary_external_binding_position_one_exports() {
 
     // Assert
     assert!(
-        matches!(summary, Some((FunctionBorrowSummary::SharedParam(origin), formals)) if origin.param == 0 && origin.path == AccessPath(vec![0]) && formals == &vec!["tag".to_string()]),
+        matches!(summary, Some((FunctionBorrowSummary::Parameters(origins), formals)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![0])) && formals == &vec!["tag".to_string()]),
         "position-one external binding must remap origin and formals: {summary:?}"
     );
 }
@@ -186,7 +186,7 @@ fn test_borrow_summary_identical_overloads_export() {
 
     // Assert
     assert!(
-        matches!(summary, Some((FunctionBorrowSummary::SharedParam(origin), formals)) if origin.param == 0 && origin.path == AccessPath(vec![0]) && formals == &vec!["scale".to_string()]),
+        matches!(summary, Some((FunctionBorrowSummary::Parameters(origins), formals)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![0])) && formals == &vec!["scale".to_string()]),
         "identical overload candidates must export the shared borrow summary: {summary:?}"
     );
 }
@@ -204,7 +204,7 @@ fn test_borrow_summary_identical_branch_paths() {
 
     // Assert
     assert!(
-        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![1])),
+        matches!(summary, Some(FunctionBorrowSummary::Parameters(origins)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![1]))),
         "every reachable exit must contribute its origin, got {summary:?}"
     );
 }
@@ -222,7 +222,7 @@ fn test_borrow_summary_early_exit_matches_tail() {
 
     // Assert
     assert!(
-        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![1])),
+        matches!(summary, Some(FunctionBorrowSummary::Parameters(origins)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![1]))),
         "every reachable exit must contribute its origin, got {summary:?}"
     );
 }
@@ -240,7 +240,7 @@ fn test_borrow_summary_loop_exit_matches_tail() {
 
     // Assert
     assert!(
-        matches!(summary, Some(FunctionBorrowSummary::SharedParam(origin)) if origin.param == 0 && origin.path == AccessPath(vec![1])),
+        matches!(summary, Some(FunctionBorrowSummary::Parameters(origins)) if matches!(origins.as_slice(), [origin] if origin.param == 0 && origin.path == AccessPath(vec![1]))),
         "every reachable exit must contribute its origin, got {summary:?}"
     );
 }

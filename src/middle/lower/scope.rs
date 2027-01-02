@@ -577,8 +577,8 @@ impl AstToIrGenerator {
             &blocks,
             &discarded_results,
         ));
-        let mut blocks = super::release::apply_value_releases(blocks, &releases);
-        self.lower_value_drops(&mut blocks, &mut values, &discarded_results)?;
+        let blocks = super::release::apply_value_releases(blocks, &releases);
+        let blocks = self.lower_value_drops(blocks, &mut values, &discarded_results)?;
         // 具名基址 = 本帧具名槽的上界：高水位与当前计数器取大（语句级回收
         // 可能把 next_temp 回滚到高水位之下，而任何具名分配都抬高两者之一）。
         let named_base = self.temp_high_water.max(self.next_temp);
